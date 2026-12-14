@@ -1,6 +1,22 @@
 // Jalankan: npx tsx test-krillion.ts
 import assert from "node:assert/strict";
-import { MAX_ANSWERS, MAX_ROUND_SCORE, normalize, points, PROMPTS, SEED_DUPES, validKey } from "./lib/krillion";
+import {
+  DEPTH_FACTS,
+  depthOf,
+  MAX_ANSWERS,
+  MAX_DEPTH,
+  MAX_ROUND_SCORE,
+  normalize,
+  pickRound,
+  points,
+  pressureAt,
+  PROMPTS,
+  ROUND_PROMPTS,
+  SEED_DUPES,
+  TIERS,
+  tierOf,
+  validKey,
+} from "./lib/krillion";
 import { _resetMemory, submit, top } from "./lib/krillion-store";
 
 // normalisasi
@@ -25,7 +41,48 @@ for (let c = 1; c <= 1000; c++) {
   prev = p;
 }
 assert.equal(MAX_ANSWERS, 10);
-assert.equal(MAX_ROUND_SCORE, 1000);
+assert.equal(ROUND_PROMPTS, 7);
+assert.equal(MAX_ROUND_SCORE, 700);
+
+// kedalaman
+assert.equal(depthOf(5), 50);
+assert.equal(depthOf(100), 1000);
+assert.equal(depthOf(0), 0);
+assert.equal(depthOf(150), MAX_DEPTH);
+assert.equal(depthOf(-3), 0);
+assert.equal(depthOf(NaN), 0);
+for (let p = 1; p <= 100; p++) assert.ok(depthOf(p) > depthOf(p - 1), `depthOf monoton gagal di ${p}`);
+assert.equal(pressureAt(0), 1);
+assert.equal(pressureAt(500), 51);
+assert.equal(pressureAt(1000), 101);
+
+// tingkatan
+assert.equal(tierOf(0).name, "PERMUKAAN");
+assert.equal(tierOf(99).name, "PERMUKAAN");
+assert.equal(tierOf(100).name, "PERENANG");
+assert.equal(tierOf(249).name, "PERENANG");
+assert.equal(tierOf(250).name, "PENYELAM");
+assert.equal(tierOf(500).name, "PEMBURU DALAM");
+assert.equal(tierOf(750).name, "LEGENDA PALUNG");
+assert.equal(tierOf(1000).name, "LEGENDA PALUNG");
+for (let i = 1; i < TIERS.length; i++) assert.ok(TIERS[i].from > TIERS[i - 1].from);
+for (let i = 0; i < DEPTH_FACTS.length; i++) {
+  const f = DEPTH_FACTS[i];
+  assert.ok(f.m > 0 && f.m <= MAX_DEPTH, `fakta ${f.m}`);
+  if (i) assert.ok(f.m > DEPTH_FACTS[i - 1].m, "fakta harus urut");
+}
+
+// ronde: 7 prompt berbeda, deterministik dengan rand tetap
+for (let s = 0; s < 50; s++) {
+  const r = pickRound();
+  assert.equal(r.length, ROUND_PROMPTS);
+  assert.equal(new Set(r.map((p) => p.id)).size, ROUND_PROMPTS);
+}
+assert.deepEqual(
+  pickRound(() => 0).map((p) => p.id),
+  PROMPTS.slice(0, ROUND_PROMPTS).map((p) => p.id),
+);
+assert.equal(pickRound(() => 0.9999).length, ROUND_PROMPTS);
 
 // integritas seed
 assert.deepEqual(SEED_DUPES, []);

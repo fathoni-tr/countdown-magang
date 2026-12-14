@@ -1,7 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useLayoutEffect, useState, type ComponentType } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { isGame } from "@/lib/leaderboard";
+import { gameName, isGameId, type GameId } from "@/lib/game-list";
+import { store } from "@/lib/storage";
 import BluePuzzle from "./BluePuzzle";
 import Game2048 from "./Game2048";
 import { Leaderboard, UsernamePrompt } from "./Leaderboard";
@@ -26,29 +31,29 @@ const Krillion = dynamic(() => import("./Krillion"), { ssr: false });
 const CloseWord = dynamic(() => import("./CloseWord"), { ssr: false });
 const Crosswordle = dynamic(() => import("./Crosswordle"), { ssr: false });
 
-// Urutan siklus tombol puzzle (lihat GAMES di bawah).
-const GAMES = [
-  { name: "Furdle", Comp: Furdle, lb: "furdle" },
-  { name: "2048", Comp: Game2048, lb: "game2048" },
-  { name: "Blue Puzzle", Comp: BluePuzzle, lb: "bluepuzzle" },
-  { name: "Block Blast", Comp: BlockBlast, lb: "blockblast" },
-  { name: "Minesweeper", Comp: Minesweeper },
-  { name: "Sudoku", Comp: Sudoku, lb: "sudoku" },
-  { name: "Dordle / Quordle / Octordle / Sedecordle", Comp: Multidle, lb: "multidle" },
-  { name: "SpellBee", Comp: SpellBee, lb: "spellbee" },
-  { name: "Combinations", Comp: Combinations, lb: "combinations" },
-  { name: "Weaver", Comp: Weaver, lb: "weaver" },
-  { name: "Strands", Comp: Strands, lb: "strands" },
-  { name: "Krillion", Comp: Krillion, lb: "krillion" },
-  { name: "CloseWord", Comp: CloseWord, lb: "closeword" },
-  { name: "Crosswordle", Comp: Crosswordle, lb: "crosswordle" },
-  { name: "Waffle", Comp: Waffle, lb: "waffle" },
-  { name: "Squares", Comp: Squares, lb: "squares" },
-  { name: "Phrazle", Comp: Phrazle, lb: "phrazle" },
-  { name: "Connect Game", Comp: Connect, lb: "connect" },
-] as readonly { name: string; Comp: React.ComponentType; lb?: string }[];
-
-const OFF = -1;
+// Daftar, nama, dan urutan game ada di lib/game-list.ts; di sini cuma
+// pemetaan id -> komponen. Record<GameId, ...> memaksa setiap game baru di
+// daftar punya komponennya.
+const COMPONENTS: Record<GameId, ComponentType> = {
+  krillion: Krillion,
+  closeword: CloseWord,
+  spellbee: SpellBee,
+  connect: Connect,
+  squares: Squares,
+  combinations: Combinations,
+  phrazle: Phrazle,
+  waffle: Waffle,
+  crosswordle: Crosswordle,
+  strands: Strands,
+  multidle: Multidle,
+  weaver: Weaver,
+  sudoku: Sudoku,
+  furdle: Furdle,
+  game2048: Game2048,
+  bluepuzzle: BluePuzzle,
+  blockblast: BlockBlast,
+  minesweeper: Minesweeper,
+};
 
 const Puzzle = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" className="size-5" aria-hidden>
@@ -57,87 +62,114 @@ const Puzzle = () => (
   </svg>
 );
 
-export default function GameDock() {
-  const [i, setI] = useState(OFF);
-  const [board, setBoard] = useState(false);
-  const [rename, setRename] = useState(false);
-  const active = GAMES[i];
+/** Tombol bulat kiri bawah: ke halaman semua game. */
+function GamesButton() {
+  return (
+    <Link
+      href="/games"
+      title="Semua game"
+      aria-label="Semua game"
+      // Ukuran & bentuk disamakan dengan tombol bulat lain di halaman
+      // (pengalih tema, pengalih mode hitung).
+      className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 z-40 grid size-10 place-items-center rounded-full border border-[var(--line)] bg-[var(--card)] text-[var(--fg)] shadow-lg transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+    >
+      <Puzzle />
+    </Link>
+  );
+}
 
-  // Bersihkan penanda kalau komponennya dilepas.
-  useEffect(() => () => document.documentElement.removeAttribute("data-game"), []);
+// Game yang terbuka = ?game=<id> di URL, jadi bisa dibagikan dan dibuka dari
+// kartu di /games. useSearchParams membuat bagian ini dirender di klien saja
+// (halaman "/" tetap statis); Suspense membatasi efeknya ke GameDock -- HTML
+// statis cuma berisi tombol bulatnya (fallback).
+export default function GameDock() {
+  return (
+    <Suspense fallback={<GamesButton />}>
+      <Dock />
+    </Suspense>
+  );
+}
+
+function Dock() {
+  const params = useSearchParams();
+  const raw = params.get("game");
+  const id = isGameId(raw) ? raw : null;
+  const Comp = id ? COMPONENTS[id] : null;
+  const [board, setBoard] = useState<string | null>(null);
+  const [rename, setRename] = useState(false);
 
   // Halaman perlu tahu ada game yang jalan supaya jam flip mengecil dan
   // dekorasi dilepas. Lewat atribut di <html> saja: page.tsx tetap komponen
-  // server, tidak perlu context atau prop drilling.
+  // server. Layout effect = sebelum paint, jadi halaman tidak sempat tampil
+  // sekali dengan tata letak lama.
   //
-  // Atribut dipasang di sini, bukan di useEffect: kalau menunggu effect,
-  // browser menata ulang halaman sekali dengan gaya lama lalu sekali lagi
-  // setelah atributnya berubah -- dua kali kerja tiap kali ganti game.
-  const [menu, setMenu] = useState(false);
-  const pick = (v: number) => {
-    document.documentElement.toggleAttribute("data-game", v !== OFF);
-    setI(v);
-    setBoard(false);
-    setMenu(false);
+  // Kartu Dordle..Sedecordle membawa &mode=<0..3>: tulis ke kunci yang dibaca
+  // Multidle saat mount (efek biasa, jadi berjalan setelah layout effect ini),
+  // lalu buang dari URL supaya ganti mode di dalam game tidak bertabrakan
+  // dengan URL yang basi.
+  const mode = params.get("mode");
+  useLayoutEffect(() => {
+    if (id === "multidle" && mode !== null && /^[0-3]$/.test(mode)) {
+      store.set("multidle-mode", mode);
+    }
+    if (mode !== null) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("mode");
+      window.history.replaceState(null, "", url);
+    }
+  }, [id, mode]);
+
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute("data-game", !!id);
+    return () => document.documentElement.removeAttribute("data-game");
+  }, [id]);
+
+  // Tutup game: kembali ke "/" tanpa query. replaceState ikut diketahui
+  // router Next, jadi useSearchParams di atas langsung ikut berubah.
+  const close = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("game");
+    url.searchParams.delete("mode");
+    window.history.replaceState(null, "", url);
   };
-  const label = "Pilih game";
+
   return (
     <>
-      {active && (
+      {id && Comp && (
         <div className="relative z-10 mt-6 flex justify-center pb-24">
           <div className="flex flex-col items-center gap-4">
-            <active.Comp key={i} />
-            {active.lb && (
+            <div className="flex w-[min(94vw,480px)] items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--card)] px-3 py-2 text-sm">
+              <Link href="/games" className="shrink-0 text-[var(--dim)] hover:text-[var(--accent)]">
+                ← Semua game
+              </Link>
+              <span className="min-w-0 flex-1 truncate text-center font-bold text-[var(--fg)]">{gameName(id)}</span>
+              <button
+                type="button"
+                onClick={close}
+                className="shrink-0 text-[var(--dim)] hover:text-[var(--fg)]"
+                aria-label="Tutup game"
+              >
+                Tutup ✕
+              </button>
+            </div>
+            <Comp key={id} />
+            {isGame(id) && (
               <>
                 <button
                   type="button"
-                  onClick={() => setBoard((b) => !b)}
+                  onClick={() => setBoard((b) => (b === id ? null : id))}
                   className="text-xs text-[var(--dim)] underline underline-offset-4 hover:text-[var(--fg)]"
                 >
-                  {board ? "Tutup peringkat" : "Lihat peringkat"}
+                  {board === id ? "Tutup peringkat" : "Lihat peringkat"}
                 </button>
-                {board && <Leaderboard game={active.lb} onRename={() => setRename(true)} />}
+                {board === id && <Leaderboard game={id} onRename={() => setRename(true)} />}
               </>
             )}
           </div>
         </div>
       )}
-
-      {menu && (
-        <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] left-4 z-40 flex max-h-[70vh] w-56 flex-col gap-1 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--card)] p-2 text-sm shadow-2xl">
-          {GAMES.map((g, k) => (
-            <button
-              key={g.name}
-              type="button"
-              onClick={() => pick(k)}
-              className={
-                "rounded-lg px-3 py-2 text-left transition-colors hover:bg-[var(--line)] " +
-                (k === i ? "text-[var(--accent)]" : "text-[var(--fg)]")
-              }
-            >
-              {g.name}
-            </button>
-          ))}
-          {active && (
-            <button type="button" onClick={() => pick(OFF)} className="rounded-lg px-3 py-2 text-left text-[var(--dim)] hover:bg-[var(--line)]">
-              Tutup game
-            </button>
-          )}
-        </div>
-      )}
       <UsernamePrompt forceOpen={rename} onClose={() => setRename(false)} />
-
-      <button
-        type="button"
-        onClick={() => setMenu((m) => !m)}
-        title={label}
-        aria-label={label}
-        // Ukuran & bentuk disamakan dengan tombol bulat lain di halaman
-        // (pengalih tema, pengalih mode hitung).
-        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 z-40 grid size-10 place-items-center rounded-full border border-[var(--line)] bg-[var(--card)] text-[var(--fg)] shadow-lg transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-      >
-        <Puzzle />
-      </button>
+      <GamesButton />
     </>
   );
 }

@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useState } from "react";
 import { fire } from "@/lib/confetti";
@@ -72,9 +72,9 @@ export default function CloseWord() {
 
   const hint = () => {
     if (!data || over || hints >= MAX_HINTS) return;
-    const list = data[secret];
+    const list = data.lists[secret];
     const best = guesses.reduce((m, g) => Math.min(m, g.rank), list.length + 2);
-    const h = hintWord(list, best, new Set(guesses.map((g) => g.word)));
+    const h = hintWord(list, best, new Set(guesses.map((g) => g.word)), secret);
     if (!h) return setMsg("Tidak ada petunjuk lagi");
     setHints(hints + 1);
     setLast(h.word);
@@ -87,7 +87,7 @@ export default function CloseWord() {
   };
 
   const sorted = [...guesses].sort((a, b) => a.rank - b.rank);
-  const maxRank = data && secret ? data[secret].length + 1 : 1;
+  const maxRank = data && secret ? data.lists[secret].length + 1 : 1;
 
   return (
     <div className="flex w-[min(94vw,460px)] flex-col gap-3">
@@ -145,7 +145,7 @@ export default function CloseWord() {
           )}
 
           <div className="flex max-h-[320px] flex-col gap-1 overflow-y-auto">
-            {sorted.length === 0 && <p className="text-center text-xs text-[var(--dim)]">Belum ada tebakan</p>}
+            {sorted.length === 0 && <p className="text-center text-xs text-[var(--dim)]">Belum ada tebakan. Peringkat 1 = kata rahasia; lewat peringkat {maxRank} = jauh.</p>}
             {sorted.map((g) => (
               <Row key={g.word} g={g} max={maxRank} latest={g.word === last} />
             ))}
@@ -176,6 +176,15 @@ export default function CloseWord() {
               Main lagi
             </button>
           </div>
+
+          {/* Atribusi wajib lisensi CC BY-SA 3.0 untuk vektor kata yang dipakai menyusun peringkat. */}
+          <p className="text-center text-[0.65rem] text-[var(--dim)]">
+            Kedekatan makna dari{" "}
+            <a href="https://fasttext.cc/docs/en/crawl-vectors.html" target="_blank" rel="noreferrer" className="underline underline-offset-2">
+              fastText
+            </a>{" "}
+            (CC BY-SA 3.0)
+          </p>
         </>
       )}
     </div>
@@ -185,9 +194,9 @@ export default function CloseWord() {
 function Row({ g, max, latest }: { g: Guess; max: number; latest: boolean }) {
   const color = g.far
     ? "#6b7280"
-    : g.rank <= 10
+    : g.rank <= 50
       ? "#22c55e"
-      : g.rank <= 50
+      : g.rank <= 300
         ? "#eab308"
         : "#f97316";
   // Lebar bar: makin dekat makin panjang (skala log).

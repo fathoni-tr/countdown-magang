@@ -1,74 +1,242 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { MAX_ANSWERS, normalize, PROMPTS, rarity, validKey, type Prompt } from "@/lib/krillion";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  DEPTH_FACTS,
+  depthOf,
+  MAX_DEPTH,
+  MAX_ROUND_SCORE,
+  normalize,
+  pickRound,
+  pressureAt,
+  ROUND_PROMPTS,
+  TIERS,
+  tierOf,
+  validKey,
+  type Prompt,
+} from "@/lib/krillion";
 import { reportScore } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "krillion-best";
 
-type Item = { key: string; points: number; approved: boolean };
+/* Geometri laut (px). Permukaan di SURF, 1 m = PX px, dasar permainan di MAX_DEPTH. */
+const PX = 2.4;
+const SURF = 150;
+const WORLD_H = SURF + MAX_DEPTH * PX + 240;
+const yOf = (m: number) => SURF + m * PX;
+/** Jawaban baru (belum resmi) hanya tenggelam sedikit. */
+const NEW_DEPTH = 8;
+/** Durasi tenggelam: 1,5 s (dangkal) sampai 2,5 s (1000 m). */
+const diveMs = (m: number) => Math.round(1500 + (m / MAX_DEPTH) * 1000);
+const EASE_OUT = "cubic-bezier(0.33, 1, 0.68, 1)"; // = easeOutCubic di DepthCounter
+const GREY = "#94a3b8";
+
+type Result = {
+  prompt: Prompt;
+  key: string;
+  points: number;
+  approved: boolean;
+  skipped: boolean;
+  count: number;
+  /** Kedalaman resmi (m) dari poin; 0 untuk jawaban baru/dilewati. */
+  depth: number;
+};
 type Top = { display: string; count: number };
+type Phase = "input" | "diving" | "landed" | "done";
 
 const ERR: Record<string, string> = {
   invalid: "Jawaban harus 2–30 huruf.",
   "bad-word": "Jawaban ini tidak diterima.",
   "slow-down": "Pelan-pelan, coba lagi sebentar.",
+  "bad-prompt": "Soal tidak dikenal, mulai ronde baru.",
   unavailable: "Server sedang bermasalah, coba lagi.",
 };
 
+function clearAll(ids: Set<number>) {
+  ids.forEach((id) => clearTimeout(id));
+  ids.clear();
+}
+
+const visualDepth = (r: Result) => (r.approved ? r.depth : r.skipped ? 0 : NEW_DEPTH);
+const colorOf = (r: Result) => (r.approved ? tierOf(r.depth).color : GREY);
+
+/* Hiasan statis (deterministik: aman untuk hidrasi). */
+const BUBBLES = [
+  { l: 6, s: 6, d: 9, w: -1 },
+  { l: 14, s: 4, d: 7, w: -5 },
+  { l: 23, s: 8, d: 11, w: -8 },
+  { l: 31, s: 3, d: 6.5, w: -2.5 },
+  { l: 42, s: 5, d: 10, w: -6 },
+  { l: 55, s: 4, d: 8, w: -0.5 },
+  { l: 63, s: 7, d: 12, w: -9 },
+  { l: 71, s: 3, d: 7.5, w: -4 },
+  { l: 79, s: 5, d: 9.5, w: -7 },
+  { l: 87, s: 4, d: 8.5, w: -3 },
+];
+const FISH = [
+  { m: 28, s: 22, d: 26, w: -4, c: "#d7f0ff", o: 0.5, rev: false, glow: false },
+  { m: 36, s: 14, d: 26, w: -5.5, c: "#d7f0ff", o: 0.45, rev: false, glow: false },
+  { m: 75, s: 18, d: 19, w: -11, c: "#bfe3ff", o: 0.4, rev: true, glow: false },
+  { m: 170, s: 34, d: 30, w: -6, c: "#9cc9ef", o: 0.3, rev: false, glow: false },
+  { m: 310, s: 70, d: 48, w: -20, c: "#7aa7d1", o: 0.16, rev: true, glow: false },
+  { m: 440, s: 20, d: 22, w: -9, c: "#6b93bd", o: 0.3, rev: false, glow: false },
+  { m: 620, s: 26, d: 28, w: -14, c: "#4f6f93", o: 0.45, rev: true, glow: true },
+  { m: 880, s: 24, d: 34, w: -3, c: "#3c5878", o: 0.5, rev: false, glow: true },
+];
+const RULER = Array.from({ length: MAX_DEPTH / 50 }, (_, i) => (i + 1) * 50);
+
+const OCEAN_BG = `linear-gradient(to bottom,
+  #a5dcf7 0px, #4aa8e0 ${SURF}px, #1a7fc0 ${SURF}px,
+  #0f5f9a ${yOf(100)}px, #0a4277 ${yOf(250)}px, #062a50 ${yOf(500)}px,
+  #03162f ${yOf(750)}px, #010a18 ${yOf(MAX_DEPTH)}px, #00040b ${WORLD_H}px)`;
+
+function KrillIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 40 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+      <path d="M7 14c3-7 12-10 20-8 5 1 8 4 9 8" />
+      <path d="M12 10.5l1.5 4M17 8.5l1 4.5M22 7.5l.5 4.5M27 7.8v4" />
+      <path d="M36 14l3-3M36 14l3.5 1.5M36 14l1 3.5" />
+      <path d="M7 14C4 10 3 6 5 1M7 14C4 13 1.5 12 .5 9" />
+      <path d="M13 16l-1.5 5M18 15.5l-1 5M23 15l-.5 4.5M28 14l-.5 4" />
+      <circle cx="9.5" cy="12" r="1.3" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function Fish({ glow }: { glow: boolean }) {
+  return (
+    <svg viewBox="0 0 40 20" className="block h-full w-full" aria-hidden>
+      <path d="M2 10Q14 0 28 10Q14 20 2 10ZM27 10L38 3L35.5 10L38 17Z" fill="currentColor" />
+      {glow && (
+        <>
+          <path d="M6 7Q4 2 0 3" stroke="currentColor" strokeWidth="1" fill="none" />
+          <circle cx="0.8" cy="3" r="1.6" className="krillion-lure" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** Angka KEDALAMAN yang menghitung naik/turun; hanya komponen kecil ini yang dirender ulang tiap frame. */
+function DepthCounter({ value, ms }: { value: number; ms: number }) {
+  const [n, setN] = useState(value);
+  const from = useRef(value);
+  useEffect(() => {
+    const a = from.current;
+    if (a === value) return;
+    const t0 = performance.now();
+    let id = 0;
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / ms);
+      const v = Math.round(a + (value - a) * (1 - (1 - k) ** 3));
+      from.current = v;
+      setN(v);
+      if (k < 1) id = requestAnimationFrame(step);
+    };
+    id = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(id);
+  }, [value, ms]);
+  return <>{n}</>;
+}
+
+function Panel({ label, children, className = "" }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <div className={`krillion-panel rounded-md px-2.5 py-1.5 ${className}`}>
+      <div className="text-[9px] font-semibold uppercase tracking-[0.2em] text-sky-200/70">{label}</div>
+      <div className="font-display text-lg leading-tight text-white tabular-nums sm:text-xl">{children}</div>
+    </div>
+  );
+}
+
 export default function Krillion() {
   // null sampai efek pertama jalan: pilihan acak tidak boleh terjadi saat render (hidrasi).
-  const [prompt, setPrompt] = useState<Prompt | null>(null);
-  const [items, setItems] = useState<Item[]>([]);
+  const [round, setRound] = useState<Prompt[] | null>(null);
+  const [idx, setIdx] = useState(0);
+  const [results, setResults] = useState<Result[]>([]);
+  const [phase, setPhase] = useState<Phase>("input");
+  const [dive, setDive] = useState<Result | null>(null);
+  /** Kedalaman (m) yang sedang dituju tag + kamera. */
+  const [cur, setCur] = useState(0);
+  const [ms, setMs] = useState(900);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [done, setDone] = useState(false);
+  const [offline, setOffline] = useState(false);
   const [best, setBest] = useState(0);
-  const [reveal, setReveal] = useState<Top[] | null>(null);
+  const [newBest, setNewBest] = useState(false);
+  const [tops, setTops] = useState<Record<string, Top[] | null>>({});
+  const [vh, setVh] = useState(480);
   const inputRef = useRef<HTMLInputElement>(null);
+  const oceanRef = useRef<HTMLDivElement>(null);
+  // Set tetap (tidak pernah diganti) -> aman dipakai di cleanup efek.
+  const timers = useRef(new Set<number>());
 
-  const total = items.reduce((s, i) => s + i.points, 0);
+  const later = (fn: () => void, wait: number) => {
+    const id = window.setTimeout(() => {
+      timers.current.delete(id);
+      fn();
+    }, wait);
+    timers.current.add(id);
+  };
 
   const start = useCallback(() => {
-    setPrompt(PROMPTS[Math.floor(Math.random() * PROMPTS.length)]);
-    setItems([]);
+    clearAll(timers.current);
+    setRound(pickRound());
+    setIdx(0);
+    setResults([]);
+    setPhase("input");
+    setDive(null);
+    setMs(900);
+    setCur(0);
     setText("");
     setErr("");
-    setDone(false);
-    setReveal(null);
+    setTops({});
+    setNewBest(false);
     setBest(Number(store.get(BEST_KEY)) || 0);
   }, []);
 
   useEffect(() => {
+    const t = timers.current;
     start();
+    return () => clearAll(t);
   }, [start]);
 
-  const finish = useCallback(
-    (list: Item[]) => {
-      if (!prompt) return;
-      setDone(true);
-      const sum = list.reduce((s, i) => s + i.points, 0);
-      const prev = Number(store.get(BEST_KEY)) || 0;
-      if (sum > prev) {
-        store.set(BEST_KEY, String(sum));
-        setBest(sum);
-        reportScore("krillion", sum);
-      }
-      fetch(`/api/krillion?prompt=${encodeURIComponent(prompt.id)}`, { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : Promise.reject()))
-        .then((d: { entries: Top[] }) => setReveal(d.entries))
-        .catch(() => setReveal([]));
-    },
-    [prompt],
-  );
+  const ready = round !== null;
+  useEffect(() => {
+    const el = oceanRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setVh(e.contentRect.height));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ready]);
 
-  async function add() {
-    if (!prompt || busy || done) return;
+  useEffect(() => {
+    if (phase === "input") inputRef.current?.focus({ preventScroll: true });
+  }, [phase, idx]);
+
+  function launch(r: Result) {
+    const target = visualDepth(r);
+    const t = diveMs(target);
+    setDive(r);
+    setText("");
+    setErr("");
+    setPhase("diving");
+    setMs(t);
+    // Tag dirender dulu di permukaan, lalu target diubah supaya transisi berjalan.
+    later(() => setCur(target), 60);
+    later(() => {
+      setResults((rs) => [...rs, r]);
+      setPhase("landed");
+    }, 60 + t + 80);
+  }
+
+  async function submit(skip = false) {
+    if (!round || busy || phase !== "input") return;
+    const prompt = round[idx];
+    if (skip) return launch({ prompt, key: "", points: 0, approved: false, skipped: true, count: 0, depth: 0 });
     const key = normalize(text);
     if (!validKey(key)) return setErr(ERR.invalid);
-    if (items.some((i) => i.key === key)) return setErr("Sudah kamu jawab.");
     setBusy(true);
     setErr("");
     try {
@@ -77,128 +245,362 @@ export default function Krillion() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ prompt: prompt.id, answer: key }),
       });
-      const d = (await res.json()) as { approved?: boolean; points?: number; reason?: string };
-      if (!res.ok) return setErr(ERR[d.reason ?? ""] ?? ERR.unavailable);
-      const next = [...items, { key, points: d.points ?? 0, approved: !!d.approved }];
-      setItems(next);
-      setText("");
-      if (next.length >= MAX_ANSWERS) finish(next);
+      const d = (await res.json().catch(() => ({}))) as {
+        approved?: boolean;
+        points?: number;
+        count?: number;
+        offline?: boolean;
+        reason?: string;
+      };
+      if (!res.ok) {
+        setErr(res.status === 503 ? ERR.unavailable : (ERR[d.reason ?? ""] ?? ERR.unavailable));
+        return;
+      }
+      if (d.offline) setOffline(true);
+      const approved = !!d.approved;
+      const pts = approved ? (d.points ?? 0) : 0;
+      launch({ prompt, key, points: pts, approved, skipped: false, count: d.count ?? 0, depth: approved ? depthOf(pts) : 0 });
     } catch {
       setErr(ERR.unavailable);
     } finally {
       setBusy(false);
-      inputRef.current?.focus();
     }
   }
 
-  if (!prompt) return <div className="w-[min(94vw,460px)]" />;
+  function finish(list: Result[]) {
+    setPhase("done");
+    const sum = list.reduce((s, r) => s + r.points, 0);
+    const prev = Number(store.get(BEST_KEY)) || 0;
+    if (sum > prev) {
+      store.set(BEST_KEY, String(sum));
+      setBest(sum);
+      setNewBest(true);
+      reportScore("krillion", sum);
+    }
+    setTops(Object.fromEntries(list.map((r) => [r.prompt.id, null])));
+    for (const r of list) {
+      const id = r.prompt.id;
+      fetch(`/api/krillion?prompt=${encodeURIComponent(id)}`, { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : Promise.reject()))
+        .then((d: { entries?: Top[] }) => setTops((t) => ({ ...t, [id]: d.entries ?? [] })))
+        .catch(() => setTops((t) => ({ ...t, [id]: [] })));
+    }
+  }
+
+  function next() {
+    if (phase !== "landed") return;
+    setDive(null);
+    setMs(900);
+    setCur(0);
+    if (idx + 1 >= ROUND_PROMPTS) return finish(results);
+    setIdx(idx + 1);
+    setPhase("input");
+  }
+
+  if (!round) return <div className="h-[min(64vh,560px)] w-[min(94vw,560px)]" />;
+
+  const total = results.reduce((s, r) => s + r.points, 0);
+  const deepest = results.reduce((m, r) => Math.max(m, r.depth), 0);
+  const prompt = round[Math.min(idx, round.length - 1)];
+  const diving = phase === "diving";
+  const transition = `transform ${ms}ms ${diving ? EASE_OUT : "cubic-bezier(0.65, 0, 0.35, 1)"}`;
+  // Kamera: tag dijaga di ~45% tinggi laut, dijepit agar tidak keluar dunia.
+  const cam = Math.max(-(WORLD_H - vh), Math.min(0, vh * 0.45 - yOf(cur)));
+  const landed = phase === "landed" && dive ? dive : null;
+  const pins = results.filter((r) => r !== dive && !r.skipped);
+  const passedFact = landed?.approved ? [...DEPTH_FACTS].reverse().find((f) => f.m <= landed.depth) : undefined;
+  const hudDepth = phase === "done" ? deepest : diving || landed ? cur : 0;
 
   const btn =
-    "rounded-lg border border-[var(--line)] px-3 py-1 text-[var(--fg)] transition-colors hover:border-[var(--accent)] disabled:opacity-40";
+    "rounded-lg border border-[var(--line)] px-3 py-2 text-sm text-[var(--fg)] transition-colors hover:border-[var(--accent)] disabled:opacity-40";
 
   return (
-    <div className="flex w-[min(94vw,460px)] flex-col gap-3">
-      <div className="flex items-baseline justify-between">
-        <div>
-          <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">Krillion</div>
-          <div className="text-xs text-[var(--dim)]">Sebutkan jawaban langka. Menyelam lebih dalam.</div>
-        </div>
-        <div className="text-right text-xs text-[var(--dim)]">
-          <div>Rekor {best}</div>
-          <div>
-            {items.length}/{MAX_ANSWERS} jawaban
+    <div className="flex w-[min(94vw,560px)] flex-col gap-2.5">
+      <div className="flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <KrillIcon className="h-5 w-8 text-rose-400" />
+            <span className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">Krillion</span>
           </div>
+          <div className="text-xs text-[var(--dim)]">Jawab yang jarang terpikir orang — makin langka, makin dalam kamu tenggelam.</div>
+        </div>
+        <div className="shrink-0 text-right text-xs text-[var(--dim)]">
+          Rekor <span className="font-display text-[var(--fg)]">{best}</span>
+          <span className="text-[10px]"> / {MAX_ROUND_SCORE}</span>
         </div>
       </div>
 
-      <div className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-center text-[var(--fg)]">
-        {prompt.text}
-      </div>
-
-      {!done && (
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void add();
-          }}
+      {/* ---------------- laut ---------------- */}
+      <div
+        ref={oceanRef}
+        className="krillion-ocean relative h-[min(64vh,560px)] w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-[#00040b] select-none"
+      >
+        <div
+          className="absolute inset-x-0 top-0"
+          style={{ height: WORLD_H, background: OCEAN_BG, transform: `translateY(${cam}px)`, transition }}
         >
-          <input
-            ref={inputRef}
-            value={text}
-            onChange={(e) => setText(e.target.value.slice(0, 30))}
-            placeholder="Ketik jawaban lalu Enter"
-            autoFocus
-            maxLength={30}
-            disabled={busy}
-            className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-2 text-[var(--fg)] outline-none focus:border-[var(--accent)]"
-          />
-          <button type="submit" disabled={busy || !text.trim()} className={btn}>
-            Kirim
-          </button>
-        </form>
-      )}
-      {err && <div className="text-xs text-[var(--accent)]">{err}</div>}
+          <div className="krillion-rays absolute inset-x-0" style={{ top: SURF, height: 260 * PX }} />
+          <div className="krillion-wave absolute inset-x-0 h-2" style={{ top: SURF - 4 }} />
 
-      <ul className="flex flex-col gap-1">
-        {items.map((i) => (
-          <li
-            key={i.key}
-            className="flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-2 text-sm"
-          >
-            <span className="min-w-0 truncate text-[var(--fg)]">{i.key}</span>
-            {i.approved ? (
-              <span className="shrink-0 text-xs">
-                <span className={rarity(i.points) === "Langka" ? "text-[var(--accent)]" : "text-[var(--dim)]"}>
-                  {rarity(i.points)}
-                </span>{" "}
-                <span className="font-semibold text-[var(--fg)]">+{i.points}</span>
+          {/* garis tingkatan */}
+          {TIERS.slice(1).map((t) => (
+            <div key={t.name} className="absolute left-0 right-11" style={{ top: yOf(t.from) }}>
+              <div className="border-t border-dashed opacity-50" style={{ borderColor: t.color }} />
+              <div
+                className="font-display absolute bottom-1 left-2.5 text-[10px] tracking-[0.15em]"
+                style={{ color: t.color, textShadow: `0 0 8px ${t.color}` }}
+              >
+                {t.name} · {t.from / 10}+
+              </div>
+            </div>
+          ))}
+
+          {/* fakta kedalaman */}
+          {DEPTH_FACTS.map((f) => (
+            <div
+              key={f.m}
+              className="absolute left-2.5 max-w-[46%] text-[10px] leading-snug text-sky-100/55"
+              style={{ top: yOf(f.m) + 4 }}
+            >
+              <span className="font-display text-sky-200/70">{f.m} m</span> · {f.text}
+              <span className="block text-sky-100/35">tekanan {pressureAt(f.m)}× permukaan</span>
+            </div>
+          ))}
+
+          {/* penggaris */}
+          <div className="absolute bottom-0 right-0 w-11 border-l border-white/10" style={{ top: SURF }}>
+            {RULER.map((m) => {
+              const major = m % 100 === 0;
+              return (
+                <div key={m} className="absolute right-0 flex items-center gap-1" style={{ top: m * PX - 1 }}>
+                  {major && <span className="font-display text-[9px] text-sky-100/60">-{m}m</span>}
+                  <span className={`block h-px bg-sky-100/40 ${major ? "w-2.5" : "w-1.5"}`} />
+                </div>
+              );
+            })}
+          </div>
+
+          {/* ikan */}
+          {FISH.map((f, i) => (
+            <div
+              key={i}
+              className="krillion-swim pointer-events-none absolute inset-x-0"
+              style={
+                {
+                  top: yOf(f.m),
+                  animationDuration: `${f.d}s`,
+                  animationDelay: `${f.w}s`,
+                  animationDirection: f.rev ? "reverse" : "normal",
+                } as CSSProperties
+              }
+            >
+              <div
+                style={{ width: f.s, height: f.s / 2, color: f.c, opacity: f.o, transform: f.rev ? "scaleX(-1)" : undefined }}
+              >
+                <Fish glow={f.glow} />
+              </div>
+            </div>
+          ))}
+
+          <div className="font-display absolute inset-x-0 text-center text-[10px] tracking-[0.3em] text-sky-100/25" style={{ top: yOf(MAX_DEPTH) + 70 }}>
+            DASAR PERMAINAN · {MAX_DEPTH} M
+          </div>
+
+          {/* jawaban sebelumnya di ronde ini */}
+          {pins.map((r, i) => (
+            <div key={i} className="absolute inset-x-0 flex justify-center" style={{ top: yOf(visualDepth(r)) }}>
+              <span
+                className="krillion-pin font-display -translate-y-1/2 rounded px-1.5 py-0.5 text-[9px] uppercase"
+                style={{ "--t": colorOf(r) } as CSSProperties}
+              >
+                {r.key}
               </span>
-            ) : (
-              <span className="shrink-0 text-xs text-[var(--dim)]">Dicatat — belum terverifikasi (0)</span>
-            )}
-          </li>
-        ))}
-      </ul>
+            </div>
+          ))}
 
-      <div className="flex items-center justify-between">
-        <div className="text-[var(--fg)]">
-          Total: <span className="font-semibold">{total}</span>
+          {/* tag yang sedang tenggelam */}
+          {dive && (
+            <div
+              className="absolute inset-x-0 top-0 z-10 flex justify-center"
+              style={{ transform: `translateY(${yOf(cur)}px)`, transition }}
+            >
+              <div className="-translate-y-1/2">
+                <div
+                  className={`krillion-tag font-display flex items-center gap-2 rounded-md px-3 py-1.5 text-sm uppercase tracking-wider sm:text-base ${dive.approved ? "" : "krillion-tag-new"}`}
+                  style={{ "--t": colorOf(dive) } as CSSProperties}
+                >
+                  <span className="max-w-[60vw] truncate">{dive.skipped ? "dilewati" : dive.key}</span>
+                  {landed && <span className="text-xs opacity-90">+{dive.points}</span>}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
-        {done ? (
-          <button onClick={start} className={btn}>
-            Ronde baru
-          </button>
-        ) : (
-          <button onClick={() => finish(items)} disabled={!items.length || busy} className={btn}>
-            Selesai
-          </button>
+
+        {/* gelembung */}
+        <div className="pointer-events-none absolute inset-0" aria-hidden>
+          {BUBBLES.map((b, i) => (
+            <span
+              key={i}
+              className="krillion-bubble"
+              style={{ left: `${b.l}%`, width: b.s, height: b.s, animationDuration: `${b.d}s`, animationDelay: `${b.w}s` }}
+            />
+          ))}
+        </div>
+        <div className="krillion-vignette pointer-events-none absolute inset-0" aria-hidden />
+
+        {/* HUD */}
+        <div className="absolute inset-x-0 top-0 z-20 flex flex-col items-center gap-2 p-2.5">
+          <div className="flex w-full items-start justify-between gap-2">
+            <Panel label="Kedalaman" className="min-w-[5.5rem]">
+              <DepthCounter value={hudDepth} ms={ms} />
+              <span className="ml-0.5 text-xs text-sky-200/70">m</span>
+            </Panel>
+            <div className="krillion-panel flex flex-col items-center gap-1 rounded-md px-2.5 py-1.5">
+              <div className="text-[9px] font-semibold uppercase tracking-[0.2em] text-sky-200/70">
+                {phase === "done" ? "Ronde selesai" : `Soal ${idx + 1} dari ${ROUND_PROMPTS}`}
+              </div>
+              <div className="flex gap-1">
+                {Array.from({ length: ROUND_PROMPTS }, (_, i) => {
+                  const r = results[i];
+                  const current = i === idx && phase !== "done" && !r;
+                  return (
+                    <span
+                      key={i}
+                      className={`h-2.5 w-2.5 rounded-[2px] border ${current ? "krillion-blink border-white/80" : "border-white/25"}`}
+                      style={r ? { background: colorOf(r), borderColor: colorOf(r), boxShadow: `0 0 6px ${colorOf(r)}` } : undefined}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+            <Panel label="Skor" className="min-w-[5.5rem] text-right">
+              {total}
+            </Panel>
+          </div>
+          {phase !== "done" && (
+            <div className="krillion-panel max-w-[92%] rounded-full px-3 py-1 text-center text-sm text-white">{prompt.text}</div>
+          )}
+        </div>
+
+        {/* hasil penyelaman */}
+        {landed && (
+          <div className="krillion-card krillion-rise-in absolute inset-x-2.5 bottom-2.5 z-20 rounded-xl p-3 text-sm text-sky-50">
+            {landed.approved ? (
+              <>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span
+                    className="font-display text-base tracking-[0.12em]"
+                    style={{ color: tierOf(landed.depth).color, textShadow: `0 0 10px ${tierOf(landed.depth).color}` }}
+                  >
+                    {tierOf(landed.depth).name}
+                  </span>
+                  <span className="font-display text-base text-white">+{landed.points} poin</span>
+                </div>
+                <div className="mt-0.5 text-xs text-sky-100/75">
+                  {landed.depth} m · tekanan {pressureAt(landed.depth)}× permukaan
+                  {passedFact && <> · lebih dalam dari “{passedFact.text.toLowerCase()}”</>}
+                </div>
+              </>
+            ) : landed.skipped ? (
+              <div className="text-xs text-sky-100/80">Soal dilewati · 0 poin</div>
+            ) : (
+              <div className="text-xs text-sky-100/85">
+                Jawaban baru tercatat — jadi resmi setelah 3 orang menjawabnya
+                {landed.count > 0 && <> (sekarang {Math.min(landed.count, 3)}/3)</>}. 0 poin untuk saat ini.
+              </div>
+            )}
+            <button
+              autoFocus
+              onClick={next}
+              className="mt-2.5 w-full rounded-lg bg-white/15 py-1.5 font-display text-sm tracking-[0.15em] text-white transition-colors hover:bg-white/25"
+            >
+              {idx + 1 >= ROUND_PROMPTS ? "LIHAT HASIL" : "LANJUT"}
+            </button>
+          </div>
+        )}
+
+        {/* ringkasan ronde */}
+        {phase === "done" && (
+          <div className="krillion-card krillion-rise-in absolute inset-x-2.5 bottom-2.5 top-[4.6rem] z-30 flex flex-col rounded-xl p-3 text-sky-50">
+            <div className="flex items-baseline justify-between">
+              <div className="font-display text-sm tracking-[0.15em]">HASIL RONDE</div>
+              <div className="font-display text-lg">
+                {total}
+                <span className="text-xs text-sky-200/60"> / {MAX_ROUND_SCORE}</span>
+              </div>
+            </div>
+            {newBest && total > 0 && <div className="text-xs text-amber-300">Rekor baru!</div>}
+            <ol className="mt-2 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-1">
+              {results.map((r, i) => {
+                const top = tops[r.prompt.id];
+                const color = colorOf(r);
+                return (
+                  <li key={i} className="rounded-lg bg-white/5 px-2.5 py-1.5">
+                    <div className="truncate text-[11px] text-sky-100/55">{r.prompt.text}</div>
+                    <div className="flex items-center justify-between gap-2 text-sm">
+                      <span className="min-w-0 truncate font-semibold uppercase" style={{ color }}>
+                        {r.skipped ? "—" : r.key}
+                      </span>
+                      <span className="shrink-0 text-xs">
+                        <span style={{ color }}>
+                          {r.approved ? tierOf(r.depth).name : r.skipped ? "DILEWATI" : "BARU"}
+                        </span>{" "}
+                        <span className="font-display text-white">+{r.points}</span>
+                      </span>
+                    </div>
+                    <div className="truncate text-[11px] text-sky-100/50">
+                      Jawaban paling umum:{" "}
+                      {top === undefined || top === null
+                        ? "memuat…"
+                        : top.length
+                          ? top.slice(0, 3).map((t) => t.display).join(", ")
+                          : "belum tersedia"}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+            <button
+              onClick={start}
+              autoFocus
+              className="mt-2.5 w-full rounded-lg bg-white/15 py-1.5 font-display text-sm tracking-[0.15em] text-white transition-colors hover:bg-white/25"
+            >
+              RONDE BARU
+            </button>
+          </div>
         )}
       </div>
 
-      {done && (
-        <div className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-sm">
-          <div className="mb-2 text-[var(--fg)]">
-            Ronde selesai: <span className="font-semibold">{total}</span> poin
-            {total > 0 && total >= best ? " — rekor!" : ""}
-          </div>
-          <div className="mb-1 text-xs text-[var(--dim)]">Jawaban terpopuler</div>
-          {reveal === null ? (
-            <div className="text-xs text-[var(--dim)]">Memuat…</div>
-          ) : reveal.length === 0 ? (
-            <div className="text-xs text-[var(--dim)]">Belum tersedia.</div>
-          ) : (
-            <ol className="flex flex-col gap-0.5">
-              {reveal.map((t, n) => (
-                <li key={t.display} className="flex justify-between text-[var(--fg)]">
-                  <span>
-                    {n + 1}. {t.display}
-                  </span>
-                  <span className="text-[var(--dim)]">{t.count}</span>
-                </li>
-              ))}
-            </ol>
-          )}
+      {/* ---------------- input ---------------- */}
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <input
+          ref={inputRef}
+          value={text}
+          onChange={(e) => setText(e.target.value.slice(0, 30))}
+          placeholder={phase === "input" ? "Ketik jawaban lalu Enter" : "…"}
+          aria-label={prompt.text}
+          maxLength={30}
+          disabled={busy || phase !== "input"}
+          className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-2 text-[var(--fg)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
+        />
+        <button type="submit" disabled={busy || phase !== "input" || !text.trim()} className={btn}>
+          Selam
+        </button>
+        <button type="button" onClick={() => void submit(true)} disabled={busy || phase !== "input"} className={btn}>
+          Lewati
+        </button>
+      </form>
+      {(err || offline) && (
+        <div className="flex justify-between gap-2 text-xs">
+          <span className="text-[var(--accent)]">{err}</span>
+          {offline && <span className="text-[var(--dim)]">mode offline: database belum siap</span>}
         </div>
       )}
     </div>
