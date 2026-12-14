@@ -55,12 +55,39 @@ function seedRemote(promptId: string): Promise<void> {
     p = sb("krillion_answers?on_conflict=prompt_id,answer_key", {
       method: "POST",
       body: JSON.stringify(rows),
-    }, "resolution=ignore-duplicates,return=minimal").then(() => undefined);
+    }, "resolution=ignore-duplicates,return=minimal").then(() => promoteSeeds(promptId, rows));
     // Gagal -> boleh dicoba lagi di permintaan berikutnya.
     p.catch(() => seeded.delete(promptId));
     seeded.set(promptId, p);
   }
   return p;
+}
+
+/**
+ * Jawaban yang dulu dikirim pemain sebelum masuk data bawaan masih tersimpan "belum resmi".
+ * ignore-duplicates tidak menyentuh baris itu, jadi resmikan di sini dan tambahkan jumlah
+ * bawaannya supaya poinnya tidak terlalu tinggi. Biasanya cuma beberapa baris per prompt.
+ */
+async function promoteSeeds(promptId: string, rows: { answer_key: string; count: number }[]): Promise<void> {
+  const seedCount = new Map(rows.map((r) => [r.answer_key, r.count]));
+  const promoted: { answer_key: string; count: number }[] = [];
+  // Dipecah per 50 kunci supaya URL filter in.(...) tidak terlalu panjang.
+  for (let i = 0; i < rows.length; i += 50) {
+    const list = rows.slice(i, i + 50).map((r) => `"${r.answer_key}"`).join(",");
+    const res = await sb(
+      `krillion_answers?prompt_id=eq.${encodeURIComponent(promptId)}&approved=eq.false&answer_key=in.(${encodeURIComponent(list)})&select=answer_key,count`,
+      { method: "PATCH", body: JSON.stringify({ approved: true }) },
+      "return=representation",
+    );
+    promoted.push(...((await res.json()) as { answer_key: string; count: number }[]));
+  }
+  for (const r of promoted) {
+    await sb(
+      `krillion_answers?prompt_id=eq.${encodeURIComponent(promptId)}&answer_key=eq.${encodeURIComponent(r.answer_key)}`,
+      { method: "PATCH", body: JSON.stringify({ count: r.count + (seedCount.get(r.answer_key) ?? 0) }) },
+      "return=minimal",
+    );
+  }
 }
 
 /* ---------------------------------------------------------------- memori */

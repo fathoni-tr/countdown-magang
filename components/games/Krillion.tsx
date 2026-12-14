@@ -5,14 +5,15 @@ import {
   DEPTH_FACTS,
   depthOf,
   MAX_DEPTH,
+  MAX_DIVE,
   MAX_ROUND_SCORE,
   normalize,
   pickRound,
   pressureAt,
   ROUND_PROMPTS,
-  TIERS,
   tierOf,
   validKey,
+  ZONES,
   type Prompt,
 } from "@/lib/krillion";
 import { reportScore } from "@/lib/player";
@@ -20,14 +21,13 @@ import { store } from "@/lib/storage";
 
 const BEST_KEY = "krillion-best";
 
-/* Geometri laut (px). Permukaan di SURF, 1 m = PX px, dasar permainan di MAX_DEPTH. */
-const PX = 2.4;
+/* Geometri laut (px). Permukaan di SURF, 1 m = PX px. Kedalaman bertambah sepanjang ronde,
+   jadi dunianya sedalam MAX_DIVE (7 jawaban x 1000 m). */
+const PX = 1.6;
 const SURF = 150;
-const WORLD_H = SURF + MAX_DEPTH * PX + 240;
+const WORLD_H = SURF + MAX_DIVE * PX + 240;
 const yOf = (m: number) => SURF + m * PX;
-/** Jawaban baru (belum resmi) hanya tenggelam sedikit. */
-const NEW_DEPTH = 8;
-/** Durasi tenggelam: 1,5 s (dangkal) sampai 2,5 s (1000 m). */
+/** Durasi tenggelam menurut tambahan kedalaman: 1,5 s (dangkal) sampai 2,5 s (+1000 m). */
 const diveMs = (m: number) => Math.round(1500 + (m / MAX_DEPTH) * 1000);
 const EASE_OUT = "cubic-bezier(0.33, 1, 0.68, 1)"; // = easeOutCubic di DepthCounter
 const GREY = "#94a3b8";
@@ -39,8 +39,11 @@ type Result = {
   approved: boolean;
   skipped: boolean;
   count: number;
-  /** Kedalaman resmi (m) dari poin; 0 untuk jawaban baru/dilewati. */
+  /** Tambahan kedalaman (m) dari poin; 0 untuk jawaban baru/dilewati. Menentukan tingkat kelangkaan. */
   depth: number;
+  /** Kedalaman total sebelum dan sesudah jawaban ini (m). */
+  from: number;
+  to: number;
 };
 type Top = { display: string; count: number };
 type Phase = "input" | "diving" | "landed" | "done";
@@ -58,7 +61,6 @@ function clearAll(ids: Set<number>) {
   ids.clear();
 }
 
-const visualDepth = (r: Result) => (r.approved ? r.depth : r.skipped ? 0 : NEW_DEPTH);
 const colorOf = (r: Result) => (r.approved ? tierOf(r.depth).color : GREY);
 
 /* Hiasan statis (deterministik: aman untuk hidrasi). */
@@ -78,18 +80,19 @@ const FISH = [
   { m: 28, s: 22, d: 26, w: -4, c: "#d7f0ff", o: 0.5, rev: false, glow: false },
   { m: 36, s: 14, d: 26, w: -5.5, c: "#d7f0ff", o: 0.45, rev: false, glow: false },
   { m: 75, s: 18, d: 19, w: -11, c: "#bfe3ff", o: 0.4, rev: true, glow: false },
-  { m: 170, s: 34, d: 30, w: -6, c: "#9cc9ef", o: 0.3, rev: false, glow: false },
-  { m: 310, s: 70, d: 48, w: -20, c: "#7aa7d1", o: 0.16, rev: true, glow: false },
-  { m: 440, s: 20, d: 22, w: -9, c: "#6b93bd", o: 0.3, rev: false, glow: false },
-  { m: 620, s: 26, d: 28, w: -14, c: "#4f6f93", o: 0.45, rev: true, glow: true },
-  { m: 880, s: 24, d: 34, w: -3, c: "#3c5878", o: 0.5, rev: false, glow: true },
+  { m: 250, s: 34, d: 30, w: -6, c: "#9cc9ef", o: 0.3, rev: false, glow: false },
+  { m: 600, s: 70, d: 48, w: -20, c: "#7aa7d1", o: 0.16, rev: true, glow: false },
+  { m: 1300, s: 20, d: 22, w: -9, c: "#6b93bd", o: 0.3, rev: false, glow: false },
+  { m: 2600, s: 26, d: 28, w: -14, c: "#4f6f93", o: 0.45, rev: true, glow: true },
+  { m: 4500, s: 24, d: 34, w: -3, c: "#3c5878", o: 0.5, rev: false, glow: true },
+  { m: 6400, s: 22, d: 30, w: -11, c: "#3c5878", o: 0.5, rev: true, glow: true },
 ];
-const RULER = Array.from({ length: MAX_DEPTH / 50 }, (_, i) => (i + 1) * 50);
+const RULER = Array.from({ length: MAX_DIVE / 100 }, (_, i) => (i + 1) * 100);
 
 const OCEAN_BG = `linear-gradient(to bottom,
   #a5dcf7 0px, #4aa8e0 ${SURF}px, #1a7fc0 ${SURF}px,
-  #0f5f9a ${yOf(100)}px, #0a4277 ${yOf(250)}px, #062a50 ${yOf(500)}px,
-  #03162f ${yOf(750)}px, #010a18 ${yOf(MAX_DEPTH)}px, #00040b ${WORLD_H}px)`;
+  #0f5f9a ${yOf(200)}px, #0a4277 ${yOf(600)}px, #062a50 ${yOf(1000)}px,
+  #03162f ${yOf(2500)}px, #010a18 ${yOf(4000)}px, #00040b ${WORLD_H}px)`;
 
 function KrillIcon({ className = "" }: { className?: string }) {
   return (
@@ -216,8 +219,8 @@ export default function Krillion() {
   }, [phase, idx]);
 
   function launch(r: Result) {
-    const target = visualDepth(r);
-    const t = diveMs(target);
+    const target = r.to;
+    const t = diveMs(r.to - r.from);
     setDive(r);
     setText("");
     setErr("");
@@ -234,7 +237,8 @@ export default function Krillion() {
   async function submit(skip = false) {
     if (!round || busy || phase !== "input") return;
     const prompt = round[idx];
-    if (skip) return launch({ prompt, key: "", points: 0, approved: false, skipped: true, count: 0, depth: 0 });
+    const from = cur;
+    if (skip) return launch({ prompt, key: "", points: 0, approved: false, skipped: true, count: 0, depth: 0, from, to: from });
     const key = normalize(text);
     if (!validKey(key)) return setErr(ERR.invalid);
     setBusy(true);
@@ -246,6 +250,7 @@ export default function Krillion() {
         body: JSON.stringify({ prompt: prompt.id, answer: key }),
       });
       const d = (await res.json().catch(() => ({}))) as {
+        key?: string;
         approved?: boolean;
         points?: number;
         count?: number;
@@ -259,7 +264,8 @@ export default function Krillion() {
       if (d.offline) setOffline(true);
       const approved = !!d.approved;
       const pts = approved ? (d.points ?? 0) : 0;
-      launch({ prompt, key, points: pts, approved, skipped: false, count: d.count ?? 0, depth: approved ? depthOf(pts) : 0 });
+      const gain = approved ? depthOf(pts) : 0;
+      launch({ prompt, key: d.key || key, points: pts, approved, skipped: false, count: d.count ?? 0, depth: gain, from, to: from + gain });
     } catch {
       setErr(ERR.unavailable);
     } finally {
@@ -289,9 +295,8 @@ export default function Krillion() {
 
   function next() {
     if (phase !== "landed") return;
+    // Kamera tetap di kedalaman sekarang: jawaban berikutnya menyelam lebih dalam dari sini.
     setDive(null);
-    setMs(900);
-    setCur(0);
     if (idx + 1 >= ROUND_PROMPTS) return finish(results);
     setIdx(idx + 1);
     setPhase("input");
@@ -300,16 +305,18 @@ export default function Krillion() {
   if (!round) return <div className="h-[min(64vh,560px)] w-[min(94vw,560px)]" />;
 
   const total = results.reduce((s, r) => s + r.points, 0);
-  const deepest = results.reduce((m, r) => Math.max(m, r.depth), 0);
   const prompt = round[Math.min(idx, round.length - 1)];
   const diving = phase === "diving";
   const transition = `transform ${ms}ms ${diving ? EASE_OUT : "cubic-bezier(0.65, 0, 0.35, 1)"}`;
   // Kamera: tag dijaga di ~45% tinggi laut, dijepit agar tidak keluar dunia.
   const cam = Math.max(-(WORLD_H - vh), Math.min(0, vh * 0.45 - yOf(cur)));
   const landed = phase === "landed" && dive ? dive : null;
-  const pins = results.filter((r) => r !== dive && !r.skipped);
-  const passedFact = landed?.approved ? [...DEPTH_FACTS].reverse().find((f) => f.m <= landed.depth) : undefined;
-  const hudDepth = phase === "done" ? deepest : diving || landed ? cur : 0;
+  // Jawaban di kedalaman yang sama (mis. jawaban baru tanpa poin) ditumpuk ke bawah supaya tidak menimpa.
+  const pins = results
+    .filter((r) => r !== dive && !r.skipped)
+    .map((r, i, all) => ({ r, stack: all.slice(0, i).filter((o) => o.to === r.to).length }));
+  const passedFact = landed?.approved ? [...DEPTH_FACTS].reverse().find((f) => f.m > landed.from && f.m <= landed.to) : undefined;
+  const hudDepth = cur;
 
   const btn =
     "rounded-lg border border-[var(--line)] px-3 py-2 text-sm text-[var(--fg)] transition-colors hover:border-[var(--accent)] disabled:opacity-40";
@@ -342,15 +349,15 @@ export default function Krillion() {
           <div className="krillion-rays absolute inset-x-0" style={{ top: SURF, height: 260 * PX }} />
           <div className="krillion-wave absolute inset-x-0 h-2" style={{ top: SURF - 4 }} />
 
-          {/* garis tingkatan */}
-          {TIERS.slice(1).map((t) => (
+          {/* garis zona laut */}
+          {ZONES.map((t) => (
             <div key={t.name} className="absolute left-0 right-11" style={{ top: yOf(t.from) }}>
               <div className="border-t border-dashed opacity-50" style={{ borderColor: t.color }} />
               <div
                 className="font-display absolute bottom-1 left-2.5 text-[10px] tracking-[0.15em]"
                 style={{ color: t.color, textShadow: `0 0 8px ${t.color}` }}
               >
-                {t.name} · {t.from / 10}+
+                {t.name}
               </div>
             </div>
           ))}
@@ -402,13 +409,13 @@ export default function Krillion() {
             </div>
           ))}
 
-          <div className="font-display absolute inset-x-0 text-center text-[10px] tracking-[0.3em] text-sky-100/25" style={{ top: yOf(MAX_DEPTH) + 70 }}>
-            DASAR PERMAINAN · {MAX_DEPTH} M
+          <div className="font-display absolute inset-x-0 text-center text-[10px] tracking-[0.3em] text-sky-100/25" style={{ top: yOf(MAX_DIVE) + 70 }}>
+            DASAR PERMAINAN · {MAX_DIVE} M
           </div>
 
           {/* jawaban sebelumnya di ronde ini */}
-          {pins.map((r, i) => (
-            <div key={i} className="absolute inset-x-0 flex justify-center" style={{ top: yOf(visualDepth(r)) }}>
+          {pins.map(({ r, stack }, i) => (
+            <div key={i} className="absolute inset-x-0 flex justify-center" style={{ top: yOf(r.to) + stack * 18 }}>
               <span
                 className="krillion-pin font-display -translate-y-1/2 rounded px-1.5 py-0.5 text-[9px] uppercase"
                 style={{ "--t": colorOf(r) } as CSSProperties}
@@ -498,7 +505,7 @@ export default function Krillion() {
                   <span className="font-display text-base text-white">+{landed.points} poin</span>
                 </div>
                 <div className="mt-0.5 text-xs text-sky-100/75">
-                  {landed.depth} m · tekanan {pressureAt(landed.depth)}× permukaan
+                  +{landed.depth} m · kedalaman {landed.to} m · tekanan {pressureAt(landed.to)}× permukaan
                   {passedFact && <> · lebih dalam dari “{passedFact.text.toLowerCase()}”</>}
                 </div>
               </>
@@ -530,6 +537,7 @@ export default function Krillion() {
                 <span className="text-xs text-sky-200/60"> / {MAX_ROUND_SCORE}</span>
               </div>
             </div>
+            <div className="text-xs text-sky-100/70">Kedalaman akhir {cur} m · tekanan {pressureAt(cur)}× permukaan</div>
             {newBest && total > 0 && <div className="text-xs text-amber-300">Rekor baru!</div>}
             <ol className="mt-2 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-1">
               {results.map((r, i) => {

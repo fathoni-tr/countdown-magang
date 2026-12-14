@@ -1,6 +1,10 @@
 // Krillion: sebutkan jawaban langka, makin sedikit pemain yang menjawab sama, makin besar poinnya.
 // Berkas ini murni data + logika (aman dipakai klien dan server). Penyimpanan: lib/krillion-store.ts.
 
+import { EXTRA as EXTRA_1 } from "./krillion-data/part1";
+import { EXTRA as EXTRA_2 } from "./krillion-data/part2";
+import { EXTRA as EXTRA_3 } from "./krillion-data/part3";
+
 /** Batas lama jumlah jawaban per prompt (dipertahankan untuk kompatibilitas). */
 export const MAX_ANSWERS = 10;
 export const MAX_POINTS = 100;
@@ -11,9 +15,11 @@ export const MAX_ROUND_SCORE = ROUND_PROMPTS * MAX_POINTS;
 
 /* ---------------------------------------------------------------- penyelaman */
 
-/** Meter per poin: 5 poin -> 50 m, 100 poin -> 1000 m. */
+/** Meter per poin: 5 poin -> 50 m, 100 poin -> 1000 m (tambahan kedalaman per jawaban). */
 export const METERS_PER_POINT = 10;
 export const MAX_DEPTH = MAX_POINTS * METERS_PER_POINT;
+/** Kedalaman terdalam satu ronde: tiap jawaban menambah kedalaman, tidak kembali ke permukaan. */
+export const MAX_DIVE = ROUND_PROMPTS * MAX_DEPTH;
 
 /** Kedalaman (m) untuk sejumlah poin. Monoton naik, dijepit 0..MAX_DEPTH. */
 export const depthOf = (pts: number): number =>
@@ -24,7 +30,7 @@ export const pressureAt = (m: number): number => Math.round(Math.max(0, m) / 10 
 
 export type Tier = { name: string; from: number; color: string };
 
-/** Tingkatan menurut kedalaman, urut naik. `from` = kedalaman awal (m). */
+/** Tingkat kelangkaan satu jawaban menurut tambahan kedalamannya (m), urut naik. */
 export const TIERS: Tier[] = [
   { name: "PERMUKAAN", from: 0, color: "#7dd3fc" },
   { name: "PERENANG", from: 100, color: "#34d399" },
@@ -39,7 +45,15 @@ export function tierOf(depth: number): Tier {
   return t;
 }
 
-/** Catatan kecil yang muncul di laut pada kedalaman tertentu (m), urut naik. */
+/** Zona laut sungguhan menurut kedalaman total ronde (m), digambar sebagai garis di laut. */
+export const ZONES: Tier[] = [
+  { name: "ZONA SENJA", from: 200, color: "#38bdf8" },
+  { name: "ZONA TENGAH MALAM", from: 1000, color: "#818cf8" },
+  { name: "ZONA ABISAL", from: 4000, color: "#c084fc" },
+  { name: "ZONA HADAL", from: 6000, color: "#f43f5e" },
+];
+
+/** Catatan kecil yang muncul di laut pada kedalaman total tertentu (m), urut naik. */
 export const DEPTH_FACTS: { m: number; text: string }[] = [
   { m: 10, text: "Tekanan sudah 2× permukaan" },
   { m: 40, text: "Batas penyelam rekreasi" },
@@ -50,6 +64,14 @@ export const DEPTH_FACTS: { m: number; text: string }[] = [
   { m: 600, text: "Kapal selam militer jarang turun lebih dalam" },
   { m: 800, text: "Ikan lentera memancarkan cahayanya sendiri" },
   { m: 1000, text: "Zona tengah malam — tanpa cahaya matahari" },
+  { m: 1500, text: "Cumi-cumi vampir hidup di kegelapan ini" },
+  { m: 2250, text: "Paus sperma menyelam memburu cumi raksasa" },
+  { m: 2992, text: "Rekor selam paus paruh Cuvier" },
+  { m: 3800, text: "Bangkai kapal Titanic beristirahat di sini" },
+  { m: 4000, text: "Zona abisal — air nyaris membeku" },
+  { m: 5000, text: "Ikan tripod berdiri di atas lumpur dasar laut" },
+  { m: 6000, text: "Zona hadal — palung terdalam di Bumi" },
+  { m: 7000, text: "Palung Jawa, titik terdalam Samudra Hindia" },
 ];
 
 /** Pilih n prompt acak berbeda (Fisher-Yates parsial). */
@@ -68,6 +90,8 @@ export function normalize(answer: string): string {
   return answer
     .normalize("NFKC")
     .toLowerCase()
+    // Penulisan ulang ala chat: "kupu2" -> "kupu kupu".
+    .replace(/(\p{L}+)2(?!\p{L}|\d)/gu, "$1 $1")
     .replace(/[^\p{L} ]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -79,15 +103,20 @@ export function normalize(answer: string): string {
 export const validKey = (k: string) => /^[\p{L}]+( [\p{L}]+)*$/u.test(k) && k.length >= 2 && k.length <= 30;
 
 /**
- * Poin berbasis porsi: share = count/total.
- * share >= 12,5% -> 5 poin; makin langka makin besar (0,625 / share), plafon 100.
+ * Poin berbasis porsi (share = count/total) pada skala logaritmik:
+ * share >= 5% -> 5 poin, share <= 0,02% (sekitar 1 dari 5000) -> 100 poin, di antaranya naik
+ * menurut log. Skala lama (0,625 / share) memberi 100 poin ke semua jawaban di bawah ~0,6%,
+ * jadi begitu daftar jawaban panjang, puluhan jawaban biasa langsung dapat nilai maksimal.
  * Monoton: share lebih kecil tidak pernah memberi poin lebih sedikit.
  */
+const COMMON_SHARE = 0.05;
+const RARE_SHARE = 0.0002;
 export function points(count: number, total: number): number {
   if (!(count > 0) || !(total > 0)) return MAX_POINTS;
   const share = Math.min(1, count / total);
-  if (share >= 0.125) return 5;
-  return Math.min(MAX_POINTS, Math.max(5, Math.round(0.625 / share)));
+  if (share >= COMMON_SHARE) return 5;
+  const t = Math.log(COMMON_SHARE / share) / Math.log(COMMON_SHARE / RARE_SHARE);
+  return Math.min(MAX_POINTS, Math.max(5, Math.round(5 + 95 * t)));
 }
 
 /** Label kelangkaan untuk UI. */
@@ -171,3 +200,35 @@ export const PROMPTS: Prompt[] = [
 ];
 
 export const PROMPT_BY_ID: Record<string, Prompt> = Object.fromEntries(PROMPTS.map((p) => [p.id, p]));
+
+/* ---------------------------------------------------------------- data tambahan + alias */
+
+// lib/krillion-data/part*.ts: jawaban tambahan ("jawaban:jumlah|...") dan alias ("varian>baku|...")
+// per prompt. Dipisah supaya daftar inti di atas tetap mudah dibaca; jumlah memakai skala yang sama.
+
+/** Alias yang tidak sah (target tidak ada / bentrok dengan jawaban). Harus kosong; dicek test-krillion.ts. */
+export const ALIAS_ERRORS: string[] = [];
+const ALIASES: Record<string, Record<string, string>> = {};
+
+for (const [id, x] of Object.entries({ ...EXTRA_1, ...EXTRA_2, ...EXTRA_3 })) {
+  const p = PROMPT_BY_ID[id];
+  if (!p) {
+    ALIAS_ERRORS.push(`prompt tidak dikenal: ${id}`);
+    continue;
+  }
+  for (const [k, n] of Object.entries(parse(x.extra))) {
+    if (k in p.seeds) SEED_DUPES.push(`${id}:${k}`);
+    else p.seeds[k] = n;
+  }
+  const map: Record<string, string> = {};
+  for (const part of x.aliases.split("|")) {
+    if (!part.trim()) continue;
+    const [from, to] = part.split(">").map((s) => normalize(s ?? ""));
+    if (!from || !to || !(to in p.seeds) || from in p.seeds) ALIAS_ERRORS.push(`${id}:${part}`);
+    else map[from] = to;
+  }
+  ALIASES[id] = map;
+}
+
+/** Bentuk baku jawaban untuk prompt ini: varian/singkatan dipetakan ke jawaban yang tercatat. */
+export const canonical = (promptId: string, key: string): string => ALIASES[promptId]?.[key] ?? key;

@@ -5,6 +5,7 @@ import {
   depthOf,
   MAX_ANSWERS,
   MAX_DEPTH,
+  MAX_DIVE,
   MAX_ROUND_SCORE,
   normalize,
   pickRound,
@@ -13,6 +14,8 @@ import {
   PROMPTS,
   ROUND_PROMPTS,
   SEED_DUPES,
+  ALIAS_ERRORS,
+  canonical,
   TIERS,
   tierOf,
   validKey,
@@ -31,7 +34,10 @@ assert.equal(validKey(""), false);
 // poin
 assert.equal(points(125, 1000), 5);
 assert.equal(points(400, 1000), 5);
-assert.equal(points(3, 2000), 100);
+assert.equal(points(1, 6000), 100);
+// Jawaban agak langka dapat nilai menengah, bukan langsung maksimal.
+assert.ok(points(45, 8388) > 30 && points(45, 8388) < 60, `menengah: ${points(45, 8388)}`);
+assert.ok(points(12, 5784) < points(1, 5784));
 assert.equal(points(1, 1_000_000), 100);
 let prev = Infinity;
 for (let c = 1; c <= 1000; c++) {
@@ -68,7 +74,7 @@ assert.equal(tierOf(1000).name, "LEGENDA PALUNG");
 for (let i = 1; i < TIERS.length; i++) assert.ok(TIERS[i].from > TIERS[i - 1].from);
 for (let i = 0; i < DEPTH_FACTS.length; i++) {
   const f = DEPTH_FACTS[i];
-  assert.ok(f.m > 0 && f.m <= MAX_DEPTH, `fakta ${f.m}`);
+  assert.ok(f.m > 0 && f.m <= MAX_DIVE, `fakta ${f.m}`);
   if (i) assert.ok(f.m > DEPTH_FACTS[i - 1].m, "fakta harus urut");
 }
 
@@ -86,11 +92,19 @@ assert.equal(pickRound(() => 0.9999).length, ROUND_PROMPTS);
 
 // integritas seed
 assert.deepEqual(SEED_DUPES, []);
+assert.deepEqual(ALIAS_ERRORS, []);
+// "kupu2" ditulis ulang jadi "kupu kupu"; varian berawalan kategori jatuh ke jawaban baku.
+assert.equal(normalize("Kupu2"), "kupu kupu");
+assert.equal(normalize("kupu-kupu"), "kupu kupu");
+assert.equal(canonical("hewan-terbang", normalize("kupu2")), "kupu kupu");
+assert.equal(canonical("buah", "buah apel"), "apel");
+assert.equal(canonical("buah", "tidak ada"), "tidak ada");
 assert.ok(PROMPTS.length >= 25, `prompt: ${PROMPTS.length}`);
 assert.equal(new Set(PROMPTS.map((p) => p.id)).size, PROMPTS.length);
 for (const p of PROMPTS) {
   const keys = Object.keys(p.seeds);
-  assert.ok(keys.length >= 25 && keys.length <= 40, `${p.id}: ${keys.length}`);
+  // Data inti + lib/krillion-data: cukup lengkap supaya jawaban wajar langsung dikenal.
+  assert.ok(keys.length >= 120 && keys.length <= 230, `${p.id}: ${keys.length}`);
   for (const k of keys) {
     assert.equal(normalize(k), k, `${p.id}/${k} tidak baku`);
     assert.ok(validKey(k), `${p.id}/${k} tidak sah`);
@@ -106,12 +120,12 @@ async function main() {
   assert.equal(r1.approved, true);
   assert.equal(r1.count, PROMPTS[0].seeds["kucing"] + 1);
 
-  const a = await submit(id, "capybara");
+  const a = await submit(id, "hewanfiktif");
   assert.deepEqual([a.count, a.approved], [1, false]);
-  const b = await submit(id, "capybara");
+  const b = await submit(id, "hewanfiktif");
   assert.deepEqual([b.count, b.approved], [2, false]);
   assert.equal(b.total, a.total);
-  const c = await submit(id, "capybara");
+  const c = await submit(id, "hewanfiktif");
   assert.deepEqual([c.count, c.approved], [3, true]);
   assert.equal(c.total, b.total + 3);
 
