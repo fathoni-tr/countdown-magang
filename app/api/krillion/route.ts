@@ -50,8 +50,15 @@ export async function POST(req: Request) {
   if (!allow(clientIp(req.headers))) return json({ reason: "slow-down" }, 429);
   try {
     const r = await submit(b.prompt, key);
-    return json({ approved: r.approved, points: r.approved ? points(r.count, r.total) : 0, count: r.count, total: r.total });
-  } catch {
+    return json({
+      approved: r.approved,
+      points: r.approved ? points(r.count, r.total) : 0,
+      count: r.count,
+      total: r.total,
+      ...(r.offline ? { offline: true } : {}),
+    });
+  } catch (e) {
+    console.error("[krillion] POST:", e);
     return json({ reason: "unavailable" }, 503);
   }
 }

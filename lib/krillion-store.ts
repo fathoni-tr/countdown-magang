@@ -10,7 +10,8 @@ import { PROMPT_BY_ID } from "./krillion";
 /** Jawaban baru disetujui (masuk hitungan resmi) saat sudah dikirim sebanyak ini. */
 export const APPROVE_AT = 3;
 
-export type Submitted = { count: number; approved: boolean; total: number };
+/** offline = database gagal, hasil dihitung dari memori (data bawaan) supaya game tetap jalan. */
+export type Submitted = { count: number; approved: boolean; total: number; offline?: boolean };
 export type TopEntry = { display: string; count: number };
 
 const base = process.env.SUPABASE_URL?.replace(/\/$/, "");
@@ -28,7 +29,12 @@ async function sb(path: string, init?: RequestInit, prefer?: string): Promise<Re
     },
     cache: "no-store",
   });
-  if (!res.ok) throw new Error(`supabase ${res.status}`);
+  if (!res.ok) {
+    // Isi body Supabase memuat alasan sebenarnya (mis. "relation krillion_answers does not exist"
+    // kalau supabase/krillion.sql belum dijalankan). Tampil di log Vercel.
+    const body = await res.text().catch(() => "");
+    throw new Error(`supabase ${res.status} ${path.split("?")[0]}: ${body.slice(0, 300)}`);
+  }
   return res;
 }
 
@@ -86,14 +92,23 @@ export const _resetMemory = () => mem.clear();
 /** Catat satu jawaban (sudah dinormalkan & divalidasi). prompt harus id yang dikenal. */
 export async function submit(promptId: string, key: string): Promise<Submitted> {
   if (persistent) {
-    await seedRemote(promptId);
-    const res = await sb("rpc/krillion_submit", {
-      method: "POST",
-      body: JSON.stringify({ p_prompt: promptId, p_answer: key }),
-    });
-    const r = ((await res.json()) as { count: number; approved: boolean; total_approved_count: number }[])[0];
-    return { count: r.count, approved: r.approved, total: r.total_approved_count };
+    try {
+      await seedRemote(promptId);
+      const res = await sb("rpc/krillion_submit", {
+        method: "POST",
+        body: JSON.stringify({ p_prompt: promptId, p_answer: key }),
+      });
+      const r = ((await res.json()) as { count: number; approved: boolean; total_approved_count: number }[])[0];
+      return { count: r.count, approved: r.approved, total: r.total_approved_count };
+    } catch (e) {
+      console.error("[krillion] submit gagal, pakai memori:", e);
+      return { ...memSubmit(promptId, key), offline: true };
+    }
   }
+  return memSubmit(promptId, key);
+}
+
+function memSubmit(promptId: string, key: string): Submitted {
   const m = memPrompt(promptId);
   const row = m.get(key) ?? { display: key, count: 0, approved: false };
   row.count++;
@@ -105,11 +120,15 @@ export async function submit(promptId: string, key: string): Promise<Submitted> 
 /** 10 jawaban resmi terpopuler. */
 export async function top(promptId: string, limit = 10): Promise<TopEntry[]> {
   if (persistent) {
-    await seedRemote(promptId);
-    const res = await sb(
-      `krillion_answers?prompt_id=eq.${encodeURIComponent(promptId)}&approved=eq.true&select=display,count&order=count.desc,answer_key.asc&limit=${limit}`,
-    );
-    return (await res.json()) as TopEntry[];
+    try {
+      await seedRemote(promptId);
+      const res = await sb(
+        `krillion_answers?prompt_id=eq.${encodeURIComponent(promptId)}&approved=eq.true&select=display,count&order=count.desc,answer_key.asc&limit=${limit}`,
+      );
+      return (await res.json()) as TopEntry[];
+    } catch (e) {
+      console.error("[krillion] top gagal, pakai memori:", e);
+    }
   }
   return [...memPrompt(promptId).values()]
     .filter((r) => r.approved)

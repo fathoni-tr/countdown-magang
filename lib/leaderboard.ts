@@ -23,7 +23,7 @@ export const GAMES = {
   connect: { label: "Connect Game", unit: "menang", max: 5000 },
   phrazle: { label: "Phrazle", unit: "menang", max: 5000 },
   strands: { label: "Strands", unit: "menang", max: 5000 },
-  krillion: { label: "Krillion", unit: "poin", max: 1000 },
+  krillion: { label: "Krillion", unit: "poin", max: 700 },
   closeword: { label: "CloseWord", unit: "menang", max: 5000 },
   crosswordle: { label: "Crosswordle", unit: "menang", max: 5000 },
 } as const;

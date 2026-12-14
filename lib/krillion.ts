@@ -1,10 +1,67 @@
 // Krillion: sebutkan jawaban langka, makin sedikit pemain yang menjawab sama, makin besar poinnya.
 // Berkas ini murni data + logika (aman dipakai klien dan server). Penyimpanan: lib/krillion-store.ts.
 
+/** Batas lama jumlah jawaban per prompt (dipertahankan untuk kompatibilitas). */
 export const MAX_ANSWERS = 10;
 export const MAX_POINTS = 100;
-/** Skor ronde tertinggi yang mungkin. */
-export const MAX_ROUND_SCORE = MAX_ANSWERS * MAX_POINTS;
+/** Satu ronde = sekian prompt acak berbeda, satu jawaban per prompt. */
+export const ROUND_PROMPTS = 7;
+/** Skor ronde tertinggi yang mungkin (7 x 100 = 700). */
+export const MAX_ROUND_SCORE = ROUND_PROMPTS * MAX_POINTS;
+
+/* ---------------------------------------------------------------- penyelaman */
+
+/** Meter per poin: 5 poin -> 50 m, 100 poin -> 1000 m. */
+export const METERS_PER_POINT = 10;
+export const MAX_DEPTH = MAX_POINTS * METERS_PER_POINT;
+
+/** Kedalaman (m) untuk sejumlah poin. Monoton naik, dijepit 0..MAX_DEPTH. */
+export const depthOf = (pts: number): number =>
+  Math.round(Math.min(MAX_POINTS, Math.max(0, Number.isFinite(pts) ? pts : 0)) * METERS_PER_POINT);
+
+/** Tekanan air dalam kelipatan tekanan permukaan (1 atm tiap 10 m). */
+export const pressureAt = (m: number): number => Math.round(Math.max(0, m) / 10 + 1);
+
+export type Tier = { name: string; from: number; color: string };
+
+/** Tingkatan menurut kedalaman, urut naik. `from` = kedalaman awal (m). */
+export const TIERS: Tier[] = [
+  { name: "PERMUKAAN", from: 0, color: "#7dd3fc" },
+  { name: "PERENANG", from: 100, color: "#34d399" },
+  { name: "PENYELAM", from: 250, color: "#facc15" },
+  { name: "PEMBURU DALAM", from: 500, color: "#fb923c" },
+  { name: "LEGENDA PALUNG", from: 750, color: "#f43f5e" },
+];
+
+export function tierOf(depth: number): Tier {
+  let t = TIERS[0];
+  for (const x of TIERS) if (depth >= x.from) t = x;
+  return t;
+}
+
+/** Catatan kecil yang muncul di laut pada kedalaman tertentu (m), urut naik. */
+export const DEPTH_FACTS: { m: number; text: string }[] = [
+  { m: 10, text: "Tekanan sudah 2× permukaan" },
+  { m: 40, text: "Batas penyelam rekreasi" },
+  { m: 100, text: "Cahaya matahari mulai redup" },
+  { m: 200, text: "Zona senja — tumbuhan tak bisa berfotosintesis" },
+  { m: 332, text: "Rekor selam scuba manusia" },
+  { m: 500, text: "Penguin kaisar menyelam sedalam ini" },
+  { m: 600, text: "Kapal selam militer jarang turun lebih dalam" },
+  { m: 800, text: "Ikan lentera memancarkan cahayanya sendiri" },
+  { m: 1000, text: "Zona tengah malam — tanpa cahaya matahari" },
+];
+
+/** Pilih n prompt acak berbeda (Fisher-Yates parsial). */
+export function pickRound(rand: () => number = Math.random, n = ROUND_PROMPTS): Prompt[] {
+  const a = PROMPTS.slice();
+  const k = Math.min(n, a.length);
+  for (let i = 0; i < k; i++) {
+    const j = i + Math.floor(rand() * (a.length - i));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a.slice(0, k);
+}
 
 /** Bentuk baku jawaban: huruf kecil, hanya huruf + spasi tunggal, maks 30 karakter. */
 export function normalize(answer: string): string {

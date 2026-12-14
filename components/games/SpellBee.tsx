@@ -79,7 +79,7 @@ export default function SpellBee() {
   const total = hive?.words.length ?? 0;
 
   return (
-    <div className="flex w-[min(94vw,420px)] flex-col gap-3">
+    <div className="flex w-[min(94vw,460px)] flex-col gap-4">
       <div className="flex items-center justify-between gap-2 text-left">
         <div>
           <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">SpellBee</div>
@@ -91,38 +91,50 @@ export default function SpellBee() {
         </div>
       </div>
 
-      <div className="flex h-9 items-center justify-center font-display text-2xl uppercase tracking-widest text-[var(--fg)]">
+      <div className="flex h-12 items-center justify-center font-display text-3xl uppercase tracking-widest text-[var(--fg)]">
         {cur || <span className="text-sm normal-case tracking-normal text-[var(--dim)]">{msg || "Ketik atau tekan huruf"}</span>}
       </div>
       {cur && <p className="-mt-2 text-center text-xs text-[var(--dim)]">{msg}</p>}
 
       {hive && (
-        <div className="relative mx-auto h-[200px] w-[200px]">
+        // --hex = lebar satu sel, --d = jarak pusat ke tetangga (tinggi heksagon 0,9 x lebar + celah).
+        // Ukuran ikut lebar layar, jadi sarang mengisi kolom game, bukan pulau kecil di tengah.
+        <div
+          className="relative mx-auto"
+          style={
+            {
+              "--hex": "min(23vw, 104px)",
+              "--d": "calc(var(--hex) * 0.9 + 6px)",
+              width: "calc(var(--d) * 1.732 + var(--hex))",
+              height: "calc(var(--d) * 2 + var(--hex) * 0.9)",
+            } as React.CSSProperties
+          }
+        >
           <Hex letter={hive.center} center x={0} y={0} onPress={type} />
           {outer.map((l, i) => {
             const a = (Math.PI / 3) * i - Math.PI / 2;
-            return <Hex key={l} letter={l} x={Math.cos(a) * 62} y={Math.sin(a) * 62} onPress={type} />;
+            return <Hex key={l} letter={l} x={Math.cos(a)} y={Math.sin(a)} onPress={type} />;
           })}
         </div>
       )}
 
-      <div className="flex justify-center gap-2 text-xs">
-        <button type="button" onClick={back} className="rounded-lg border border-[var(--line)] px-4 py-2 text-[var(--fg)]">
+      <div className="flex justify-center gap-2 text-sm">
+        <button type="button" onClick={back} className="rounded-lg border border-[var(--line)] px-5 py-2.5 text-[var(--fg)]">
           Hapus
         </button>
-        <button type="button" onClick={shuffle} className="rounded-lg border border-[var(--line)] px-4 py-2 text-[var(--fg)]">
+        <button type="button" onClick={shuffle} className="rounded-lg border border-[var(--line)] px-5 py-2.5 text-[var(--fg)]">
           Acak
         </button>
         <button
           type="button"
           onClick={submit}
-          className="rounded-lg bg-[var(--accent)] px-4 py-2 font-medium text-[var(--bg)]"
+          className="rounded-lg bg-[var(--accent)] px-5 py-2.5 font-medium text-[var(--bg)]"
         >
           Masuk
         </button>
       </div>
 
-      <div className="max-h-24 overflow-y-auto rounded-lg border border-[var(--line)] p-2 text-xs uppercase text-[var(--fg)]">
+      <div className="max-h-32 overflow-y-auto rounded-lg border border-[var(--line)] p-3 text-sm uppercase text-[var(--fg)]">
         {found.length ? [...found].sort().join(" · ") : <span className="normal-case text-[var(--dim)]">Belum ada kata</span>}
       </div>
 
@@ -153,12 +165,15 @@ function Hex({
       type="button"
       onClick={() => onPress(letter)}
       style={{
-        left: `calc(50% + ${x}px - 28px)`,
-        top: `calc(50% + ${y}px - 28px)`,
+        // x, y = arah satuan; dikali jarak tetangga --d dari wadah.
+        left: `calc(50% + var(--d) * ${x.toFixed(4)} - var(--hex) / 2)`,
+        top: `calc(50% + var(--d) * ${y.toFixed(4)} - var(--hex) / 2)`,
+        width: "var(--hex)",
+        height: "var(--hex)",
         clipPath: "polygon(25% 5%,75% 5%,100% 50%,75% 95%,25% 95%,0 50%)",
       }}
       className={
-        "absolute size-14 font-display text-xl uppercase transition-transform active:scale-90 " +
+        "absolute font-display text-[length:calc(var(--hex)*0.34)] uppercase transition-transform active:scale-90 " +
         (center ? "bg-[var(--accent)] text-[var(--bg)]" : "bg-[var(--card)] text-[var(--fg)]")
       }
     >
