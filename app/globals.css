@@ -266,7 +266,7 @@ body {
    menyempit barisnya, bukan kotaknya yang membesar. */
 .furdle {
   --cols: 5;
-  --furdle-w: min(88vw, 336px);
+  --furdle-w: min(88vw, 440px);
   --furdle-gap: 6px;
   --cell: calc((var(--furdle-w) - var(--furdle-gap) * 5) / 6);
   /* Papan tik: 10 tombol sebaris menentukan lebar satu tombol huruf. */
@@ -337,7 +337,7 @@ body {
 
 /* --bp-n dipasang komponen (jumlah kolom = ukuran grid). */
 .bluepuzzle {
-  --bp-w: min(88vw, 336px);
+  --bp-w: min(88vw, 62vh, 460px);
   width: var(--bp-w);
 }
 
@@ -377,7 +377,7 @@ body {
 /* ---------- Block Blast ---------- */
 
 .blockblast {
-  --bb-w: min(94vw, 58vh, 336px);
+  --bb-w: min(94vw, 62vh, 440px);
   width: var(--bb-w);
 }
 

@@ -15,6 +15,13 @@ const Minesweeper = dynamic(() => import("./Minesweeper"), { ssr: false });
 const Sudoku = dynamic(() => import("./Sudoku"), { ssr: false });
 const Multidle = dynamic(() => import("./Multidle"), { ssr: false });
 const SpellBee = dynamic(() => import("./SpellBee"), { ssr: false });
+const Weaver = dynamic(() => import("./Weaver"), { ssr: false });
+const Waffle = dynamic(() => import("./Waffle"), { ssr: false });
+const Squares = dynamic(() => import("./Squares"), { ssr: false });
+const Combinations = dynamic(() => import("./Combinations"), { ssr: false });
+const Connect = dynamic(() => import("./Connect"), { ssr: false });
+const Phrazle = dynamic(() => import("./Phrazle"), { ssr: false });
+const Strands = dynamic(() => import("./Strands"), { ssr: false });
 
 // Urutan siklus tombol puzzle (lihat GAMES di bawah).
 const GAMES = [
@@ -24,8 +31,15 @@ const GAMES = [
   { name: "Block Blast", Comp: BlockBlast, lb: "blockblast" },
   { name: "Minesweeper", Comp: Minesweeper },
   { name: "Sudoku", Comp: Sudoku, lb: "sudoku" },
-  { name: "Dordle / Quordle / Octordle", Comp: Multidle, lb: "multidle" },
+  { name: "Dordle / Quordle / Octordle / Sedecordle", Comp: Multidle, lb: "multidle" },
   { name: "SpellBee", Comp: SpellBee, lb: "spellbee" },
+  { name: "Combinations", Comp: Combinations, lb: "combinations" },
+  { name: "Weaver", Comp: Weaver, lb: "weaver" },
+  { name: "Strands", Comp: Strands, lb: "strands" },
+  { name: "Waffle", Comp: Waffle, lb: "waffle" },
+  { name: "Squares", Comp: Squares, lb: "squares" },
+  { name: "Phrazle", Comp: Phrazle, lb: "phrazle" },
+  { name: "Connect Game", Comp: Connect, lb: "connect" },
 ] as readonly { name: string; Comp: React.ComponentType; lb?: string }[];
 
 const OFF = -1;
@@ -53,14 +67,14 @@ export default function GameDock() {
   // Atribut dipasang di sini, bukan di useEffect: kalau menunggu effect,
   // browser menata ulang halaman sekali dengan gaya lama lalu sekali lagi
   // setelah atributnya berubah -- dua kali kerja tiap kali ganti game.
-  const next = () => {
-    const v = i + 1 >= GAMES.length ? OFF : i + 1;
+  const [menu, setMenu] = useState(false);
+  const pick = (v: number) => {
     document.documentElement.toggleAttribute("data-game", v !== OFF);
     setI(v);
     setBoard(false);
+    setMenu(false);
   };
-  const label = active ? `Ganti ke ${GAMES[i + 1]?.name ?? "countdown"}` : `Main ${GAMES[0].name}`;
-
+  const label = "Pilih game";
   return (
     <>
       {active && (
@@ -83,11 +97,33 @@ export default function GameDock() {
         </div>
       )}
 
+      {menu && (
+        <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] left-4 z-40 flex max-h-[70vh] w-56 flex-col gap-1 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--card)] p-2 text-sm shadow-2xl">
+          {GAMES.map((g, k) => (
+            <button
+              key={g.name}
+              type="button"
+              onClick={() => pick(k)}
+              className={
+                "rounded-lg px-3 py-2 text-left transition-colors hover:bg-[var(--line)] " +
+                (k === i ? "text-[var(--accent)]" : "text-[var(--fg)]")
+              }
+            >
+              {g.name}
+            </button>
+          ))}
+          {active && (
+            <button type="button" onClick={() => pick(OFF)} className="rounded-lg px-3 py-2 text-left text-[var(--dim)] hover:bg-[var(--line)]">
+              Tutup game
+            </button>
+          )}
+        </div>
+      )}
       <UsernamePrompt forceOpen={rename} onClose={() => setRename(false)} />
 
       <button
         type="button"
-        onClick={next}
+        onClick={() => setMenu((m) => !m)}
         title={label}
         aria-label={label}
         // Ukuran & bentuk disamakan dengan tombol bulat lain di halaman

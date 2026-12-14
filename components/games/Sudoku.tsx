@@ -111,7 +111,7 @@ export default function Sudoku() {
   const selVal = sel !== null ? board[sel] : 0;
 
   return (
-    <div className="flex w-[min(94vw,360px)] flex-col gap-3">
+    <div className="flex w-[min(94vw,460px)] flex-col gap-3">
       <div className="flex items-center justify-between gap-2 text-left">
         <div>
           <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">Sudoku</div>
