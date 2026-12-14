@@ -79,7 +79,7 @@ export default function SpellBee() {
   const total = hive?.words.length ?? 0;
 
   return (
-    <div className="flex w-[min(94vw,336px)] flex-col gap-3">
+    <div className="flex w-[min(94vw,420px)] flex-col gap-3">
       <div className="flex items-center justify-between gap-2 text-left">
         <div>
           <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">SpellBee</div>

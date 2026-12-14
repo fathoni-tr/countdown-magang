@@ -7,11 +7,12 @@ import { reportScore } from "@/lib/player";
 import { store } from "@/lib/storage";
 import { ANSWERS, WORDS } from "@/lib/words";
 
-// Dordle / Quordle / Octordle: satu tebakan dinilai di banyak papan sekaligus.
+// Dordle / Quordle / Octordle / Sedecordle: satu tebakan dinilai di banyak papan sekaligus.
 const MODES = [
   { name: "Dordle", boards: 2, rows: 7 },
   { name: "Quordle", boards: 4, rows: 9 },
   { name: "Octordle", boards: 8, rows: 13 },
+  { name: "Sedecordle", boards: 16, rows: 21 },
 ] as const;
 const LEN = 5;
 const MODE_KEY = "multidle-mode";
@@ -117,10 +118,8 @@ export default function Multidle() {
     });
   });
 
-  const wide = boards === 2;
-
   return (
-    <div className="flex w-[min(94vw,360px)] flex-col gap-3">
+    <div className="flex w-[min(94vw,460px)] flex-col gap-3">
       <div className="flex items-center justify-between gap-2 text-left">
         <div>
           <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">{name}</div>
@@ -151,7 +150,7 @@ export default function Multidle() {
         ))}
       </div>
 
-      <div className={"grid gap-x-3 gap-y-3 " + (wide ? "grid-cols-2" : boards === 4 ? "grid-cols-2" : "grid-cols-4")}>
+      <div className={"grid gap-x-3 gap-y-3 " + (boards <= 4 ? "grid-cols-2" : "grid-cols-4")}>
         {answers.map((a, b) => (
           <div key={a} className="flex flex-col gap-[3px]" aria-label={`Papan ${b + 1}`}>
             {Array.from({ length: rows }, (_, r) => {
@@ -168,7 +167,7 @@ export default function Multidle() {
                       key={i}
                       className={
                         "grid aspect-square place-content-center rounded-[3px] border font-semibold uppercase " +
-                        (boards === 8 ? "text-[9px] " : boards === 4 ? "text-xs " : "text-base ") +
+                        (boards >= 8 ? "text-[9px] " : boards === 4 ? "text-xs " : "text-base ") +
                         (marks
                           ? `border-transparent ${CLASS[marks[i]]}`
                           : closed

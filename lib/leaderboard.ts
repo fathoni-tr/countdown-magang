@@ -16,6 +16,16 @@ export const GAMES = {
   bluepuzzle: { label: "Blue Puzzle", unit: "level", max: 99 },
   game2048: { label: "2048", unit: "poin", max: 4_000_000 },
   blockblast: { label: "Block Blast", unit: "poin", max: 1_000_000 },
+  weaver: { label: "Weaver", unit: "menang", max: 5000 },
+  waffle: { label: "Waffle", unit: "menang", max: 5000 },
+  squares: { label: "Squares", unit: "kata", max: 100 },
+  combinations: { label: "Combinations", unit: "poin", max: 200 },
+  connect: { label: "Connect Game", unit: "menang", max: 5000 },
+  phrazle: { label: "Phrazle", unit: "menang", max: 5000 },
+  strands: { label: "Strands", unit: "menang", max: 5000 },
+  krillion: { label: "Krillion", unit: "poin", max: 1000 },
+  closeword: { label: "CloseWord", unit: "menang", max: 5000 },
+  crosswordle: { label: "Crosswordle", unit: "menang", max: 5000 },
 } as const;
 
 export type GameId = keyof typeof GAMES;

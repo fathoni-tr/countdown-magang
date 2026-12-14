@@ -87,7 +87,7 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
   const cur = state?.game === game ? state.entries : null;
 
   return (
-    <div className="w-[min(94vw,336px)] rounded-xl border border-[var(--line)] p-3 text-left text-xs">
+    <div className="w-[min(94vw,420px)] rounded-xl border border-[var(--line)] p-3 text-left text-xs">
       <div className="mb-2 flex items-center justify-between">
         <span className="font-display uppercase tracking-[0.14em] text-[var(--fg)]">Peringkat · {GAMES[game].label}</span>
         <button onClick={onRename} className="text-[var(--dim)] underline underline-offset-4 hover:text-[var(--fg)]">
