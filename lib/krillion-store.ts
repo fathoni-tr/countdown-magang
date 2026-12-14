@@ -1,0 +1,119 @@
+// Penyimpanan jawaban Krillion (server only). Supabase Postgres lewat PostgREST kalau env ada;
+// kalau tidak, Map di memori supaya dev lokal tetap jalan (gaya sama dengan lib/leaderboard.ts).
+//
+// Env: SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY. Skema + RPC: supabase/krillion.sql.
+// Seed: server memasukkan jawaban bawaan (lib/krillion.ts) secara malas, sekali per prompt per proses,
+// dengan insert-if-missing (ignore-duplicates), jadi tidak ada langkah seed manual.
+
+import { PROMPT_BY_ID } from "./krillion";
+
+/** Jawaban baru disetujui (masuk hitungan resmi) saat sudah dikirim sebanyak ini. */
+export const APPROVE_AT = 3;
+
+export type Submitted = { count: number; approved: boolean; total: number };
+export type TopEntry = { display: string; count: number };
+
+const base = process.env.SUPABASE_URL?.replace(/\/$/, "");
+const token = process.env.SUPABASE_SERVICE_ROLE_KEY;
+export const persistent = !!(base && token);
+
+async function sb(path: string, init?: RequestInit, prefer?: string): Promise<Response> {
+  const res = await fetch(`${base}/rest/v1/${path}`, {
+    ...init,
+    headers: {
+      apikey: token!,
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      ...(prefer ? { prefer } : {}),
+    },
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`supabase ${res.status}`);
+  return res;
+}
+
+/* ---------------------------------------------------------------- seed (Supabase) */
+
+const seeded = new Map<string, Promise<void>>();
+
+function seedRemote(promptId: string): Promise<void> {
+  let p = seeded.get(promptId);
+  if (!p) {
+    const rows = Object.entries(PROMPT_BY_ID[promptId].seeds).map(([k, n]) => ({
+      prompt_id: promptId,
+      answer_key: k,
+      display: k,
+      count: n,
+      approved: true,
+    }));
+    p = sb("krillion_answers?on_conflict=prompt_id,answer_key", {
+      method: "POST",
+      body: JSON.stringify(rows),
+    }, "resolution=ignore-duplicates,return=minimal").then(() => undefined);
+    // Gagal -> boleh dicoba lagi di permintaan berikutnya.
+    p.catch(() => seeded.delete(promptId));
+    seeded.set(promptId, p);
+  }
+  return p;
+}
+
+/* ---------------------------------------------------------------- memori */
+
+type Row = { display: string; count: number; approved: boolean };
+const mem = new Map<string, Map<string, Row>>();
+
+function memPrompt(promptId: string): Map<string, Row> {
+  let m = mem.get(promptId);
+  if (!m) {
+    m = new Map();
+    for (const [k, n] of Object.entries(PROMPT_BY_ID[promptId].seeds)) m.set(k, { display: k, count: n, approved: true });
+    mem.set(promptId, m);
+  }
+  return m;
+}
+
+const memTotal = (m: Map<string, Row>) => {
+  let t = 0;
+  for (const r of m.values()) if (r.approved) t += r.count;
+  return t;
+};
+
+/** Hanya untuk test: kosongkan memori. */
+export const _resetMemory = () => mem.clear();
+
+/* ---------------------------------------------------------------- API */
+
+/** Catat satu jawaban (sudah dinormalkan & divalidasi). prompt harus id yang dikenal. */
+export async function submit(promptId: string, key: string): Promise<Submitted> {
+  if (persistent) {
+    await seedRemote(promptId);
+    const res = await sb("rpc/krillion_submit", {
+      method: "POST",
+      body: JSON.stringify({ p_prompt: promptId, p_answer: key }),
+    });
+    const r = ((await res.json()) as { count: number; approved: boolean; total_approved_count: number }[])[0];
+    return { count: r.count, approved: r.approved, total: r.total_approved_count };
+  }
+  const m = memPrompt(promptId);
+  const row = m.get(key) ?? { display: key, count: 0, approved: false };
+  row.count++;
+  if (row.count >= APPROVE_AT) row.approved = true;
+  m.set(key, row);
+  return { count: row.count, approved: row.approved, total: memTotal(m) };
+}
+
+/** 10 jawaban resmi terpopuler. */
+export async function top(promptId: string, limit = 10): Promise<TopEntry[]> {
+  if (persistent) {
+    await seedRemote(promptId);
+    const res = await sb(
+      `krillion_answers?prompt_id=eq.${encodeURIComponent(promptId)}&approved=eq.true&select=display,count&order=count.desc,answer_key.asc&limit=${limit}`,
+    );
+    return (await res.json()) as TopEntry[];
+  }
+  return [...memPrompt(promptId).values()]
+    .filter((r) => r.approved)
+    .sort((a, b) => b.count - a.count || a.display.localeCompare(b.display))
+    .slice(0, limit)
+    .map((r) => ({ display: r.display, count: r.count }));
+}

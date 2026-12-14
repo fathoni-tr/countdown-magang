@@ -22,6 +22,9 @@ const Combinations = dynamic(() => import("./Combinations"), { ssr: false });
 const Connect = dynamic(() => import("./Connect"), { ssr: false });
 const Phrazle = dynamic(() => import("./Phrazle"), { ssr: false });
 const Strands = dynamic(() => import("./Strands"), { ssr: false });
+const Krillion = dynamic(() => import("./Krillion"), { ssr: false });
+const CloseWord = dynamic(() => import("./CloseWord"), { ssr: false });
+const Crosswordle = dynamic(() => import("./Crosswordle"), { ssr: false });
 
 // Urutan siklus tombol puzzle (lihat GAMES di bawah).
 const GAMES = [
@@ -36,6 +39,9 @@ const GAMES = [
   { name: "Combinations", Comp: Combinations, lb: "combinations" },
   { name: "Weaver", Comp: Weaver, lb: "weaver" },
   { name: "Strands", Comp: Strands, lb: "strands" },
+  { name: "Krillion", Comp: Krillion, lb: "krillion" },
+  { name: "CloseWord", Comp: CloseWord, lb: "closeword" },
+  { name: "Crosswordle", Comp: Crosswordle, lb: "crosswordle" },
   { name: "Waffle", Comp: Waffle, lb: "waffle" },
   { name: "Squares", Comp: Squares, lb: "squares" },
   { name: "Phrazle", Comp: Phrazle, lb: "phrazle" },
