@@ -12,6 +12,7 @@ import {
   type Tile,
 } from "@/lib/games";
 import { fire } from "@/lib/confetti";
+import { reportScore } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "g2048-best";
@@ -79,6 +80,7 @@ export default function Game2048() {
     if (score <= best) return;
     setBest(score);
     store.set(BEST_KEY, String(score));
+    reportScore("game2048", score);
     // Rekor lama terlampaui: rayakan sekali per ronde. Skor 0 di awal tidak
     // dihitung, jadi ronde pertama (belum ada rekor) tidak langsung meledak.
     if (!cheered.current && target.current > 0 && score > target.current) {

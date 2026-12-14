@@ -2,13 +2,22 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
+import { reportScore } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const LEVEL_KEY = "bluepuzzle-level";
 const BEST_KEY = "bluepuzzle-best";
 
-// Level N → (N+2)×(N+2) grid. Level 1 = 3×3, level 8 = 10×10.
-const gridSize = (level: number) => level + 2;
+// Level N → (N+2)×(N+2) grid, tapi dibatasi 10×10: di atas itu sel < 25px dan
+// susah ditekan di ponsel (bug "kotak tidak bisa dipencet" di level 9+).
+// Level lebih tinggi tetap makin sulit lewat jumlah acakan yang bertambah.
+const MAX_GRID = 10;
+const MAX_LEVEL = 99;
+const gridSize = (level: number) => Math.min(level + 2, MAX_GRID);
+const clampLevel = (v: unknown) => {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) ? Math.min(MAX_LEVEL, Math.max(1, n)) : 1;
+};
 
 const ADJ: [number, number][] = [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]];
 
@@ -22,10 +31,11 @@ function flip(grid: boolean[][], r: number, c: number): boolean[][] {
   return next;
 }
 
-function scramble(n: number): boolean[][] {
+function scramble(n: number, level = 1): boolean[][] {
   // Mulai dari semua biru (sudah menang), lalu klik acak → selalu bisa diselesaikan.
   let g: boolean[][] = Array.from({ length: n }, () => Array(n).fill(true));
-  const moves = Math.floor(n * n * 0.45) + Math.floor(Math.random() * n * 2) + 1;
+  const extra = Math.max(0, level + 2 - MAX_GRID) * 2;
+  const moves = Math.floor(n * n * 0.45) + Math.floor(Math.random() * n * 2) + 1 + extra;
   for (let i = 0; i < moves; i++) {
     g = flip(g, Math.floor(Math.random() * n), Math.floor(Math.random() * n));
   }
@@ -36,16 +46,17 @@ function scramble(n: number): boolean[][] {
 
 export default function BluePuzzle() {
   const [level, setLevel] = useState(1);
-  const [grid, setGrid] = useState<boolean[][]>(() => scramble(gridSize(1)));
+  const [grid, setGrid] = useState<boolean[][]>(() => scramble(gridSize(1), 1));
   const [clicks, setClicks] = useState(0);
   const [best, setBest] = useState(0);
   const cheered = useRef(false);
 
   useEffect(() => {
-    const lv = Math.max(1, Number(store.get(LEVEL_KEY)) || 1);
-    const bst = Number(store.get(BEST_KEY)) || 0;
+    const bst = Math.min(MAX_LEVEL, Math.max(0, Math.floor(Number(store.get(BEST_KEY))) || 0));
+    // Level tersimpan tidak boleh melompati level yang belum dibuka.
+    const lv = Math.min(clampLevel(store.get(LEVEL_KEY)), bst + 1);
     setBest(bst);
-    if (lv !== 1) { setLevel(lv); setGrid(scramble(gridSize(lv))); }
+    if (lv !== 1) { setLevel(lv); setGrid(scramble(gridSize(lv), lv)); }
   }, []);
 
   const won = useMemo(() => grid.flat().every(Boolean), [grid]);
@@ -54,7 +65,7 @@ export default function BluePuzzle() {
     if (!won || cheered.current) return;
     cheered.current = true;
     void fire(false, () => {});
-    if (level > best) { setBest(level); store.set(BEST_KEY, String(level)); }
+    if (level > best) { setBest(level); store.set(BEST_KEY, String(level)); reportScore("bluepuzzle", level); }
   }, [won, level, best]);
 
   const handleClick = useCallback((r: number, c: number) => {
@@ -64,18 +75,18 @@ export default function BluePuzzle() {
   }, [won]);
 
   const restart = () => {
-    setGrid(scramble(gridSize(level)));
+    setGrid(scramble(gridSize(level), level));
     setClicks(0);
     cheered.current = false;
   };
 
   // Level yang boleh dimainkan: semua yang sudah selesai + satu level berikutnya.
-  const maxLevel = Math.max(best + 1, level);
+  const maxLevel = Math.min(MAX_LEVEL, Math.max(best + 1, level));
 
   const goTo = (lv: number) => {
     if (lv < 1 || lv > maxLevel) return;
     setLevel(lv);
-    setGrid(scramble(gridSize(lv)));
+    setGrid(scramble(gridSize(lv), lv));
     setClicks(0);
     cheered.current = false;
     store.set(LEVEL_KEY, String(lv));
@@ -125,6 +136,7 @@ export default function BluePuzzle() {
               key={`${r}-${c}`}
               type="button"
               onClick={() => handleClick(r, c)}
+              aria-label={`Baris ${r + 1} kolom ${c + 1}`}
               className={"bluepuzzle-cell " + (blue ? "bluepuzzle-cell-blue" : "bluepuzzle-cell-orange")}
             />
           ))
