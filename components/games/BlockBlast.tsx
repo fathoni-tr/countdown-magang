@@ -11,6 +11,7 @@ import {
   type Piece,
 } from "@/lib/games";
 import { fire } from "@/lib/confetti";
+import { reportScore } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "blockblast-best";
@@ -105,6 +106,7 @@ export default function BlockBlast() {
         setBest((b) => {
           if (total > b) {
             store.set(BEST_KEY, String(total));
+            reportScore("blockblast", total);
             return total;
           }
           return b;
