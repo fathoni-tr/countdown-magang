@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import BluePuzzle from "./BluePuzzle";
 import Game2048 from "./Game2048";
+import { Leaderboard, UsernamePrompt } from "./Leaderboard";
 
 // ponytail: Furdle membawa lib/words.ts (95 KB kamus) dan Block Blast/Minesweeper
 // jarang dipakai. Muat hanya saat pemain benar-benar membukannya, bukan tiap
@@ -11,15 +12,21 @@ import Game2048 from "./Game2048";
 const Furdle = dynamic(() => import("./Furdle"), { ssr: false });
 const BlockBlast = dynamic(() => import("./BlockBlast"), { ssr: false });
 const Minesweeper = dynamic(() => import("./Minesweeper"), { ssr: false });
+const Sudoku = dynamic(() => import("./Sudoku"), { ssr: false });
+const Multidle = dynamic(() => import("./Multidle"), { ssr: false });
+const SpellBee = dynamic(() => import("./SpellBee"), { ssr: false });
 
-// Urutan siklus tombol puzzle: Furdle -> 2048 -> Blue Puzzle -> Block Blast -> Minesweeper.
+// Urutan siklus tombol puzzle (lihat GAMES di bawah).
 const GAMES = [
-  { name: "Furdle", Comp: Furdle },
-  { name: "2048", Comp: Game2048 },
-  { name: "Blue Puzzle", Comp: BluePuzzle },
-  { name: "Block Blast", Comp: BlockBlast },
+  { name: "Furdle", Comp: Furdle, lb: "furdle" },
+  { name: "2048", Comp: Game2048, lb: "game2048" },
+  { name: "Blue Puzzle", Comp: BluePuzzle, lb: "bluepuzzle" },
+  { name: "Block Blast", Comp: BlockBlast, lb: "blockblast" },
   { name: "Minesweeper", Comp: Minesweeper },
-] as const;
+  { name: "Sudoku", Comp: Sudoku, lb: "sudoku" },
+  { name: "Dordle / Quordle / Octordle", Comp: Multidle, lb: "multidle" },
+  { name: "SpellBee", Comp: SpellBee, lb: "spellbee" },
+] as readonly { name: string; Comp: React.ComponentType; lb?: string }[];
 
 const OFF = -1;
 
@@ -32,6 +39,8 @@ const Puzzle = () => (
 
 export default function GameDock() {
   const [i, setI] = useState(OFF);
+  const [board, setBoard] = useState(false);
+  const [rename, setRename] = useState(false);
   const active = GAMES[i];
 
   // Bersihkan penanda kalau komponennya dilepas.
@@ -48,6 +57,7 @@ export default function GameDock() {
     const v = i + 1 >= GAMES.length ? OFF : i + 1;
     document.documentElement.toggleAttribute("data-game", v !== OFF);
     setI(v);
+    setBoard(false);
   };
   const label = active ? `Ganti ke ${GAMES[i + 1]?.name ?? "countdown"}` : `Main ${GAMES[0].name}`;
 
@@ -55,9 +65,25 @@ export default function GameDock() {
     <>
       {active && (
         <div className="relative z-10 mt-6 flex justify-center pb-24">
-          <active.Comp key={i} />
+          <div className="flex flex-col items-center gap-4">
+            <active.Comp key={i} />
+            {active.lb && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setBoard((b) => !b)}
+                  className="text-xs text-[var(--dim)] underline underline-offset-4 hover:text-[var(--fg)]"
+                >
+                  {board ? "Tutup peringkat" : "Lihat peringkat"}
+                </button>
+                {board && <Leaderboard game={active.lb} onRename={() => setRename(true)} />}
+              </>
+            )}
+          </div>
         </div>
       )}
+
+      <UsernamePrompt forceOpen={rename} onClose={() => setRename(false)} />
 
       <button
         type="button"

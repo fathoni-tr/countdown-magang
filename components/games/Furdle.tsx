@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { fire } from "@/lib/confetti";
 import { MARK_RANK, MAX_HINTS, ROWS, nextHint, scoreGuess, type Mark } from "@/lib/games";
+import { reportScore } from "@/lib/player";
 import { store } from "@/lib/storage";
 import { ANSWERS, LENGTHS, WORDS, type Len } from "@/lib/words";
 
@@ -92,6 +93,7 @@ export default function Furdle() {
       if (s > best) {
         setBest(s);
         store.set(bestKey(len), String(s));
+        reportScore("furdle", s);
       }
     } else if (next.length >= ROWS) {
       setStreak(0);

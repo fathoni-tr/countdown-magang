@@ -21,6 +21,28 @@ import {
   type Tile,
 } from "./lib/games";
 import { ANSWERS, LENGTHS, WORDS } from "./lib/words";
+import { conflicts, countSolutions, isSolved, makePuzzle, solve } from "./lib/sudoku";
+import { hiveWords, makeHive } from "./lib/spellbee";
+
+// Sudoku: soal bersolusi tunggal, solusi valid.
+{
+  const { puzzle, solution } = makePuzzle("sedang");
+  assert.equal(countSolutions(puzzle, 2), 1);
+  assert.ok(isSolved(solution));
+  assert.deepEqual(solve(puzzle), solution);
+  assert.ok(puzzle.filter((v) => v === 0).length >= 30);
+  const bad = [...solution];
+  bad[0] = bad[1];
+  assert.ok(conflicts(bad).has(0));
+}
+// SpellBee: semua kata valid memuat huruf tengah & hanya huruf sarang.
+{
+  const h = makeHive();
+  assert.equal(new Set(h.letters).size, 7);
+  assert.ok(h.words.length >= 10);
+  assert.deepEqual(h.words, hiveWords(h.letters, h.center));
+  assert.ok(h.words.every((w) => w.includes(h.center) && [...w].every((c) => h.letters.includes(c))));
+}
 
 let n = 0;
 
