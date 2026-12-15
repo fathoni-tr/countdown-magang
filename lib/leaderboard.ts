@@ -82,7 +82,8 @@ export async function submit(game: GameId, name: string, score: number, best?: n
     try {
       await sb("rpc/submit_score", {
         method: "POST",
-        body: JSON.stringify({ p_game: game, p_name: name, p_score: score, p_best: best ?? null }),
+        // Tanpa best, p_best tidak dikirim supaya cocok juga dengan fungsi SQL lama (3 parameter).
+        body: JSON.stringify(best === undefined ? { p_game: game, p_name: name, p_score: score } : { p_game: game, p_name: name, p_score: score, p_best: best }),
       });
     } catch (e) {
       // Migrasi leaderboard-best.sql belum dijalankan: simpan skor saja pakai fungsi lama.
@@ -110,7 +111,8 @@ export async function top(game: GameId): Promise<Entry[]> {
       const res = await sb(`${q}&select=name,score,best&order=score.desc,best.asc.nullslast,updated_at.asc`);
       return (await res.json()) as Entry[];
     } catch (e) {
-      if (!GAMES[game].best) throw e;
+      // Kolom best belum ada (migrasi belum dijalankan): pakai query lama untuk semua game.
+      void e;
       const res = await sb(`${q}&select=name,score&order=score.desc,updated_at.asc`);
       return (await res.json()) as Entry[];
     }
