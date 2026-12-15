@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useState } from "react";
 import { fire } from "@/lib/confetti";
@@ -54,7 +54,7 @@ export default function Waffle() {
       const w = wins + 1;
       setWins(w);
       store.set(WINS_KEY, String(w));
-      reportScore("waffle", w);
+      reportScore("waffle", w, MAX_SWAPS - left + 1);
     }
   };
 

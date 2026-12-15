@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useState } from "react";
 import { fire } from "@/lib/confetti";
@@ -43,7 +43,7 @@ export default function Phrazle() {
         const n = wins + 1;
         setWins(n);
         store.set(WINS_KEY, String(n));
-        reportScore("phrazle", n);
+        reportScore("phrazle", n, wrongOf(text, next).length);
         void fire(false, () => {});
       }
     },

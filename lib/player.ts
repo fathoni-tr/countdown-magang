@@ -20,14 +20,14 @@ export function randomName(): string {
   return `${p(ADJ)}${p(NOUN)}${Math.floor(Math.random() * 90 + 10)}`;
 }
 
-/** Kirim skor (hanya dipanggil saat rekor pribadi naik). */
-export function reportScore(game: string, score: number): void {
+/** Kirim skor (dipanggil tiap menang / rekor naik). `best` = ukuran kedua, makin kecil makin baik. */
+export function reportScore(game: string, score: number, best?: number): void {
   const name = getName();
   if (!name || !Number.isInteger(score) || score < 1) return;
   void fetch("/api/leaderboard", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ game, name, score }),
+    body: JSON.stringify({ game, name, score, best: Number.isInteger(best) && best! >= 0 ? best : undefined }),
     keepalive: true,
   }).catch(() => {});
 }

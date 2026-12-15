@@ -20,7 +20,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const text = await req.text();
   if (text.length > MAX_BODY_BYTES) return json({ reason: "too-large" }, 413);
-  let b: { game?: unknown; name?: unknown; score?: unknown };
+  let b: { game?: unknown; name?: unknown; score?: unknown; best?: unknown };
   try {
     b = JSON.parse(text);
   } catch {
@@ -31,10 +31,18 @@ export async function POST(req: Request) {
   if (!isGame(b.game) || !name) return json({ reason: "invalid" }, 400);
   if (typeof score !== "number" || !Number.isInteger(score) || score < 1 || score > GAMES[b.game].max)
     return json({ reason: "invalid-score" }, 400);
+  // Ukuran kedua opsional; hanya diterima untuk game yang mendefinisikannya.
+  let best: number | undefined;
+  if (b.best !== undefined && b.best !== null) {
+    const spec = GAMES[b.game].best;
+    if (!spec || typeof b.best !== "number" || !Number.isInteger(b.best) || b.best < 0 || b.best > spec.max)
+      return json({ reason: "invalid-score" }, 400);
+    best = b.best;
+  }
   // Skor hanya dikirim saat rekor naik, jadi jarang; batas ketat sudah cukup.
   if (!rateLimit(`lb:${clientIp(req.headers)}`)) return json({ reason: "slow-down" }, 429);
   try {
-    await submit(b.game, name, score);
+    await submit(b.game, name, score, best);
     return json({ ok: true });
   } catch {
     return json({ reason: "unavailable" }, 503);

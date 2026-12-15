@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useState } from "react";
 import { fire } from "@/lib/confetti";
@@ -55,7 +55,7 @@ export default function Weaver() {
       const w = wins + 1;
       setWins(w);
       store.set(WINS_KEY, String(w));
-      reportScore("weaver", w);
+      reportScore("weaver", w, ladder.length);
     }
   }, [cur, done, ladder, pair, wins]);
 

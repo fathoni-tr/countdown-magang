@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { isGame } from "@/lib/leaderboard";
-import { gameName, isGameId, type GameId } from "@/lib/game-list";
+import { isGameId, type GameId } from "@/lib/game-list";
 import { store } from "@/lib/storage";
 import BluePuzzle from "./BluePuzzle";
 import Game2048 from "./Game2048";
@@ -138,18 +138,27 @@ function Dock() {
       {id && Comp && (
         <div className="relative z-10 mt-6 flex justify-center pb-24">
           <div className="flex flex-col items-center gap-4">
-            <div className="flex w-[min(94vw,480px)] items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--card)] px-3 py-2 text-sm">
-              <Link href="/games" className="shrink-0 text-[var(--dim)] hover:text-[var(--accent)]">
-                ← Semua game
+            <div className="flex w-[min(94vw,480px)] items-center justify-between text-[var(--dim)]">
+              <Link
+                href="/games"
+                title="Semua game"
+                aria-label="Semua game"
+                className="-ml-1.5 grid size-8 place-items-center rounded-full transition-colors hover:bg-[var(--line)] hover:text-[var(--fg)]"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden>
+                  <path d="M19 12H5M11 6l-6 6 6 6" />
+                </svg>
               </Link>
-              <span className="min-w-0 flex-1 truncate text-center font-bold text-[var(--fg)]">{gameName(id)}</span>
               <button
                 type="button"
                 onClick={close}
-                className="shrink-0 text-[var(--dim)] hover:text-[var(--fg)]"
+                title="Tutup game"
                 aria-label="Tutup game"
+                className="-mr-1.5 grid size-8 place-items-center rounded-full transition-colors hover:bg-[var(--line)] hover:text-[var(--fg)]"
               >
-                Tutup ✕
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden className="size-5">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
               </button>
             </div>
             <Comp key={id} />
