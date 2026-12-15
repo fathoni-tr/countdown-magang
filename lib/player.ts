@@ -4,6 +4,7 @@ import { store } from "./storage";
 
 const NAME_KEY = "player-name";
 export const NAME_EVENT = "player-name-change";
+export const SCORE_EVENT = "player-score-reported";
 
 export const getName = (): string | null => store.get(NAME_KEY);
 
@@ -29,5 +30,7 @@ export function reportScore(game: string, score: number, best?: number): void {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ game, name, score, best: Number.isInteger(best) && best! >= 0 ? best : undefined }),
     keepalive: true,
-  }).catch(() => {});
+  })
+    .then(() => window.dispatchEvent(new Event(SCORE_EVENT)))
+    .catch(() => {});
 }

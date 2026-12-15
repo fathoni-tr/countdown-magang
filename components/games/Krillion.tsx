@@ -224,15 +224,25 @@ export default function Krillion() {
   }, [ready]);
 
   useEffect(() => {
+    if (!round) return;
+    fetch(`/api/krillion?warm=${round.map((p) => p.id).join(",")}`, { cache: "no-store" }).catch(() => {});
+  }, [round]);
+
+  useEffect(() => {
     if (phase === "input") inputRef.current?.focus({ preventScroll: true });
   }, [phase, idx]);
 
   // Hitung mundur 25 detik per soal; habis -> otomatis dilewati.
   useEffect(() => {
     if (!ready || phase !== "input") return;
-    const end = Date.now() + ANSWER_SECONDS * 1000;
+    let end = Date.now() + ANSWER_SECONDS * 1000;
     setLeft(ANSWER_SECONDS);
     const id = window.setInterval(() => {
+      if (busyRef.current) {
+        // Menunggu server: waktu dibekukan supaya jawaban yang sudah dikirim tidak hangus.
+        end += 100;
+        return;
+      }
       const s = Math.max(0, (end - Date.now()) / 1000);
       setLeft(s);
       if (s <= 0 && !busyRef.current) {

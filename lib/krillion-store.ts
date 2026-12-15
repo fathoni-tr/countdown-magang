@@ -120,7 +120,8 @@ export const _resetMemory = () => mem.clear();
 export async function submit(promptId: string, key: string): Promise<Submitted> {
   if (persistent) {
     try {
-      await seedRemote(promptId);
+      // Seed jalan di latar belakang (jangan menahan jawaban pemain); promoteSeeds membereskan sisanya.
+      void seedRemote(promptId).catch(() => {});
       const res = await sb("rpc/krillion_submit", {
         method: "POST",
         body: JSON.stringify({ p_prompt: promptId, p_answer: key }),
@@ -145,6 +146,10 @@ function memSubmit(promptId: string, key: string): Submitted {
 }
 
 /** 10 jawaban resmi terpopuler. */
+export function warm(promptId: string): void {
+  if (persistent) void seedRemote(promptId).catch(() => {});
+}
+
 export async function top(promptId: string, limit = 10): Promise<TopEntry[]> {
   if (persistent) {
     try {

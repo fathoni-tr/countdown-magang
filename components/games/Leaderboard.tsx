@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { GAMES, NAME_RE, isGame, type Entry } from "@/lib/leaderboard";
-import { NAME_EVENT, getName, randomName, setName } from "@/lib/player";
+import { NAME_EVENT, SCORE_EVENT, getName, randomName, setName } from "@/lib/player";
 
 const subscribe = (cb: () => void) => {
   window.addEventListener(NAME_EVENT, cb);
@@ -74,6 +74,13 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
   const me = usePlayerName();
   const [state, setState] = useState<{ game: string; entries: Entry[] | "error" } | null>(null);
 
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const cb = () => setTick((t) => t + 1);
+    window.addEventListener(SCORE_EVENT, cb);
+    return () => window.removeEventListener(SCORE_EVENT, cb);
+  }, []);
+
   useEffect(() => {
     if (!isGame(game)) return;
     let live = true;
@@ -84,7 +91,7 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
     return () => {
       live = false;
     };
-  }, [game]);
+  }, [game, tick]);
 
   if (!isGame(game)) return null;
   const cur = state?.game === game ? state.entries : null;
