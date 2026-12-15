@@ -47,11 +47,11 @@ export default function CloseWord() {
     };
   }, [start]);
 
-  const win = useCallback(() => {
+  const win = useCallback((tries: number) => {
     const n = wins + 1;
     setWins(n);
     store.set(WINS_KEY, String(n));
-    reportScore("closeword", n);
+    reportScore("closeword", n, tries);
     setOver("win");
     void fire(false, () => {});
   }, [wins]);
@@ -67,7 +67,7 @@ export default function CloseWord() {
     setMsg("");
     setLast(w);
     setGuesses((g) => [...g, { word: w, rank: v.rank, far: v.kind === "far" }]);
-    if (v.kind === "rank" && v.rank === 1) win();
+    if (v.kind === "rank" && v.rank === 1) win(guesses.length + 1);
   }, [cur, data, guesses, over, secret, win]);
 
   const hint = () => {
@@ -203,7 +203,7 @@ function Row({ g, max, latest }: { g: Guess; max: number; latest: boolean }) {
   const pct = g.far ? 4 : Math.max(4, 100 * (1 - Math.log(g.rank) / Math.log(Math.max(max, 2))));
   return (
     <div
-      className={`relative overflow-hidden rounded-md border px-3 py-1.5 text-sm text-[var(--fg)] ${
+      className={`relative shrink-0 overflow-hidden rounded-md border px-3 py-1.5 text-sm text-[var(--fg)] ${
         latest ? "border-[var(--accent)]" : "border-[var(--line)]"
       }`}
     >

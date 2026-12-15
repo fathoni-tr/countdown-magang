@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import { reportScore } from "@/lib/player";
 import { store } from "@/lib/storage";
@@ -27,6 +27,7 @@ export default function Sudoku() {
   const [pencil, setPencil] = useState(false);
   const [wins, setWins] = useState(0);
   const [hints, setHints] = useState(0);
+  const startedAt = useRef(Date.now());
 
   const start = useCallback((d: Difficulty) => {
     const g = makePuzzle(d);
@@ -36,6 +37,7 @@ export default function Sudoku() {
     setNotes(Array(81).fill(0));
     setSel(null);
     setHints(0);
+    startedAt.current = Date.now();
     store.set(LEVEL_KEY, d);
     setWins(Number(store.get(wonKey(d))) || 0);
   }, []);
@@ -53,7 +55,9 @@ export default function Sudoku() {
     void fire(false, () => {});
     const w = (Number(store.get(wonKey(level))) || 0) + 1;
     store.set(wonKey(level), String(w));
-    reportScore("sudoku", w);
+    // Peringkat = total menang semua tingkat; waktu tercepat hanya dihitung di tingkat sulit.
+    const total = LEVELS.reduce((s, l) => s + (Number(store.get(wonKey(l))) || 0), 0);
+    reportScore("sudoku", total, level === "sulit" ? Math.max(1, Math.round((Date.now() - startedAt.current) / 1000)) : undefined);
     setWins(w);
   }, [won, level]);
 

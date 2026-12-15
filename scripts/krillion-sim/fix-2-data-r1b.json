@@ -1,0 +1,30 @@
+{
+  "olahraga": {
+    "extra": "",
+    "aliases": "american football>sepak bola amerika|berenang gaya bebas>renang|lari m>lari|mobile legend>esport|mobile legends>esport|pubg>esport|free fire>esport|main ml>esport|ml>esport|valorant>esport|dota>esport|game>esport|football amerika>sepak bola amerika|nfl>sepak bola amerika|nba>basket|bwf>bulu tangkis|pssi>sepak bola|motogp>balap motor|moto gp>balap motor|superbike>balap motor|drag race>balap mobil|drifting>balap mobil|balap liar>balap motor|rally>reli|badminton>bulu tangkis"
+  },
+  "sayuran": {
+    "extra": "",
+    "aliases": "iles iles>porang|blustru>kundur|tumis kangkung>kangkung|oseng kangkung>kangkung|republik indonesia>indonesia|bayam rebus>bayam|sayur bayam>bayam|sayur kangkung>kangkung|sayur sawi>sawi|sayur kol>kol|sayur wortel>wortel"
+  },
+  "negara": {
+    "extra": "",
+    "aliases": "republik indonesia>indonesia|ri>indonesia|nkri>indonesia|indonesiaa>indonesia|jepangg>jepang|ina>indonesia|ussr>rusia|uni soviet>rusia|soviet>rusia"
+  },
+  "hewan-laut": {
+    "extra": "",
+    "aliases": "ikan pari>pari"
+  },
+  "benda-dapur": {
+    "extra": "",
+    "aliases": "teko tanah liat>teko|teko keramik>teko|teko kaca>teko"
+  },
+  "pakaian": {
+    "extra": "",
+    "aliases": "pakaian bayi>baju bayi|baju anak>baju bayi|baju anak anak>baju bayi|baju dewasa>baju|pakaian>baju|busana>baju|baju baju>baju|pakaian adat>baju adat|pakaian dinas>baju dinas|pakaian kerja>baju kerja|pakaian muslim>baju muslim|pakaian olahraga>baju olahraga|pakaian renang>baju renang|pakaian dalam>pakaian dalam"
+  },
+  "transportasi": {
+    "extra": "",
+    "aliases": "fixie>sepeda fixie|molen>truk molen|mixer beton>truk molen|motor trail>trail|trail motor>trail|motor cross>motokros|sepeda motor>sepeda motor|kapal laut>kapal|kapal besar>kapal|mobil pribadi>mobil|mobil keluarga>mobil|mobil kijang>kijang|mobil avanza>avanza|motor honda>honda|motor yamaha>yamaha|bus trans>transjakarta|kereta commuter>krl|kereta listrik>krl"
+  }
+}

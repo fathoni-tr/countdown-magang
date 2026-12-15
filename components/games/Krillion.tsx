@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   DEPTH_FACTS,
+  dailyRound,
   depthOf,
   MAX_DEPTH,
   MAX_DIVE,
@@ -157,6 +158,8 @@ function Panel({ label, children, className = "" }: { label: string; children: R
 export default function Krillion() {
   // null sampai efek pertama jalan: pilihan acak tidak boleh terjadi saat render (hidrasi).
   const [round, setRound] = useState<Prompt[] | null>(null);
+  /** true = soal harian (sama untuk semua pemain, ganti tiap tengah malam WIB); false = ronde latihan acak. */
+  const [daily, setDaily] = useState(true);
   const [idx, setIdx] = useState(0);
   const [results, setResults] = useState<Result[]>([]);
   const [phase, setPhase] = useState<Phase>("input");
@@ -188,9 +191,10 @@ export default function Krillion() {
     timers.current.add(id);
   };
 
-  const start = useCallback(() => {
+  const start = useCallback((isDaily: boolean) => {
     clearAll(timers.current);
-    setRound(pickRound());
+    setRound(isDaily ? dailyRound() : pickRound());
+    setDaily(isDaily);
     setIdx(0);
     setResults([]);
     setPhase("input");
@@ -206,7 +210,7 @@ export default function Krillion() {
 
   useEffect(() => {
     const t = timers.current;
-    start();
+    start(true);
     return () => clearAll(t);
   }, [start]);
 
@@ -296,7 +300,9 @@ export default function Krillion() {
     }
   }
 
-  submitRef.current = submit;
+  useEffect(() => {
+    submitRef.current = submit;
+  });
 
   function finish(list: Result[]) {
     setPhase("done");
@@ -359,6 +365,7 @@ export default function Krillion() {
         <div className="shrink-0 text-right text-xs text-[var(--dim)]">
           Rekor <span className="font-display text-[var(--fg)]">{best}</span>
           <span className="text-[10px]"> / {MAX_ROUND_SCORE}</span>
+          <div className="mt-0.5 text-[10px] uppercase tracking-wider text-sky-500">{daily ? "Soal hari ini" : "Ronde latihan"}</div>
         </div>
       </div>
 
@@ -584,6 +591,7 @@ export default function Krillion() {
             </div>
             <div className="text-xs text-sky-100/70">Kedalaman akhir {cur} m · tekanan {pressureAt(cur)}× permukaan</div>
             {newBest && total > 0 && <div className="text-xs text-amber-300">Rekor baru!</div>}
+            {daily && <div className="text-xs text-sky-200/70">Soal harian baru muncul besok. Mau main lagi? Coba ronde latihan.</div>}
             <ol className="mt-2 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-1">
               {results.map((r, i) => {
                 const top = tops[r.prompt.id];
@@ -615,11 +623,11 @@ export default function Krillion() {
               })}
             </ol>
             <button
-              onClick={start}
+              onClick={() => start(false)}
               autoFocus
               className="mt-2.5 w-full rounded-lg bg-white/15 py-1.5 font-display text-sm tracking-[0.15em] text-white transition-colors hover:bg-white/25"
             >
-              RONDE BARU
+              RONDE LATIHAN (ACAK)
             </button>
           </div>
         )}

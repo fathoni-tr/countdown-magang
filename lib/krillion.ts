@@ -4,6 +4,14 @@
 import { EXTRA as EXTRA_1 } from "./krillion-data/part1";
 import { EXTRA as EXTRA_2 } from "./krillion-data/part2";
 import { EXTRA as EXTRA_3 } from "./krillion-data/part3";
+import { EXTRA as FIX_1 } from "./krillion-data/fix-1";
+import { EXTRA as FIX_2 } from "./krillion-data/fix-2";
+import { EXTRA as FIX_3 } from "./krillion-data/fix-3";
+import { EXTRA as FIX_4 } from "./krillion-data/fix-4";
+import { NEW as NEW_1 } from "./krillion-data/new-1";
+import { NEW as NEW_2 } from "./krillion-data/new-2";
+import { NEW as NEW_3 } from "./krillion-data/new-3";
+import { NEW as NEW_4 } from "./krillion-data/new-4";
 
 /** Batas lama jumlah jawaban per prompt (dipertahankan untuk kompatibilitas). */
 export const MAX_ANSWERS = 10;
@@ -199,36 +207,164 @@ export const PROMPTS: Prompt[] = [
     "baik:430|jahat:410|pintar:400|rajin:380|malas:370|cantik:350|tampan:330|sombong:300|ramah:290|pelit:260|dermawan:140|jujur:240|pemberani:150|penakut:160|lucu:200|sabar:210|pemarah:180|kreatif:100|bijaksana:70|sopan:90|cerewet:80|pendiam:75|periang:60|ceroboh:35|tekun:40|gigih:30|humoris:34|licik:25|santun:12|bersahaja:4"),
 ];
 
-export const PROMPT_BY_ID: Record<string, Prompt> = Object.fromEntries(PROMPTS.map((p) => [p.id, p]));
-
 /* ---------------------------------------------------------------- data tambahan + alias */
 
-// lib/krillion-data/part*.ts: jawaban tambahan ("jawaban:jumlah|...") dan alias ("varian>baku|...")
-// per prompt. Dipisah supaya daftar inti di atas tetap mudah dibaca; jumlah memakai skala yang sama.
+// lib/krillion-data/: part*.ts + fix-*.ts = jawaban tambahan ("jawaban:jumlah|...") dan alias
+// ("varian>baku|...") untuk prompt yang sudah ada; new-*.ts = prompt baru lengkap. Jumlah memakai skala
+// yang sama dengan daftar inti. Beberapa berkas boleh mengisi prompt yang sama (digabung).
+
+type Extra = { extra: string; aliases: string };
 
 /** Alias yang tidak sah (target tidak ada / bentrok dengan jawaban). Harus kosong; dicek test-krillion.ts. */
 export const ALIAS_ERRORS: string[] = [];
+
+const sources: Record<string, Extra>[] = [EXTRA_1, EXTRA_2, EXTRA_3, FIX_1, FIX_2, FIX_3, FIX_4];
+const pending: Record<string, Extra[]> = {};
+const queue = (id: string, x: Extra) => (pending[id] ??= []).push(x);
+
+for (const src of sources) for (const [id, x] of Object.entries(src)) queue(id, x);
+for (const n of [...NEW_1, ...NEW_2, ...NEW_3, ...NEW_4]) {
+  if (PROMPTS.some((p) => p.id === n.id)) {
+    ALIAS_ERRORS.push(`prompt ganda: ${n.id}`);
+    continue;
+  }
+  PROMPTS.push(P(n.id, n.text, n.seeds));
+  queue(n.id, { extra: "", aliases: n.aliases });
+}
+
+export const PROMPT_BY_ID: Record<string, Prompt> = Object.fromEntries(PROMPTS.map((p) => [p.id, p]));
+
 const ALIASES: Record<string, Record<string, string>> = {};
 
-for (const [id, x] of Object.entries({ ...EXTRA_1, ...EXTRA_2, ...EXTRA_3 })) {
+for (const [id, list] of Object.entries(pending)) {
   const p = PROMPT_BY_ID[id];
   if (!p) {
     ALIAS_ERRORS.push(`prompt tidak dikenal: ${id}`);
     continue;
   }
-  for (const [k, n] of Object.entries(parse(x.extra))) {
-    if (k in p.seeds) SEED_DUPES.push(`${id}:${k}`);
-    else p.seeds[k] = n;
+  for (const x of list) {
+    if (!x.extra.trim()) continue;
+    for (const [k, n] of Object.entries(parse(x.extra))) {
+      if (k in p.seeds) SEED_DUPES.push(`${id}:${k}`);
+      else p.seeds[k] = n;
+    }
   }
   const map: Record<string, string> = {};
-  for (const part of x.aliases.split("|")) {
-    if (!part.trim()) continue;
-    const [from, to] = part.split(">").map((s) => normalize(s ?? ""));
-    if (!from || !to || !(to in p.seeds) || from in p.seeds) ALIAS_ERRORS.push(`${id}:${part}`);
-    else map[from] = to;
+  for (const x of list) {
+    for (const part of x.aliases.split("|")) {
+      if (!part.trim()) continue;
+      const [from, to] = part.split(">").map((s) => normalize(s ?? ""));
+      if (!from || !to || !(to in p.seeds) || from in p.seeds) ALIAS_ERRORS.push(`${id}:${part}`);
+      else map[from] = to;
+    }
   }
   ALIASES[id] = map;
 }
 
-/** Bentuk baku jawaban untuk prompt ini: varian/singkatan dipetakan ke jawaban yang tercatat. */
-export const canonical = (promptId: string, key: string): string => ALIASES[promptId]?.[key] ?? key;
+/* ---------------------------------------------------------------- pencocokan longgar */
+
+/** Kata pengantar yang sering diketik di depan jawaban: "buah apel", "si kancil", "nama hewan kucing". */
+const FILLER = new Set(["buah", "hewan", "si", "sang", "nama", "jenis", "kota", "negara", "sayur", "bunga", "namanya", "yaitu", "itu"]);
+
+/** Jarak edit Damerau (transposisi bertetangga dihitung 1), cukup untuk selisih 1 huruf. */
+function within1(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  if (i === a.length && i === b.length) return true;
+  const ra = a.slice(i + 1);
+  const rb = b.slice(i + 1);
+  if (a.length === b.length) return ra === rb || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+  return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+}
+
+const squashed = new Map<string, Map<string, string>>();
+const squash = (id: string): Map<string, string> => {
+  let m = squashed.get(id);
+  if (!m) {
+    m = new Map();
+    for (const k of Object.keys(PROMPT_BY_ID[id].seeds)) if (k.includes(" ")) m.set(k.replace(/ /g, ""), k);
+    squashed.set(id, m);
+  }
+  return m;
+};
+
+/** Cari bentuk baku untuk ketikan yang tidak persis ada: spasi/tanda, kata pengantar, salah ketik 1 huruf. */
+function loose(id: string, key: string): string | undefined {
+  const seeds = PROMPT_BY_ID[id].seeds;
+  const words = key.split(" ");
+  // "buah apel" / "si kancil" -> kata pengantar dibuang.
+  while (words.length > 1 && FILLER.has(words[0])) {
+    words.shift();
+    const rest = words.join(" ");
+    if (rest in seeds) return rest;
+    const a = ALIASES[id]?.[rest];
+    if (a) return a;
+  }
+  const flat = key.replace(/ /g, "");
+  // "bulutangkis" -> "bulu tangkis"; "kupu kupu" ditulis "kupukupu".
+  const joined = squash(id).get(flat);
+  if (joined) return joined;
+  // "gado  gado" sudah dinormalkan; "gadogado" ditangani di atas. Terakhir: salah ketik satu huruf (kata >= 5 huruf).
+  if (flat.length < 5) return undefined;
+  let hit: string | undefined;
+  for (const k of Object.keys(seeds)) {
+    if (k.length < 5 || !within1(key, k)) continue;
+    if (hit) return undefined; // ambigu: lebih baik dibiarkan baru daripada salah petakan
+    hit = k;
+  }
+  return hit;
+}
+
+/** Bentuk baku jawaban untuk prompt ini: varian/singkatan/salah ketik dipetakan ke jawaban yang tercatat. */
+export const canonical = (promptId: string, key: string): string => {
+  const a = ALIASES[promptId]?.[key];
+  if (a) return a;
+  if (!PROMPT_BY_ID[promptId] || key in PROMPT_BY_ID[promptId].seeds) return key;
+  return loose(promptId, key) ?? key;
+};
+
+/* ---------------------------------------------------------------- soal harian */
+
+const mulberry32 = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+/** Nomor hari (hari ke-0 = 1 Jan 2025) menurut waktu Jakarta (WIB, UTC+7): ganti soal tiap tengah malam WIB. */
+export const dayIndex = (now = Date.now()): number => Math.floor((now + 7 * 3600_000) / 86_400_000) - 20089;
+
+/**
+ * Ronde harian: sama untuk semua pemain pada hari yang sama, beda tiap hari. Soal diambil berurutan dari
+ * kocokan seluruh prompt (kocokan baru tiap daftar habis), jadi tidak ada prompt yang berulang sebelum
+ * semua prompt lain keluar. Dihitung dari hari ke-0 supaya hasilnya deterministik.
+ */
+export function dailyRound(day: number = dayIndex(), n = ROUND_PROMPTS): Prompt[] {
+  const ids = PROMPTS.map((p) => p.id);
+  const k = Math.min(n, ids.length);
+  let epoch = 0;
+  let pool: string[] = [];
+  const refill = (avoid: Set<string>) => {
+    const rand = mulberry32(0x5eed + epoch++);
+    const a = ids.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    // Yang sudah keluar hari ini ditaruh paling belakang supaya tidak dobel dalam satu ronde.
+    pool = [...a.filter((x) => !avoid.has(x)), ...a.filter((x) => avoid.has(x))];
+  };
+  refill(new Set());
+  let today: string[] = [];
+  for (let d = 0; d <= Math.max(0, day); d++) {
+    today = [];
+    while (today.length < k) {
+      if (!pool.length) refill(new Set(today));
+      const x = pool.shift()!;
+      if (!today.includes(x)) today.push(x);
+    }
+  }
+  return today.map((id) => PROMPT_BY_ID[id]);
+}

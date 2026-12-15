@@ -8,30 +8,38 @@
 // tidak bisa dipercaya penuh. Plafon skor per game + rate limit membatasi
 // kerusakannya; jangan dipakai untuk hadiah.
 
-export const GAMES = {
+// Ukuran peringkat ("score" selalu makin besar makin baik):
+//   - game menang-kalah: score = jumlah menang; seri diputus oleh `best` (makin kecil makin baik),
+//     mis. tebakan paling sedikit, langkah paling sedikit, atau waktu tercepat dalam detik.
+//   - game poin / kata / level: score = poin tertinggi, tanpa `best`.
+type BestSpec = { unit: string; word: string; max: number };
+const guess = (unit: string, max = 999): BestSpec => ({ unit, word: "terbaik", max });
+
+export const GAMES: Record<string, { label: string; unit: string; max: number; best?: BestSpec }> = {
   furdle: { label: "Furdle", unit: "beruntun", max: 500 },
-  multidle: { label: "Dordle/Quordle/Octordle", unit: "menang", max: 5000 },
+  multidle: { label: "Dordle/Quordle/Octordle", unit: "menang", max: 5000, best: guess("tebakan ekstra") },
   spellbee: { label: "SpellBee", unit: "kata", max: 200 },
-  sudoku: { label: "Sudoku", unit: "menang", max: 5000 },
+  sudoku: { label: "Sudoku", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat (sulit)", max: 86400 } },
   bluepuzzle: { label: "Blue Puzzle", unit: "level", max: 99 },
   game2048: { label: "2048", unit: "poin", max: 4_000_000 },
   blockblast: { label: "Block Blast", unit: "poin", max: 1_000_000 },
-  weaver: { label: "Weaver", unit: "menang", max: 5000 },
-  waffle: { label: "Waffle", unit: "menang", max: 5000 },
+  weaver: { label: "Weaver", unit: "menang", max: 5000, best: guess("langkah") },
+  waffle: { label: "Waffle", unit: "menang", max: 5000, best: guess("tukar") },
   squares: { label: "Squares", unit: "kata", max: 100 },
   combinations: { label: "Combinations", unit: "poin", max: 200 },
-  connect: { label: "Connect Game", unit: "menang", max: 5000 },
-  phrazle: { label: "Phrazle", unit: "menang", max: 5000 },
-  strands: { label: "Strands", unit: "menang", max: 5000 },
+  connect: { label: "Connect Game", unit: "menang", max: 5000, best: guess("salah") },
+  phrazle: { label: "Phrazle", unit: "menang", max: 5000, best: guess("salah") },
+  strands: { label: "Strands", unit: "menang", max: 5000, best: guess("petunjuk") },
   krillion: { label: "Krillion", unit: "poin", max: 700 },
-  closeword: { label: "CloseWord", unit: "menang", max: 5000 },
-  crosswordle: { label: "Crosswordle", unit: "menang", max: 5000 },
-} as const;
+  closeword: { label: "CloseWord", unit: "menang", max: 5000, best: guess("tebakan") },
+  crosswordle: { label: "Crosswordle", unit: "menang", max: 5000, best: guess("tebakan") },
+};
 
-export type GameId = keyof typeof GAMES;
-export const isGame = (g: unknown): g is GameId => typeof g === "string" && g in GAMES;
+export type GameId = string;
+export const isGame = (g: unknown): g is GameId => typeof g === "string" && Object.hasOwn(GAMES, g);
 
-export type Entry = { name: string; score: number };
+/** best = null kalau game tidak punya ukuran kedua atau pemain belum pernah mengirimnya. */
+export type Entry = { name: string; score: number; best?: number | null };
 
 export const NAME_RE = /^[\p{L}\p{N}_ .-]{2,16}$/u;
 export const cleanName = (n: unknown): string | null => {
@@ -59,28 +67,53 @@ async function sb(path: string, init?: RequestInit): Promise<Response> {
   return res;
 }
 
-const mem = new Map<GameId, Map<string, number>>();
+const mem = new Map<GameId, Map<string, Entry>>();
 
-/** Simpan skor kalau lebih tinggi dari yang sudah ada (logika GREATEST ada di fungsi SQL). */
-export async function submit(game: GameId, name: string, score: number): Promise<void> {
+/** Urutan peringkat: score besar dulu, seri -> best kecil dulu (kosong paling bawah). */
+const rank = (a: Entry, b: Entry) =>
+  b.score - a.score || (a.best ?? Infinity) - (b.best ?? Infinity);
+
+/**
+ * Simpan skor kalau lebih tinggi dari yang sudah ada, dan best kalau lebih kecil
+ * (GREATEST/LEAST ada di fungsi SQL; supabase/leaderboard-best.sql).
+ */
+export async function submit(game: GameId, name: string, score: number, best?: number): Promise<void> {
   if (persistent) {
-    await sb("rpc/submit_score", {
-      method: "POST",
-      body: JSON.stringify({ p_game: game, p_name: name, p_score: score }),
-    });
+    try {
+      await sb("rpc/submit_score", {
+        method: "POST",
+        body: JSON.stringify({ p_game: game, p_name: name, p_score: score, p_best: best ?? null }),
+      });
+    } catch (e) {
+      // Migrasi leaderboard-best.sql belum dijalankan: simpan skor saja pakai fungsi lama.
+      if (best === undefined) throw e;
+      await sb("rpc/submit_score", {
+        method: "POST",
+        body: JSON.stringify({ p_game: game, p_name: name, p_score: score }),
+      });
+    }
     return;
   }
   const g = mem.get(game) ?? mem.set(game, new Map()).get(game)!;
-  if ((g.get(name) ?? -1) < score) g.set(name, score);
+  const cur = g.get(name);
+  g.set(name, {
+    name,
+    score: Math.max(cur?.score ?? 0, score),
+    best: cur?.best == null ? (best ?? null) : best === undefined ? cur.best : Math.min(cur.best, best),
+  });
 }
 
 export async function top(game: GameId): Promise<Entry[]> {
   if (persistent) {
-    const res = await sb(`leaderboard?game=eq.${game}&select=name,score&order=score.desc,updated_at.asc&limit=${TOP}`);
-    return (await res.json()) as Entry[];
+    const q = `leaderboard?game=eq.${game}&limit=${TOP}`;
+    try {
+      const res = await sb(`${q}&select=name,score,best&order=score.desc,best.asc.nullslast,updated_at.asc`);
+      return (await res.json()) as Entry[];
+    } catch (e) {
+      if (!GAMES[game].best) throw e;
+      const res = await sb(`${q}&select=name,score&order=score.desc,updated_at.asc`);
+      return (await res.json()) as Entry[];
+    }
   }
-  return [...(mem.get(game) ?? [])]
-    .map(([name, score]) => ({ name, score }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, TOP);
+  return [...(mem.get(game)?.values() ?? [])].sort(rank).slice(0, TOP);
 }

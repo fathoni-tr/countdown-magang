@@ -74,7 +74,7 @@ export default function Strands() {
         const w = wins + 1;
         setWins(w);
         store.set(WINS_KEY, String(w));
-        reportScore("strands", w);
+        reportScore("strands", w, hintsUsed);
         setMsg("Semua kata ketemu!");
         void fire(false, () => {});
       } else setMsg(hit.spangram ? "Spangram! Membentang dari sisi ke sisi" : "Kata tema!");
@@ -88,7 +88,7 @@ export default function Strands() {
       return;
     }
     setMsg("Bukan kata tema");
-  }, [extra, found, puzzle, setP, wins]);
+  }, [extra, found, hintsUsed, puzzle, setP, wins]);
 
   // Sel di bawah titik, hanya bila dekat pusat sel (hindari salah tangkap di sudut).
   const cellAt = (x: number, y: number): number | null => {

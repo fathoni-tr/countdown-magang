@@ -82,7 +82,7 @@ export default function Crosswordle() {
       const w = wins + 1;
       setWins(w);
       store.set(WINS_KEY, String(w));
-      reportScore("crosswordle", w);
+      reportScore("crosswordle", w, round.guesses.length + 1);
     }
   }, [cur, done, line, round, wins]);
 

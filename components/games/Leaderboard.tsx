@@ -13,6 +13,9 @@ const subscribe = (cb: () => void) => {
 export const usePlayerName = () =>
   useSyncExternalStore(subscribe, getName, () => undefined);
 
+/** Detik -> m:ss. */
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
 /** Pop-up kunjungan pertama: ketik nama atau pakai nama acak. */
 export function UsernamePrompt({ forceOpen, onClose }: { forceOpen?: boolean; onClose?: () => void }) {
   const name = usePlayerName();
@@ -85,6 +88,7 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
 
   if (!isGame(game)) return null;
   const cur = state?.game === game ? state.entries : null;
+  const spec = GAMES[game].best;
 
   return (
     <div className="w-[min(94vw,420px)] rounded-xl border border-[var(--line)] p-3 text-left text-xs">
@@ -103,12 +107,17 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
       ) : (
         <ol className="flex flex-col gap-1">
           {cur.map((e, i) => (
-            <li key={e.name} className={"flex justify-between " + (e.name.toLowerCase() === me?.toLowerCase() ? "text-[var(--accent)]" : "text-[var(--fg)]")}>
+            <li key={e.name} className={"flex justify-between gap-3 " + (e.name.toLowerCase() === me?.toLowerCase() ? "text-[var(--accent)]" : "text-[var(--fg)]")}>
               <span>
                 {i + 1}. {e.name}
               </span>
-              <span className="tabular-nums">
+              <span className="text-right tabular-nums">
                 {e.score} {GAMES[game].unit}
+                {spec && e.best != null && (
+                  <span className="ml-1.5 text-[var(--dim)]">
+                    · {spec.word} {spec.unit === "detik" ? clock(e.best) : `${e.best} ${spec.unit}`}
+                  </span>
+                )}
               </span>
             </li>
           ))}

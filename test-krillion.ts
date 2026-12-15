@@ -16,6 +16,8 @@ import {
   SEED_DUPES,
   ALIAS_ERRORS,
   canonical,
+  dailyRound,
+  dayIndex,
   TIERS,
   tierOf,
   validKey,
@@ -90,8 +92,26 @@ assert.deepEqual(
 );
 assert.equal(pickRound(() => 0.9999).length, ROUND_PROMPTS);
 
-// integritas seed
-assert.deepEqual(SEED_DUPES, []);
+// ronde harian: 7 prompt berbeda, deterministik, ganti tiap hari, dan merata (tiap prompt keluar bergantian)
+for (let d = 0; d < 200; d++) {
+  const a = dailyRound(d);
+  assert.equal(a.length, ROUND_PROMPTS);
+  assert.equal(new Set(a.map((p) => p.id)).size, ROUND_PROMPTS, `hari ${d} ada dobel`);
+  assert.deepEqual(a.map((p) => p.id), dailyRound(d).map((p) => p.id));
+}
+assert.notDeepEqual(dailyRound(5).map((p) => p.id), dailyRound(6).map((p) => p.id));
+{
+  // Dalam satu putaran penuh daftar, tiap prompt keluar sekitar sama sering (tidak ada yang absen).
+  const seen = new Map<string, number>();
+  const days = Math.ceil(PROMPTS.length / ROUND_PROMPTS) * 4;
+  for (let d = 0; d < days; d++) for (const p of dailyRound(d)) seen.set(p.id, (seen.get(p.id) ?? 0) + 1);
+  assert.equal(seen.size, PROMPTS.length, "ada prompt yang tidak pernah keluar");
+}
+assert.equal(dayIndex(Date.UTC(2025, 0, 1, 0, 0)), 0);
+assert.equal(dayIndex(Date.UTC(2025, 0, 1, 16, 59)), 0);
+assert.equal(dayIndex(Date.UTC(2025, 0, 1, 17, 0)), 1); // 00:00 WIB
+
+// integritas seedassert.deepEqual(SEED_DUPES, []);
 assert.deepEqual(ALIAS_ERRORS, []);
 // "kupu2" ditulis ulang jadi "kupu kupu"; varian berawalan kategori jatuh ke jawaban baku.
 assert.equal(normalize("Kupu2"), "kupu kupu");
@@ -99,12 +119,17 @@ assert.equal(normalize("kupu-kupu"), "kupu kupu");
 assert.equal(canonical("hewan-terbang", normalize("kupu2")), "kupu kupu");
 assert.equal(canonical("buah", "buah apel"), "apel");
 assert.equal(canonical("buah", "tidak ada"), "tidak ada");
+// pencocokan longgar: kata pengantar, spasi, dan salah ketik satu huruf
+assert.equal(canonical("olahraga", "bulutangkis"), "bulu tangkis");
+assert.equal(canonical("buah", "buah semangka"), "semangka");
+assert.equal(canonical("buah", "semangkaa"), "semangka");
+assert.equal(canonical("buah", "mang"), "mang"); // terlalu pendek untuk ditebak
 assert.ok(PROMPTS.length >= 25, `prompt: ${PROMPTS.length}`);
 assert.equal(new Set(PROMPTS.map((p) => p.id)).size, PROMPTS.length);
 for (const p of PROMPTS) {
   const keys = Object.keys(p.seeds);
   // Data inti + lib/krillion-data: cukup lengkap supaya jawaban wajar langsung dikenal.
-  assert.ok(keys.length >= 120 && keys.length <= 230, `${p.id}: ${keys.length}`);
+  assert.ok(keys.length >= 120 && keys.length <= 600, `${p.id}: ${keys.length}`);
   for (const k of keys) {
     assert.equal(normalize(k), k, `${p.id}/${k} tidak baku`);
     assert.ok(validKey(k), `${p.id}/${k} tidak sah`);

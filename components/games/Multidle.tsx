@@ -79,7 +79,9 @@ export default function Multidle() {
       void fire(false, () => {});
       const w = (Number(store.get(winKey(boards))) || 0) + 1;
       store.set(winKey(boards), String(w));
-      reportScore("multidle", w);
+      // Peringkat = total menang semua mode; seri = tebakan ekstra di atas jumlah papan.
+      const total = MODES.reduce((s, m) => s + (Number(store.get(winKey(m.boards))) || 0), 0);
+      reportScore("multidle", total, Math.max(0, next.length - boards));
       setWins(w);
     }
   }, [answers, boards, cur, done, guesses]);

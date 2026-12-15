@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useState } from "react";
 import { fire } from "@/lib/confetti";
@@ -75,7 +75,7 @@ export default function Connect() {
         const n = wins + 1;
         setWins(n);
         store.set(WINS_KEY, String(n));
-        reportScore("connect", n);
+        reportScore("connect", n, mistakes);
         void fire(false, () => {});
       }
       return;
