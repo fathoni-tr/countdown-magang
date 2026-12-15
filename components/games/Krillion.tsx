@@ -20,6 +20,8 @@ import { reportScore } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "krillion-best";
+/** Batas waktu menjawab tiap soal (detik). Habis = soal dilewati (0 poin). */
+const ANSWER_SECONDS = 25;
 
 /* Geometri laut (px). Permukaan di SURF, 1 m = PX px. Kedalaman bertambah sepanjang ronde,
    jadi dunianya sedalam MAX_DIVE (7 jawaban x 1000 m). */
@@ -172,6 +174,9 @@ export default function Krillion() {
   const [vh, setVh] = useState(480);
   const inputRef = useRef<HTMLInputElement>(null);
   const oceanRef = useRef<HTMLDivElement>(null);
+  const [left, setLeft] = useState(ANSWER_SECONDS);
+  const submitRef = useRef<(skip?: boolean) => Promise<void>>(async () => {});
+  const busyRef = useRef(false);
   // Set tetap (tidak pernah diganti) -> aman dipakai di cleanup efek.
   const timers = useRef(new Set<number>());
 
@@ -218,6 +223,22 @@ export default function Krillion() {
     if (phase === "input") inputRef.current?.focus({ preventScroll: true });
   }, [phase, idx]);
 
+  // Hitung mundur 25 detik per soal; habis -> otomatis dilewati.
+  useEffect(() => {
+    if (!ready || phase !== "input") return;
+    const end = Date.now() + ANSWER_SECONDS * 1000;
+    setLeft(ANSWER_SECONDS);
+    const id = window.setInterval(() => {
+      const s = Math.max(0, (end - Date.now()) / 1000);
+      setLeft(s);
+      if (s <= 0 && !busyRef.current) {
+        window.clearInterval(id);
+        void submitRef.current(true);
+      }
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [ready, phase, idx]);
+
   function launch(r: Result) {
     const target = r.to;
     const t = diveMs(r.to - r.from);
@@ -242,6 +263,7 @@ export default function Krillion() {
     const key = normalize(text);
     if (!validKey(key)) return setErr(ERR.invalid);
     setBusy(true);
+    busyRef.current = true;
     setErr("");
     try {
       const res = await fetch("/api/krillion", {
@@ -270,8 +292,11 @@ export default function Krillion() {
       setErr(ERR.unavailable);
     } finally {
       setBusy(false);
+      busyRef.current = false;
     }
   }
+
+  submitRef.current = submit;
 
   function finish(list: Result[]) {
     setPhase("done");
@@ -486,7 +511,27 @@ export default function Krillion() {
             </Panel>
           </div>
           {phase !== "done" && (
-            <div className="krillion-panel max-w-[92%] rounded-full px-3 py-1 text-center text-sm text-white">{prompt.text}</div>
+            <>
+              <div className="krillion-panel max-w-[92%] rounded-2xl px-4 py-2 text-center text-base font-semibold leading-snug text-white sm:text-lg">{prompt.text}</div>
+              {phase === "input" && (
+                <div className="flex w-40 items-center gap-2" role="timer" aria-label={`Sisa waktu ${Math.ceil(left)} detik`}>
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/15">
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${(left / ANSWER_SECONDS) * 100}%`,
+                        background: left <= 5 ? "#f87171" : left <= 10 ? "#fbbf24" : "#7dd3fc",
+                      }}
+                    />
+                  </div>
+                  <span
+                    className={`font-display w-6 text-right text-sm tabular-nums ${left <= 5 ? "text-red-400" : "text-white"}`}
+                  >
+                    {Math.ceil(left)}
+                  </span>
+                </div>
+              )}
+            </>
           )}
         </div>
 
