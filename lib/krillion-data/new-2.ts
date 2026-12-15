@@ -1,4 +1,4 @@
-﻿// Prompt baru tema alam, hewan, dan geografi. seeds = "jawaban:jumlah|...", aliases = "varian>baku|..." (sama dengan part*.ts).
+// Prompt baru tema alam, hewan, dan geografi. seeds = "jawaban:jumlah|...", aliases = "varian>baku|..." (sama dengan part*.ts).
 
 /** "pohon mangga>mangga|..." untuk tiap nama; awalan lebih dari satu dibuat berpasangan. */
 const pf = (prefixes: string[], names: string): string =>
@@ -7,7 +7,9 @@ const pf = (prefixes: string[], names: string): string =>
     .flatMap((n) => prefixes.map((p) => `${p} ${n}>${n}`))
     .join("|");
 
-type Item = { id: string; text: string; seeds: string; aliases: string };\n\nconst BASE: Item[] = [
+type Item = { id: string; text: string; seeds: string; aliases: string };
+
+const BASE: Item[] = [
   {
     id: "serangga",
     text: "Sebutkan nama serangga",
@@ -89,3 +91,5 @@ type Item = { id: string; text: string; seeds: string; aliases: string };\n\ncon
       "moskwa>moskow|singapore>singapura|moscow>moskow|peking>beijing|tokio>tokyo|rome>roma|vienna>wina|athens>athena|brussels>brussel|bruxelles>brussel|copenhagen>kopenhagen|lisboa>lisbon|warsaw>warsawa|prague>praha|bucharest>bukares|belgrade>beograd|kiev>kyiv|kyev>kyiv|cairo>kairo|tehran>teheran|damascus>damaskus|jerusalem>yerusalem|bagdad>baghdad|riyad>riyadh|colombo>kolombo|sri jayawardenapura kotte>kolombo|kotte>kolombo|kl>kuala lumpur|delhi>new delhi|ikn>nusantara|ibu kota nusantara>nusantara|washington dc>washington|washington d c>washington|meksiko city>mexico city|kota meksiko>mexico city|mexico>mexico city|meksiko>mexico city|luxembourg>luksemburg|monaco>monako|vatican>vatikan|vatican city>vatikan|vatican city state>vatikan|the hague>amsterdam|den haag>amsterdam|bern swiss>bern|berne>bern|athena yunani>athena|panama>panama city|kuwait>kuwait city|kota kuwait>kuwait city|kota panama>panama city|kota guatemala>guatemala city|muscat>muskat|riyadh arab>riyadh|abu dhabi uea>abu dhabi|ulan bator>ulaanbaatar|ulanbator>ulaanbaatar|ulan batur>ulaanbaatar|nay pyi taw>naypyidaw|naypyitaw>naypyidaw|nay pyi daw>naypyidaw|naypidaw>naypyidaw|brazilia>brasilia|brasillia>brasilia|bandar seri begawan brunei>bandar seri begawan|bsb>bandar seri begawan|dilli>dili|asunsion>asuncion|bogota kolombia>bogota|santiago chile>santiago|buenos aires argentina>buenos aires|nur sultan>astana|nursultan>astana|kolombo sri lanka>kolombo|sanaa yaman>sanaa|sana a>sanaa|sanaa yaman>sanaa|port moresby png>port moresby",
   },
 ];
+
+export const NEW: Item[] = BASE;

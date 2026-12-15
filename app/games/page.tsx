@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { GameArt } from "@/components/games/GameArt";
-import { UsernamePrompt } from "@/components/games/Leaderboard";
 import { AnimatedThemeToggler } from "@/components/magicui/animated-theme-toggler";
 import { GAME_LIST, gameHref } from "@/lib/game-list";
 import { HEADING, SITE_NAME } from "@/lib/seo";
@@ -67,9 +66,6 @@ export default function GamesPage() {
           </li>
         ))}
       </ul>
-
-      {/* Kunjungan pertama: minta nama pemain di sini juga, sebelum main. */}
-      <UsernamePrompt />
     </main>
   );
 }
