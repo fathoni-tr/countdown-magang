@@ -211,6 +211,8 @@ export default function Krillion() {
   useEffect(() => {
     const t = timers.current;
     start(true);
+    // Sinkronkan rekor lokal ke papan peringkat (server memakai nilai tertinggi).
+    reportScore("krillion", Number(store.get(BEST_KEY)) || 0);
     return () => clearAll(t);
   }, [start]);
 
@@ -322,8 +324,10 @@ export default function Krillion() {
       store.set(BEST_KEY, String(sum));
       setBest(sum);
       setNewBest(true);
-      reportScore("krillion", sum);
     }
+    // Selalu kirim rekor terbaik (server hanya menyimpan yang lebih tinggi), supaya rekor lokal
+    // yang dulu gagal terkirim ikut tersinkron.
+    reportScore("krillion", Math.max(sum, prev));
     setTops(Object.fromEntries(list.map((r) => [r.prompt.id, null])));
     for (const r of list) {
       const id = r.prompt.id;
