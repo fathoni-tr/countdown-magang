@@ -1,6 +1,6 @@
 import { clientIp, MAX_BODY_BYTES } from "@/lib/chat/bus";
 import { validate } from "@/lib/chat/moderation";
-import { normalize, PROMPT_BY_ID, points, validKey } from "@/lib/krillion";
+import { canonical, normalize, PROMPT_BY_ID, points, validKey } from "@/lib/krillion";
 import { submit, top } from "@/lib/krillion-store";
 
 export const runtime = "nodejs";
@@ -44,13 +44,15 @@ export async function POST(req: Request) {
   }
   if (typeof b.prompt !== "string" || !Object.hasOwn(PROMPT_BY_ID, b.prompt)) return json({ reason: "bad-prompt" }, 400);
   if (typeof b.answer !== "string" || b.answer.length > 200) return json({ reason: "invalid" }, 400);
-  const key = normalize(b.answer);
+  // Varian ejaan/singkatan dipetakan ke jawaban baku, jadi "jogja" dihitung sama dengan "yogyakarta".
+  const key = canonical(b.prompt, normalize(b.answer));
   if (!validKey(key)) return json({ reason: "invalid" }, 400);
   if (!validate(key).ok) return json({ reason: "bad-word" }, 400);
   if (!allow(clientIp(req.headers))) return json({ reason: "slow-down" }, 429);
   try {
     const r = await submit(b.prompt, key);
     return json({
+      key,
       approved: r.approved,
       points: r.approved ? points(r.count, r.total) : 0,
       count: r.count,
