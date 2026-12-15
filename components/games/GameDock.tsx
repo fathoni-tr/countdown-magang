@@ -177,7 +177,8 @@ function Dock() {
           </div>
         </div>
       )}
-      <UsernamePrompt forceOpen={rename} onClose={() => setRename(false)} />
+      {/* Nama pemain ditanyakan hanya saat game terbuka (kalau belum pernah dibuat). */}
+      {id && <UsernamePrompt forceOpen={rename} onClose={() => setRename(false)} />}
       <GamesButton />
     </>
   );
