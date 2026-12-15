@@ -1,7 +1,7 @@
 import { clientIp, MAX_BODY_BYTES } from "@/lib/chat/bus";
 import { validate } from "@/lib/chat/moderation";
 import { canonical, normalize, PROMPT_BY_ID, points, validKey } from "@/lib/krillion";
-import { submit, top } from "@/lib/krillion-store";
+import { submit, top, warm } from "@/lib/krillion-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +24,13 @@ function allow(ip: string, now = Date.now()): boolean {
 }
 
 export async function GET(req: Request) {
-  const id = new URL(req.url).searchParams.get("prompt");
+  const sp = new URL(req.url).searchParams;
+  const warmIds = sp.get("warm");
+  if (warmIds) {
+    for (const w of warmIds.split(",").slice(0, 10)) if (Object.hasOwn(PROMPT_BY_ID, w)) warm(w);
+    return json({ ok: true });
+  }
+  const id = sp.get("prompt");
   if (!id || !Object.hasOwn(PROMPT_BY_ID, id)) return json({ reason: "bad-prompt" }, 400);
   try {
     return json({ entries: await top(id, 10) });
