@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import type { Topology } from "topojson-specification";
+import { COUNTRIES } from "./lib/geo/countries";
+import { borderDistanceKm, buildWorld, heatColor, playable, searchCountries } from "./lib/geo/map";
+import { GLOBLE_MIN_AREA, addGuess, kmLabel } from "./lib/globle";
+
+const topo = JSON.parse(readFileSync("node_modules/world-atlas/countries-50m.json", "utf8")) as Topology;
+const world = buildWorld(topo);
+
+// Hampir semua negara punya bentuk di peta 50m (Tuvalu tidak ada).
+assert.ok(world.shapes.size >= COUNTRIES.length - 2, `shapes ${world.shapes.size}`);
+
+// Bertetangga = 0, sama = 0.
+const d = (a: string, b: string) => borderDistanceKm(world, a, b);
+assert.equal(d("ID", "ID"), 0);
+assert.equal(d("ID", "MY"), 0);
+assert.equal(d("ID", "TL"), 0);
+assert.equal(d("FR", "DE"), 0);
+assert.equal(d("ID", "PG"), 0);
+
+// Tidak bertetangga: jarak batas masuk akal & simetris.
+const t0 = Date.now();
+const idAu = d("ID", "AU");
+assert.ok(idAu > 100 && idAu < 700, `ID-AU ${idAu}`);
+const gbFr = d("GB", "FR");
+assert.ok(gbFr > 10 && gbFr < 80, `GB-FR ${gbFr}`);
+const jpKr = d("JP", "KR");
+assert.ok(jpKr > 20 && jpKr < 250, `JP-KR ${jpKr}`);
+assert.ok(Math.abs(d("AU", "ID") - idAu) < 1e-6, "simetris");
+const ruUs = d("RU", "US"); // Selat Bering
+assert.ok(ruUs < 150, `RU-US ${ruUs}`);
+const far = d("ES", "NZ");
+assert.ok(far > 15000, `ES-NZ ${far}`);
+console.log(`jarak: ID-AU ${idAu | 0}, GB-FR ${gbFr | 0}, JP-KR ${jpKr | 0}, RU-US ${ruUs | 0}, ES-NZ ${far | 0} (${Date.now() - t0}ms)`);
+
+// Kecepatan: 30 tebakan acak ke satu jawaban.
+const t1 = Date.now();
+for (const c of COUNTRIES.slice(0, 30)) d(c.code, "BR");
+assert.ok(Date.now() - t1 < 3000, "terlalu lambat");
+
+// Daftar tebakan terurut terdekat dulu, tanpa duplikat.
+let list = addGuess(world, [], "CN", "TH");
+list = addGuess(world, list, "LA", "TH");
+list = addGuess(world, list, "BR", "TH");
+list = addGuess(world, list, "LA", "TH");
+assert.deepEqual(list.map((g) => g.code), ["LA", "CN", "BR"]);
+assert.equal(list[0].km, 0);
+assert.equal(kmLabel(0, false), "Berbatasan");
+assert.equal(kmLabel(0, true), "Ketemu!");
+
+// Warna: makin dekat makin merah/gelap.
+assert.equal(heatColor(0), "hsl(0 90% 30%)");
+assert.equal(heatColor(99999), "hsl(55 90% 88%)");
+
+// Autocomplete.
+assert.equal(searchCountries("kor")[0].code, "KR");
+assert.deepEqual(searchCountries("kor").map((c) => c.code).sort(), ["KP", "KR"]);
+assert.equal(searchCountries("germ")[0].code, "DE");
+assert.equal(searchCountries("swe")[0].code, "SE");
+assert.ok(searchCountries("ind", 6, new Set(["ID"])).every((c) => c.code !== "ID"));
+assert.equal(searchCountries("").length, 0);
+
+assert.ok(playable(world, GLOBLE_MIN_AREA).length > 160);
+console.log("semua tes Globle lulus");

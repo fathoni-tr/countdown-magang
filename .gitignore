@@ -22,7 +22,15 @@
 
 # misc
 .DS_Store
+
+# kunci privat & service account (jangan pernah masuk repo)
 *.pem
+*.key
+*.p12
+*.pfx
+*adminsdk*.json
+*service-account*.json
+*serviceAccount*.json
 
 # debug
 npm-debug.log*

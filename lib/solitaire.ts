@@ -1,0 +1,279 @@
+// Logika murni Klondike Solitaire (tanpa React) supaya bisa diuji di
+// test-solitaire.ts. Papan selalu diganti utuh (immutable): undo cukup
+// menyimpan Game lama, dan React tinggal membandingkan referensi.
+//
+// Aturan yang dipakai:
+//   - 7 tumpukan tableau, 4 fondasi (satu per jenis), stock + waste.
+//   - Fondasi menerima As lalu naik sampai Raja dengan jenis yang sama.
+//   - Tableau menerima kartu turun satu angka dengan warna berlawanan; tumpukan
+//     kosong hanya boleh diisi Raja.
+//   - Satu "langkah" = satu perpindahan kartu. Menarik kartu dari stock tidak
+//     dihitung (kebiasaan Klondike), jadi penghitung langkah tidak menghukum
+//     pemain yang menelusuri stock.
+
+export const SUITS = ["S", "H", "D", "C"] as const;
+export type Suit = (typeof SUITS)[number];
+export const RANK_LABEL = ["", "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+export const SUIT_GLYPH: Record<Suit, string> = { S: "♠", H: "♥", D: "♦", C: "♣" };
+
+export type Card = {
+  /** Unik sepanjang 52 kartu; dipakai React sebagai key dan penanda posisi. */
+  id: number;
+  suit: Suit;
+  rank: number;
+  up: boolean;
+};
+
+export type Pile = Card[];
+
+export type Game = {
+  stock: Pile;
+  waste: Pile;
+  /** Indeks mengikuti SUITS: 0 sekop, 1 hati, 2 wajik, 3 keriting. */
+  foundations: Pile[];
+  tableau: Pile[];
+  draw: 1 | 3;
+  moves: number;
+};
+
+/** Lokasi sumber/destinasi. Stock tidak pernah jadi tujuan. */
+export type Loc =
+  | { zone: "waste" }
+  | { zone: "foundation"; pile: number }
+  | { zone: "tableau"; pile: number; index: number };
+
+export type Dst = { zone: "foundation"; pile: number } | { zone: "tableau"; pile: number };
+
+export const color = (c: Card): "red" | "black" => (c.suit === "H" || c.suit === "D" ? "red" : "black");
+
+/** Fondasi milik kartu ini (As sekop selalu ke fondasi 0, dst). */
+export const foundationPile = (c: Card): number => SUITS.indexOf(c.suit);
+
+export const top = (p: Pile): Card | undefined => p[p.length - 1];
+
+/** PRNG deterministik: seed yang sama selalu membagi kartu yang sama. */
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function deck(): Card[] {
+  const out: Card[] = [];
+  for (const suit of SUITS)
+    for (let rank = 1; rank <= 13; rank++) out.push({ id: out.length, suit, rank, up: false });
+  return out;
+}
+
+/**
+ * Bagikan 28 kartu ke tableau (kolom i dapat i+1 kartu, kartu teratas terbuka),
+ * sisanya jadi stock tertutup. `seed` kosong = Math.random.
+ */
+export function deal(seed?: number, draw: 1 | 3 = 1): Game {
+  const rnd = seed === undefined ? Math.random : mulberry32(seed);
+  const cards = deck();
+  for (let i = cards.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [cards[i], cards[j]] = [cards[j], cards[i]];
+  }
+
+  const tableau: Pile[] = Array.from({ length: 7 }, () => []);
+  let k = 0;
+  for (let col = 0; col < 7; col++)
+    for (let row = col; row < 7; row++) tableau[row].push(cards[k++]);
+  for (const pile of tableau) pile[pile.length - 1].up = true;
+
+  const stock = cards.slice(k).reverse();
+  return { stock, waste: [], foundations: [[], [], [], []], tableau, draw, moves: 0 };
+}
+
+export function canPlaceOnTableau(card: Card, pile: Pile): boolean {
+  if (pile.length === 0) return card.rank === 13;
+  const t = pile[pile.length - 1];
+  return t.up && t.rank === card.rank + 1 && color(t) !== color(card);
+}
+
+export function canPlaceOnFoundation(card: Card, pile: Pile): boolean {
+  if (pile.length === 0) return card.rank === 1;
+  const t = pile[pile.length - 1];
+  return t.suit === card.suit && t.rank + 1 === card.rank;
+}
+
+/**
+ * Kartu yang akan ikut pindah. null kalau lokasinya tidak valid, kartunya
+ * tertutup, atau deretannya bukan turun-berwarna-selang-seling.
+ */
+export function getRun(game: Game, from: Loc): Card[] | null {
+  if (from.zone === "waste") {
+    const c = top(game.waste);
+    return c ? [c] : null;
+  }
+  if (from.zone === "foundation") {
+    const c = top(game.foundations[from.pile] ?? []);
+    return c ? [c] : null;
+  }
+  const pile = game.tableau[from.pile];
+  if (!pile || from.index < 0 || from.index >= pile.length) return null;
+  const run = pile.slice(from.index);
+  if (run.some((c) => !c.up)) return null;
+  for (let i = 1; i < run.length; i++)
+    if (run[i - 1].rank !== run[i].rank + 1 || color(run[i - 1]) === color(run[i])) return null;
+  return run;
+}
+
+const clone = (g: Game): Game => ({
+  stock: g.stock.slice(),
+  waste: g.waste.slice(),
+  foundations: g.foundations.map((p) => p.slice()),
+  tableau: g.tableau.map((p) => p.slice()),
+  draw: g.draw,
+  moves: g.moves,
+});
+
+export function canMove(game: Game, from: Loc, to: Dst): boolean {
+  const run = getRun(game, from);
+  if (!run) return false;
+  const card = run[0];
+  if (to.zone === "foundation") {
+    if (run.length !== 1) return false;
+    if (to.pile !== foundationPile(card)) return false;
+    if (from.zone === "foundation" && from.pile === to.pile) return false;
+    return canPlaceOnFoundation(card, game.foundations[to.pile] ?? []);
+  }
+  if (from.zone === "tableau" && from.pile === to.pile) return false;
+  // Memindahkan deretan ke tumpukan kosong padahal sudah jadi dasar = langkah sia-sia.
+  if (from.zone === "tableau" && from.index === 0 && game.tableau[to.pile].length === 0) return false;
+  return canPlaceOnTableau(card, game.tableau[to.pile] ?? []);
+}
+
+/** Pindahkan kartu/deretan. null kalau langkahnya tidak legal. */
+export function moveCard(game: Game, from: Loc, to: Dst): Game | null {
+  if (!canMove(game, from, to)) return null;
+  const run = getRun(game, from)!;
+  const g = clone(game);
+
+  if (from.zone === "waste") g.waste.pop();
+  else if (from.zone === "foundation") g.foundations[from.pile].pop();
+  else {
+    g.tableau[from.pile].splice(from.index, run.length);
+    const exposed = top(g.tableau[from.pile]);
+    // Membuka kartu tertutup di bawah deretan yang pergi.
+    if (exposed && !exposed.up) exposed.up = true;
+  }
+
+  if (to.zone === "foundation") g.foundations[to.pile].push(...run);
+  else g.tableau[to.pile].push(...run);
+
+  g.moves += 1;
+  return g;
+}
+
+/**
+ * Tarik 1 atau 3 kartu dari stock ke waste. Stock kosong -> waste dibalik jadi
+ * stock baru (boleh berulang, seperti Klondike). Mengembalikan objek yang sama
+ * kalau tidak ada kartu sama sekali.
+ */
+export function drawStock(game: Game): Game {
+  if (game.stock.length === 0 && game.waste.length === 0) return game;
+  const g = clone(game);
+  if (g.stock.length === 0) {
+    g.stock = g.waste.reverse().map((c) => ({ ...c, up: false }));
+    g.waste = [];
+  }
+  const n = Math.min(g.draw, g.stock.length);
+  for (let i = 0; i < n; i++) {
+    const c = g.stock.pop()!;
+    c.up = true;
+    g.waste.push(c);
+  }
+  return g;
+}
+
+/**
+ * Tujuan terbaik untuk satu kartu/deretan: fondasi dulu, lalu tableau.
+ * Tumpukan tableau yang sudah berisi diutamakan daripada yang kosong supaya
+ * Raja tidak berpindah-pindah tanpa guna.
+ */
+export function autoMoveTarget(game: Game, from: Loc): Dst | null {
+  const run = getRun(game, from);
+  if (!run) return null;
+  const card = run[0];
+
+  if (run.length === 1) {
+    const pile = foundationPile(card);
+    if (!(from.zone === "foundation" && from.pile === pile) && canPlaceOnFoundation(card, game.foundations[pile])) return { zone: "foundation", pile };
+  }
+
+  let empty: Dst | null = null;
+  for (let i = 0; i < game.tableau.length; i++) {
+    if (from.zone === "tableau" && from.pile === i) continue;
+    const pile = game.tableau[i];
+    if (!canPlaceOnTableau(card, pile)) continue;
+    if (from.zone === "tableau" && from.index === 0 && pile.length === 0) continue;
+    if (pile.length > 0) return { zone: "tableau", pile: i };
+    // Tumpukan kosong pertama (paling kiri) supaya tujuan otomatis tidak lompat-lompat.
+    if (!empty) empty = { zone: "tableau", pile: i };
+  }
+  return empty;
+}
+
+export const isWon = (game: Game): boolean => game.foundations.every((p) => p.length === 13);
+
+/** Semua kartu tableau sudah terbuka. */
+export const allFaceUp = (game: Game): boolean => game.tableau.every((pile) => pile.every((c) => c.up));
+
+/**
+ * Satu kartu tableau/waste paling atas yang bisa langsung naik ke fondasi.
+ * Hanya kartu teratas, karena itu satu-satunya yang boleh pindah ke fondasi.
+ */
+function firstFoundationMove(game: Game): { from: Loc; to: Dst } | null {
+  const froms: Loc[] = [{ zone: "waste" }];
+  for (let i = 0; i < game.tableau.length; i++) if (game.tableau[i].length) froms.push({ zone: "tableau", pile: i, index: game.tableau[i].length - 1 });
+
+  for (const from of froms) {
+    const run = getRun(game, from);
+    if (!run || run.length !== 1) continue;
+    const card = run[0];
+    const pile = foundationPile(card);
+    if (canPlaceOnFoundation(card, game.foundations[pile])) return { from, to: { zone: "foundation", pile } };
+  }
+  return null;
+}
+
+/**
+ * Habiskan sisa permainan: naikkan semua kartu ke fondasi, menarik stock
+ * sekaligus kalau perlu. Kalau ternyata buntu (masih butuh menyusun ulang
+ * tableau), papan asli dikembalikan utuh -- auto-finish tidak boleh membuat
+ * papan pemain berantakan.
+ */
+export function autoFinish(game: Game): Game {
+  let g = game;
+  for (let guard = 0; guard < 400; guard++) {
+    const mv = firstFoundationMove(g);
+    if (mv) {
+      const next = moveCard(g, mv.from, mv.to);
+      if (!next) break;
+      g = next;
+      continue;
+    }
+    // Tidak ada yang bisa naik: telusuri seluruh stock/waste untuk putaran ini.
+    let found = false;
+    let draws = g.stock.length + g.waste.length + 1;
+    while (draws-- > 0) {
+      const d = drawStock(g);
+      if (d === g) break;
+      g = d;
+      if (firstFoundationMove(g)) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) break;
+  }
+  return isWon(g) ? g : game;
+}
