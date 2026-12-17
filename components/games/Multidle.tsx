@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { fire } from "@/lib/confetti";
 import { MARK_RANK, scoreGuess, type Mark } from "@/lib/games";
 import { reportScore } from "@/lib/player";
@@ -33,8 +33,22 @@ const CLASS: Record<Mark, string> = {
   near: "bg-amber-400 text-[#11161c]",
   miss: "bg-[var(--dim)] text-[var(--bg)]",
 };
+// Segmen tombol keyboard: hanya warna latar, label tetap di atas.
+const SEG: Record<Mark, string> = {
+  hit: "bg-[var(--accent)]",
+  near: "bg-amber-400",
+  miss: "bg-[var(--dim)] opacity-60",
+};
 
 const KEY_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+
+// Ukuran per mode: jumlah kolom papan, tinggi baris, dan susunan segmen tombol (kolom x baris).
+const LAYOUT: Record<number, { width: string; cols: string; strip: string; slim: string; input: string; text: string; seg: [number, number] }> = {
+  2: { width: "w-[min(94vw,520px)]", cols: "grid-cols-2", strip: "h-7", slim: "h-4", input: "h-12", text: "text-sm", seg: [2, 1] },
+  4: { width: "w-[min(96vw,1100px)]", cols: "grid-cols-2 md:grid-cols-4", strip: "h-6", slim: "h-3.5", input: "h-11", text: "text-xs", seg: [2, 2] },
+  8: { width: "w-[min(96vw,1100px)]", cols: "grid-cols-2 md:grid-cols-4", strip: "h-5", slim: "h-3", input: "h-10", text: "text-[11px]", seg: [4, 2] },
+  16: { width: "w-[min(96vw,1100px)]", cols: "grid-cols-4 lg:grid-cols-8", strip: "h-4", slim: "h-2.5", input: "h-7", text: "text-[9px]", seg: [4, 4] },
+};
 
 export default function Multidle() {
   const [mode, setMode] = useState(0);
@@ -43,12 +57,15 @@ export default function Multidle() {
   const [cur, setCur] = useState("");
   const [msg, setMsg] = useState("");
   const [wins, setWins] = useState(0);
+  const [gaveUp, setGaveUp] = useState(false);
+  const [panel, setPanel] = useState<"" | "stats" | "info">("");
 
   const { boards, rows, name } = MODES[mode];
+  const L = LAYOUT[boards];
   // Papan selesai di tebakan ke-berapa (-1 = belum).
   const solvedAt = answers.map((a) => guesses.indexOf(a));
   const allSolved = solvedAt.every((s) => s >= 0);
-  const lost = !allSolved && guesses.length >= rows;
+  const lost = !allSolved && (gaveUp || guesses.length >= rows);
   const done = allSolved || lost;
 
   const start = useCallback((m: number) => {
@@ -57,16 +74,20 @@ export default function Multidle() {
     setGuesses([]);
     setCur("");
     setMsg("");
+    setGaveUp(false);
     setWins(Number(store.get(winKey(MODES[m].boards))) || 0);
     store.set(MODE_KEY, String(m));
   }, []);
 
   useEffect(() => {
     const m = Number(store.get(MODE_KEY));
+    // localStorage baru boleh dibaca setelah mount (hindari hydration mismatch).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     start(Number.isInteger(m) && m >= 0 && m < MODES.length ? m : 0);
   }, [start]);
 
-  const submit = useCallback(() => {
+  // Tanpa useCallback: React Compiler yang memoisasi.
+  const submit = () => {
     if (done) return;
     if (cur.length < LEN) return setMsg("Kurang huruf");
     if (!dict.has(cur)) return setMsg("Tidak ada di daftar kata");
@@ -84,113 +105,216 @@ export default function Multidle() {
       reportScore("multidle", total, Math.max(0, next.length - boards));
       setWins(w);
     }
-  }, [answers, boards, cur, done, guesses]);
+  };
 
-  const type = useCallback(
-    (ch: string) => {
-      if (done) return;
-      setMsg("");
-      setCur((c) => (c.length < LEN ? c + ch : c));
-    },
-    [done],
-  );
-  const back = useCallback(() => setCur((c) => c.slice(0, -1)), []);
+  const type = (ch: string) => {
+    if (done) return;
+    setMsg("");
+    setCur((c) => (c.length < LEN ? c + ch : c));
+  };
+  const back = () => setCur((c) => c.slice(0, -1));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof HTMLInputElement) return;
-      if (e.key === "Enter") return submit();
+      // Jangan bajak Enter/Spasi saat fokus di tombol (mis. pill mode) agar tetap bisa dipakai lewat keyboard.
+      if (e.key === "Enter" && e.target instanceof HTMLButtonElement && !e.target.dataset.key) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        return submit();
+      }
       if (e.key === "Backspace") return back();
       if (/^[a-zA-Z]$/.test(e.key)) type(e.key.toLowerCase());
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [back, submit, type]);
-
-  // Warna tombol: penilaian terbaik di papan mana pun yang belum selesai.
-  const keyMark: Record<string, Mark> = {};
-  answers.forEach((a, b) => {
-    guesses.slice(0, solvedAt[b] >= 0 ? solvedAt[b] + 1 : undefined).forEach((g) => {
-      const marks = scoreGuess(g, a);
-      for (let i = 0; i < LEN; i++) {
-        const p = keyMark[g[i]];
-        if (!p || MARK_RANK[marks[i]] > MARK_RANK[p]) keyMark[g[i]] = marks[i];
-      }
-    });
+    // Sengaja tanpa daftar dependensi: listener dipasang ulang tiap render agar selalu memakai state terbaru.
   });
 
+  // Status tiap huruf per papan: penilaian terbaik sampai papan itu selesai.
+  const boardMarks: Record<string, Mark>[] = [];
+  for (let b = 0; b < answers.length; b++) {
+    const km: Record<string, Mark> = {};
+    const upto = solvedAt[b] >= 0 ? solvedAt[b] + 1 : guesses.length;
+    for (let r = 0; r < upto; r++) {
+      const g = guesses[r];
+      const marks = scoreGuess(g, answers[b]);
+      for (let i = 0; i < LEN; i++) {
+        const p = km[g[i]];
+        if (!p || MARK_RANK[marks[i]] > MARK_RANK[p]) km[g[i]] = marks[i];
+      }
+    }
+    boardMarks.push(km);
+  }
+  const solvedCount = solvedAt.filter((s) => s >= 0).length;
+
+  const pill = "rounded-md px-2.5 py-1 text-xs font-medium transition-colors";
+  const iconBtn =
+    "grid h-8 w-8 place-content-center rounded-md border border-[var(--line)] bg-[var(--card)] text-[var(--dim)] transition-colors hover:text-[var(--fg)] aria-pressed:text-[var(--accent)]";
+
   return (
-    <div className="flex w-[min(94vw,460px)] flex-col gap-3">
-      <div className="flex items-center justify-between gap-2 text-left">
-        <div>
-          <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">{name}</div>
-          <div className="text-xs text-[var(--dim)]">
-            Tebak {boards} kata sekaligus, {rows} percobaan
-          </div>
-        </div>
-        <div className="min-w-14 rounded-lg border border-[var(--line)] px-2 py-1 text-center">
-          <div className="text-[0.6rem] uppercase tracking-wider text-[var(--dim)]">Menang</div>
-          <div className="font-display text-sm tabular-nums text-[var(--fg)]">{wins}</div>
-        </div>
-      </div>
-
-      <div className="flex overflow-hidden self-start rounded-lg border border-[var(--line)]">
-        {MODES.map((m, i) => (
+    <div className={"flex flex-col gap-3 " + L.width}>
+      {/* Baris atas: pill mode + menyerah di kiri, tombol ikon di kanan. */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 font-display text-base uppercase tracking-[0.16em] text-[var(--fg)]">{name}</span>
+          {MODES.map((m, i) => (
+            <button
+              key={m.name}
+              type="button"
+              onClick={() => start(i)}
+              aria-pressed={i === mode}
+              title={m.name}
+              className={
+                pill +
+                " " +
+                (i === mode
+                  ? "bg-[var(--accent)] text-[var(--bg)]"
+                  : "bg-[var(--card)] text-[var(--dim)] hover:text-[var(--fg)]")
+              }
+            >
+              {m.boards}
+            </button>
+          ))}
           <button
-            key={m.name}
             type="button"
-            onClick={() => start(i)}
-            aria-pressed={i === mode}
-            className={
-              "px-3 py-1 text-xs transition-colors " +
-              (i === mode ? "bg-[var(--accent)] text-[var(--bg)]" : "text-[var(--dim)] hover:text-[var(--fg)]")
-            }
+            onClick={() => setGaveUp(true)}
+            disabled={done}
+            className={pill + " bg-[var(--card)] text-[var(--dim)] hover:text-[var(--fg)] disabled:opacity-40"}
           >
-            {m.name}
+            Menyerah
           </button>
-        ))}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="mr-1 text-xs tabular-nums text-[var(--dim)]">
+            {solvedCount}/{boards} · {guesses.length}/{rows}
+          </span>
+          <button
+            type="button"
+            aria-label="Statistik"
+            aria-pressed={panel === "stats"}
+            onClick={() => setPanel((p) => (p === "stats" ? "" : "stats"))}
+            className={iconBtn}
+          >
+            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="currentColor" aria-hidden>
+              <rect x="2" y="8" width="3" height="6" rx="0.5" />
+              <rect x="6.5" y="3" width="3" height="11" rx="0.5" />
+              <rect x="11" y="6" width="3" height="8" rx="0.5" />
+            </svg>
+          </button>
+          <button type="button" aria-label="Main baru" onClick={() => start(mode)} className={iconBtn}>
+            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+              <path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5V5h-2.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            aria-label="Cara main"
+            aria-pressed={panel === "info"}
+            onClick={() => setPanel((p) => (p === "info" ? "" : "info"))}
+            className={iconBtn}
+          >
+            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="currentColor" aria-hidden>
+              <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm.9 10.6H7.1V7h1.8v4.6ZM8 5.9a1.05 1.05 0 1 1 0-2.1 1.05 1.05 0 0 1 0 2.1Z" />
+            </svg>
+          </button>
+        </div>
       </div>
 
-      <div className={"grid gap-x-3 gap-y-3 " + (boards <= 4 ? "grid-cols-2" : "grid-cols-4")}>
-        {answers.map((a, b) => (
-          <div key={a} className="flex flex-col gap-[3px]" aria-label={`Papan ${b + 1}`}>
-            {Array.from({ length: rows }, (_, r) => {
-              // Setelah papan selesai, tebakan berikutnya tidak dihitung di papan ini.
-              const closed = solvedAt[b] >= 0 && r > solvedAt[b];
-              const g = closed ? undefined : guesses[r];
-              const active = !closed && r === guesses.length && !done;
-              const word = g ?? (active ? cur : "");
-              const marks = g ? scoreGuess(g, a) : null;
-              return (
-                <div key={r} className="grid grid-cols-5 gap-[3px]">
+      {panel === "stats" && (
+        <div className="grid grid-cols-4 gap-2 rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-center">
+          {MODES.map((m) => (
+            <div key={m.name}>
+              <div className="text-[0.6rem] uppercase tracking-wider text-[var(--dim)]">{m.name}</div>
+              <div className="font-display text-sm tabular-nums text-[var(--fg)]">
+                {m.boards === boards ? wins : Number(store.get(winKey(m.boards))) || 0}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {panel === "info" && (
+        <div className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-left text-xs leading-relaxed text-[var(--dim)]">
+          <div className="mb-1 font-display text-sm uppercase tracking-wider text-[var(--fg)]">Cara main</div>
+          Tebak {boards} kata 5 huruf sekaligus dalam {rows} percobaan. Setiap tebakan dinilai di semua papan:{" "}
+          <span className="font-semibold text-[var(--accent)]">hijau</span> = posisi benar,{" "}
+          <span className="font-semibold text-amber-500">kuning</span> = ada di posisi lain, abu-abu = tidak ada. Tiap tombol
+          keyboard terbagi per papan, jadi kamu bisa melihat status huruf itu di masing-masing papan.
+        </div>
+      )}
+
+      <div className={"grid gap-x-3 gap-y-4 sm:gap-x-5 " + L.cols}>
+        {answers.map((a, b) => {
+          const end = solvedAt[b] >= 0 ? solvedAt[b] + 1 : guesses.length;
+          const shown = guesses.slice(0, end);
+          const solved = solvedAt[b] >= 0;
+          // Baris input hanya muncul untuk papan yang masih main (atau untuk membuka jawaban saat kalah).
+          const showInput = !solved && (guesses.length < rows || lost);
+          const remaining = rows - shown.length - (showInput ? 1 : 0);
+          return (
+            <div
+              key={a}
+              aria-label={`Papan ${b + 1}${solved ? ", selesai" : ""}`}
+              className={"flex flex-col gap-[3px] transition-opacity " + (solved && !done ? "opacity-60" : "")}
+            >
+              {shown.map((g, r) => {
+                const marks = scoreGuess(g, a);
+                return (
+                  <div key={r} className="grid grid-cols-5 gap-[3px]">
+                    {marks.map((m, i) => (
+                      <span
+                        key={i}
+                        className={`grid place-content-center rounded-[3px] font-display uppercase leading-none ${L.strip} ${L.text} ${CLASS[m]}`}
+                      >
+                        {g[i]}
+                      </span>
+                    ))}
+                  </div>
+                );
+              })}
+              {showInput && (
+                <div className="my-[2px] grid grid-cols-5 gap-[3px]">
+                  {Array.from({ length: LEN }, (_, i) => {
+                    const reveal = lost;
+                    const ch = reveal ? a[i] : cur[i];
+                    return (
+                      <span
+                        key={i}
+                        className={
+                          `grid place-content-center rounded-[4px] border font-display uppercase ${L.input} ` +
+                          (boards >= 16 ? "text-[11px] " : boards >= 8 ? "text-sm " : "text-lg ") +
+                          (reveal
+                            ? "border-[var(--line)] bg-[var(--card)] text-[var(--dim)]"
+                            : ch
+                              ? "border-[var(--dim)] bg-[var(--card)] text-[var(--fg)]"
+                              : "border-[var(--line)] bg-[var(--card)]")
+                        }
+                      >
+                        {ch ?? ""}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+              {Array.from({ length: Math.max(0, remaining) }, (_, r) => (
+                <div key={`e${r}`} className={"grid grid-cols-5 gap-[3px] " + (solved ? "opacity-40" : "")}>
                   {Array.from({ length: LEN }, (_, i) => (
-                    <span
-                      key={i}
-                      className={
-                        "grid aspect-square place-content-center rounded-[3px] border font-semibold uppercase " +
-                        (boards >= 8 ? "text-[9px] " : boards === 4 ? "text-xs " : "text-base ") +
-                        (marks
-                          ? `border-transparent ${CLASS[marks[i]]}`
-                          : closed
-                            ? "border-transparent bg-[var(--card)] opacity-40"
-                            : "border-[var(--line)] text-[var(--fg)]")
-                      }
-                    >
-                      {word[i] ?? (lost && r === guesses.length && solvedAt[b] < 0 ? a[i] : "")}
-                    </span>
+                    <span key={i} className={`rounded-[3px] border border-[var(--line)] bg-[var(--card)] ${L.slim}`} />
                   ))}
                 </div>
-              );
-            })}
-          </div>
-        ))}
+              ))}
+            </div>
+          );
+        })}
       </div>
 
-      <p className="min-h-5 text-center text-xs text-[var(--dim)]">
+      <p className="min-h-5 text-center text-xs text-[var(--dim)]" aria-live="polite">
         {done ? (
           <>
-            {allSolved ? "Semua tertebak! " : `Jawaban: ${answers.filter((_, b) => solvedAt[b] < 0).join(", ").toUpperCase()}. `}
+            {allSolved
+              ? `Semua tertebak dalam ${guesses.length} tebakan! `
+              : `Jawaban: ${answers.filter((_, b) => solvedAt[b] < 0).join(", ").toUpperCase()}. `}
             <button onClick={() => start(mode)} className="underline underline-offset-4 hover:text-[var(--fg)]">
               Main lagi
             </button>
@@ -200,14 +324,34 @@ export default function Multidle() {
         )}
       </p>
 
-      <div className="flex flex-col gap-1.5">
+      <div className="mx-auto flex w-full max-w-[720px] flex-col gap-1.5">
         {KEY_ROWS.map((row, i) => (
-          <div key={row} className="flex justify-center gap-1">
-            {i === 2 && <Key wide label="↵" onPress={submit} />}
+          <div key={row} className="flex justify-center gap-1 sm:gap-1.5">
+            {i === 2 && (
+              <KeyButton wide label="Hapus" onPress={back}>
+                <svg viewBox="0 0 24 16" className="h-4 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+                  <path d="M7 1h15v14H7L1 8Z" strokeLinejoin="round" />
+                  <path d="m11 5 6 6m0-6-6 6" strokeLinecap="round" />
+                </svg>
+              </KeyButton>
+            )}
             {[...row].map((ch) => (
-              <Key key={ch} label={ch} mark={keyMark[ch]} onPress={() => type(ch)} />
+              <KeyButton
+                key={ch}
+                label={ch}
+                marks={boardMarks.map((km) => km[ch] ?? null)}
+                solved={solvedAt.map((s) => s >= 0)}
+                seg={L.seg}
+                onPress={() => type(ch)}
+              >
+                {ch}
+              </KeyButton>
             ))}
-            {i === 2 && <Key wide label="⌫" onPress={back} />}
+            {i === 2 && (
+              <KeyButton wide label="Enter" onPress={submit}>
+                Enter
+              </KeyButton>
+            )}
           </div>
         ))}
       </div>
@@ -215,18 +359,51 @@ export default function Multidle() {
   );
 }
 
-function Key({ label, mark, wide, onPress }: { label: string; mark?: Mark; wide?: boolean; onPress: () => void }) {
+function KeyButton({
+  label,
+  marks,
+  solved,
+  seg,
+  wide,
+  onPress,
+  children,
+}: {
+  label: string;
+  marks?: (Mark | null)[];
+  solved?: boolean[];
+  seg?: [number, number];
+  wide?: boolean;
+  onPress: () => void;
+  children: ReactNode;
+}) {
+  // Huruf yang sudah pasti tidak ada di semua papan yang masih main: redupkan seluruh tombol.
+  const live = marks?.filter((_, b) => !solved?.[b]) ?? [];
+  const dead = live.length > 0 && live.every((m) => m === "miss");
+  const anyMark = marks?.some(Boolean);
   return (
     <button
       type="button"
+      data-key={label}
+      aria-label={label}
       onClick={onPress}
       className={
-        "h-10 rounded-md text-[13px] font-medium uppercase transition-colors " +
-        (wide ? "w-[13%] " : "w-[8.6%] ") +
-        (mark ? CLASS[mark] : "border border-[var(--line)] bg-[var(--card)] text-[var(--fg)] active:bg-[var(--line)]")
+        "relative grid h-12 place-content-center overflow-hidden rounded-md bg-[var(--card)] text-[13px] font-semibold uppercase text-[var(--fg)] ring-1 ring-[var(--line)] transition-colors active:bg-[var(--line)] sm:h-14 sm:text-base " +
+        (wide ? "min-w-0 max-w-[110px] flex-[1.6] px-1 text-[11px] normal-case sm:text-sm " : "min-w-0 max-w-[66px] flex-1 ") +
+        (dead ? "opacity-40" : "")
       }
     >
-      {label}
+      {marks && seg && anyMark && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 grid"
+          style={{ gridTemplateColumns: `repeat(${seg[0]}, 1fr)`, gridTemplateRows: `repeat(${seg[1]}, 1fr)` }}
+        >
+          {marks.map((m, b) => (
+            <span key={b} className={m && !solved?.[b] ? SEG[m] : ""} />
+          ))}
+        </span>
+      )}
+      <span className="relative drop-shadow-[0_0_2px_var(--card)]">{children}</span>
     </button>
   );
 }

@@ -1,6 +1,6 @@
-﻿// Self-check data & logika Phrazle. Jalankan: npx tsx test-phrazle.ts
+// Self-check data & logika Phrazle. Jalankan: npx tsx test-phrazle.ts
 import assert from "node:assert/strict";
-import { PHRASES, isSolved, lettersOf, pickHintLetter, wrongOf } from "./lib/phrazle";
+import { PHRASES, isSolved, lettersOf, lettersOnly, pickHintLetter, pickHintPos, scorePhrase, wordLengths, wrongOf } from "./lib/phrazle";
 
 assert.ok(PHRASES.length >= 60, "minimal 60 frasa");
 const seen = new Set<string>();
@@ -19,5 +19,14 @@ assert.ok(!isSolved("ADA", ["A"]));
 assert.ok(isSolved("ADA", ["D", "A"]));
 assert.equal(pickHintLetter("ADA", ["A", "D"]), null);
 assert.equal(pickHintLetter("ADA", ["A"]), "D");
+
+// Mode baris (gaya Wordle): huruf tanpa spasi, dinilai terhadap seluruh frasa.
+assert.equal(lettersOnly("ADA GULA"), "ADAGULA");
+assert.deepEqual(wordLengths("ADA GULA ADA SEMUT"), [3, 4, 3, 5]);
+assert.deepEqual(scorePhrase("ADAGULA", "ADA GULA"), Array(7).fill("hit"));
+assert.deepEqual(scorePhrase("GULAADA", "ADA GULA"), ["near", "near", "near", "near", "near", "near", "hit"]);
+assert.deepEqual(scorePhrase("ZZZZZZZ", "ADA GULA"), Array(7).fill("miss"));
+assert.equal(pickHintPos("ADA", ["ADA"], []), null);
+assert.equal(pickHintPos("ADA", ["ADZ"], [0]), 2);
 
 console.log(`test-phrazle OK (${PHRASES.length} frasa)`);

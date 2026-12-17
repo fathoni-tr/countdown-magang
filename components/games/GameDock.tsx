@@ -30,11 +30,37 @@ const Strands = dynamic(() => import("./Strands"), { ssr: false });
 const Krillion = dynamic(() => import("./Krillion"), { ssr: false });
 const CloseWord = dynamic(() => import("./CloseWord"), { ssr: false });
 const Crosswordle = dynamic(() => import("./Crosswordle"), { ssr: false });
+const WordSearch = dynamic(() => import("./WordSearch"), { ssr: false });
+const Unwordle = dynamic(() => import("./Unwordle"), { ssr: false });
+const Mothshot = dynamic(() => import("./Mothshot"), { ssr: false });
+const Numberle = dynamic(() => import("./Numberle"), { ssr: false });
+const Worldle = dynamic(() => import("./Worldle"), { ssr: false });
+const Globle = dynamic(() => import("./Globle"), { ssr: false });
+const Flagle = dynamic(() => import("./Flagle"), { ssr: false });
+const GeoRiddle = dynamic(() => import("./GeoRiddle"), { ssr: false });
+const Townle = dynamic(() => import("./Townle"), { ssr: false });
+const GeoGuesser = dynamic(() => import("./GeoGuesser"), { ssr: false });
+const Solitaire = dynamic(() => import("./Solitaire"), { ssr: false });
+const SnowRider = dynamic(() => import("./SnowRider"), { ssr: false });
+const DriftBoss = dynamic(() => import("./DriftBoss"), { ssr: false });
 
 // Daftar, nama, dan urutan game ada di lib/game-list.ts; di sini cuma
 // pemetaan id -> komponen. Record<GameId, ...> memaksa setiap game baru di
 // daftar punya komponennya.
 const COMPONENTS: Record<GameId, ComponentType> = {
+  worldle: Worldle,
+  globle: Globle,
+  flagle: Flagle,
+  georiddle: GeoRiddle,
+  townle: Townle,
+  geoguesser: GeoGuesser,
+  solitaire: Solitaire,
+  snowrider: SnowRider,
+  driftboss: DriftBoss,
+  numberle: Numberle,
+  mothshot: Mothshot,
+  wordsearch: WordSearch,
+  unwordle: Unwordle,
   krillion: Krillion,
   closeword: CloseWord,
   spellbee: SpellBee,

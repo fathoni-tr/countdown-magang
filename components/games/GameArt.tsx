@@ -176,6 +176,355 @@ function art(id: string, mode = 0): ReactNode {
         </g>
       );
     }
+    case "wordsearch": {
+      const g = ["KUDA", "ASIN", "TEBU", "ORAK"];
+      const s = 15;
+      return (
+        <g transform="translate(50 12)">
+          <rect x="-4" y="-4" width={4 * s + 8} height={4 * s + 8} rx="5" fill={PAPER} />
+          {/* Kapsul: KUDA mendatar dan diagonal K-S-B-K. */}
+          <rect x="-1" y="1" width={4 * s + 2} height={s - 2} rx={(s - 2) / 2} fill="#5b8def" opacity="0.35" />
+          <line x1={s / 2} y1={s / 2} x2={3.5 * s} y2={3.5 * s} stroke="#f08a3c" strokeWidth={s - 3} strokeLinecap="round" opacity="0.35" />
+          {g.flatMap((w, y) =>
+            [...w].map((ch, x) => (
+              <text key={`${x}-${y}`} x={x * s + s / 2} y={y * s + s / 2} dy="0.35em" textAnchor="middle" fontSize="10" fontWeight={700} fill={INK}>
+                {ch}
+              </text>
+            )),
+          )}
+          <line x1="8" y1={4 * s + 15} x2="52" y2={4 * s + 15} stroke={INK} strokeWidth="2" strokeLinecap="round" opacity="0.5" />
+        </g>
+      );
+    }
+    case "unwordle": {
+      const rows = [
+        [GREY, YELLOW, GREY, GREY, GREY],
+        [YELLOW, GREY, YELLOW, GREY, GREY],
+        [GREEN, GREY, GREEN, YELLOW, GREY],
+      ];
+      const s = 15;
+      return (
+        <g transform="translate(41 11)">
+          {rows.map((r, y) => r.map((c, x) => <rect key={`${x}-${y}`} x={x * (s + 2)} y={y * (s + 2)} width={s} height={s} rx="2" fill={c} />))}
+          {[..."SAKIT"].map((ch, x) => (
+            <Tile key={x} x={x * (s + 2)} y={3 * (s + 2)} s={s} fill={GREEN} ch={ch} r={2} />
+          ))}
+          <rect x="-1" y="-1" width={s + 2} height={s + 2} rx="3" fill="none" stroke={INK} strokeWidth="1" strokeDasharray="2 1.5" />
+        </g>
+      );
+    }
+    case "mothshot": {
+      return (
+        <>
+          <path d="M26 64 Q56 28 82 54 T116 38" fill="none" stroke={GREY} strokeWidth="1.6" strokeDasharray="3 3" />
+          <line x1="128" y1="0" x2="128" y2="22" stroke={INK} strokeWidth="1.5" />
+          <path d="M121 22h14l-2 6h-10Z" fill={INK} />
+          <circle cx="128" cy="39" r="21" fill={YELLOW} opacity="0.25" />
+          <circle cx="128" cy="38" r="10" fill={YELLOW} stroke={INK} strokeWidth="1.2" />
+          <g transform="translate(26 64)">
+            <path d="M0 -2C-6 -14 -18 -14 -17 -5C-16 1 -7 1 0 0Z" fill={INK} opacity="0.8" />
+            <path d="M0 -2C6 -14 18 -14 17 -5C16 1 7 1 0 0Z" fill={INK} opacity="0.8" />
+            <ellipse cx="0" cy="1" rx="2" ry="7" fill={INK} />
+          </g>
+          <rect x="44" y="80" width="40" height="13" rx="3" fill={PAPER} />
+          <text x="64" y="89.5" textAnchor="middle" fontSize="8" fontWeight={700} fill={INK}>
+            132 ↑
+          </text>
+          <rect x="88" y="80" width="34" height="13" rx="3" fill={GREEN} />
+          <text x="105" y="89.5" textAnchor="middle" fontSize="8" fontWeight={700} fill={PAPER}>
+            Kena!
+          </text>
+        </>
+      );
+    }
+    case "numberle": {
+      const s = 15;
+      const rows: [string, string[]][] = [
+        ["12+34=46", [GREY, YELLOW, GREY, GREY, GREY, GREEN, GREY, GREY]],
+        ["8×9-2=70", [YELLOW, GREEN, YELLOW, GREEN, GREEN, GREEN, GREEN, GREEN]],
+        ["9×8-2=70", Array(8).fill(GREEN)],
+      ];
+      return (
+        <g transform="translate(13 24)">
+          {rows.map(([eq, cols], y) =>
+            [...eq].map((ch, x) => <Tile key={`${x}-${y}`} x={x * (s + 2)} y={y * (s + 2)} s={s} fill={cols[x]!} ch={ch} r={2} />),
+          )}
+        </g>
+      );
+    }
+    case "worldle": {
+      const rows = [
+        { y: 16, rot: 0 },
+        { y: 40, rot: -45 },
+        { y: 64, rot: null },
+      ];
+      return (
+        <>
+          <rect x="14" y="14" width="66" height="72" rx="8" fill={PAPER} />
+          <path d="M30 34 l12 -8 l14 4 l8 9 l-3 10 l7 9 l-7 12 l-13 4 l-9 -6 l-11 2 l-4 -13 l4 -11 z" fill={INK} />
+          {rows.map((r, i) => (
+            <g key={i}>
+              <rect x="88" y={r.y} width="58" height="18" rx="4" fill={r.rot === null ? GREEN : PAPER} />
+              <rect x="93" y={r.y + 7} width="26" height="4" rx="2" fill={r.rot === null ? PAPER : GREY} />
+              {r.rot === null ? (
+                <circle cx="135" cy={r.y + 9} r="4" fill={YELLOW} />
+              ) : (
+                <polygon points={`131,${r.y + 5} 140,${r.y + 9} 131,${r.y + 13}`} fill={INK} transform={`rotate(${r.rot} 135 ${r.y + 9})`} />
+              )}
+            </g>
+          ))}
+        </>
+      );
+    }
+    case "globle": {
+      return (
+        <>
+          <circle cx="80" cy="50" r="40" fill={PAPER} stroke={INK} strokeWidth="2.5" />
+          <ellipse cx="80" cy="50" rx="17" ry="40" fill="none" stroke={GREY} strokeWidth="1.2" />
+          <line x1="40" y1="50" x2="120" y2="50" stroke={GREY} strokeWidth="1.2" />
+          <path d="M50 32 q10 -9 22 -5 q6 8 -2 14 q-12 5 -20 -2 z" fill="#fde68a" />
+          <path d="M86 22 q13 -2 19 9 q-4 10 -15 8 q-8 -6 -4 -17 z" fill="#f59e0b" />
+          <path d="M62 58 q11 -5 19 2 q2 11 -9 15 q-12 0 -10 -17 z" fill="#dc2626" />
+          <path d="M92 54 q9 1 11 10 q-6 9 -13 4 z" fill={GREEN} />
+        </>
+      );
+    }
+    case "flagle": {
+      const x = 32;
+      const y = 14;
+      const w = 96;
+      const h = 66;
+      const tw = w / 2;
+      const th = h / 3;
+      return (
+        <>
+          {/* Bendera contoh: garis merah-putih dengan kanton biru. */}
+          <rect x={x} y={y} width={w} height={h} rx="6" fill={PAPER} />
+          <rect x={x + 3} y={y + 3} width={w - 6} height={h - 6} fill="#eef2f7" />
+          {[0.28, 0.5, 0.72].map((p) => (
+            <rect key={p} x={x + 3} y={y + h * p - 3} width={w - 6} height="6" fill="#dc2626" opacity="0.78" />
+          ))}
+          <rect x={x + 3} y={y + 3} width="28" height="20" fill="#2563eb" />
+          <path
+            d={`M${x + 12} ${y + 7} l2 4.5 4.8 .4 -3.7 3 1.2 4.7 -4.3 -2.5 -4.3 2.5 1.2 -4.7 -3.7 -3 4.8 -.4z`}
+            fill={PAPER}
+          />
+          {/* Enam ubin penutup; kanan bawah sudah terbuka. */}
+          {Array.from({ length: 6 }, (_, k) =>
+            k === 5 ? null : (
+              <rect
+                key={k}
+                x={x + (k % 2) * tw + 1}
+                y={y + Math.floor(k / 2) * th + 1}
+                width={tw - 2}
+                height={th - 2}
+                rx="2.5"
+                fill={INK}
+                opacity="0.85"
+              />
+            ),
+          )}
+          <text x={x + tw / 2} y={y + th * 1.5} dy="0.35em" textAnchor="middle" fontSize="15" fontWeight={800} fill={PAPER}>
+            ?
+          </text>
+        </>
+      );
+    }
+    case "georiddle": {
+      const x0 = 42;
+      const y0 = 22;
+      const s = 22;
+      const g = 3;
+      const filled = new Set([0, 1, 4, 7]);
+      return (
+        <>
+          {[0, 1, 2].map((k) => (
+            <rect key={`c${k}`} x={x0 + k * (s + g)} y={y0 - 11} width={s} height="7" rx="2" fill={GREY} opacity="0.75" />
+          ))}
+          {[0, 1, 2].map((k) => (
+            <rect key={`r${k}`} x={x0 - 13} y={y0 + k * (s + g)} width="9" height={s} rx="2" fill={GREY} opacity="0.75" />
+          ))}
+          {Array.from({ length: 9 }, (_, k) => {
+            const x = x0 + (k % 3) * (s + g);
+            const y = y0 + Math.floor(k / 3) * (s + g);
+            const hit = filled.has(k);
+            return (
+              <g key={k}>
+                <rect
+                  x={x}
+                  y={y}
+                  width={s}
+                  height={s}
+                  rx="3"
+                  fill={hit ? GREEN : PAPER}
+                  stroke={hit ? GREEN : GREY}
+                  strokeWidth="1"
+                  strokeDasharray={hit ? undefined : "2 2"}
+                />
+                {hit && (
+                  <path d={`M${x + 5.5} ${y + s / 2} l4 4 l7 -8`} fill="none" stroke={PAPER} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                )}
+              </g>
+            );
+          })}
+          <circle cx="133" cy="30" r="8" fill={YELLOW} opacity="0.75" />
+          <text x="133" y="30" dy="0.35em" textAnchor="middle" fontSize="9" fontWeight={800} fill={PAPER}>
+            9
+          </text>
+        </>
+      );
+    }
+    case "townle": {
+      // Pin peta + dua baris petunjuk jarak.
+      return (
+        <>
+          <rect x="10" y="12" width="76" height="76" rx="9" fill={PAPER} />
+          <path d="M16 42 q12 -16 26 -8 q10 14 -4 22 q-18 8 -22 -14 z" fill={GREEN} opacity="0.45" />
+          <path d="M58 22 q14 -4 20 8 q-2 16 -14 16 q-10 -8 -6 -24 z" fill={GREEN} opacity="0.35" />
+          <path d="M34 60 q14 -4 24 6 q0 12 -12 14 q-14 -4 -12 -20 z" fill={GREEN} opacity="0.3" />
+          <circle cx="52" cy="44" r="6.5" fill="#dc2626" />
+          <path d="M52 51 l-5 9 h10 z" fill="#dc2626" />
+          {[
+            { y: 20, km: "820 km", w: 54 },
+            { y: 46, km: "120 km", w: 34 },
+          ].map((r) => (
+            <g key={r.y}>
+              <rect x="94" y={r.y} width="58" height="16" rx="4" fill={PAPER} />
+              <rect x="99" y={r.y + 6} width={r.w} height="4" rx="2" fill={YELLOW} />
+              <text x="147" y={r.y + 11} dy="0.35em" textAnchor="end" fontSize="7" fontWeight={700} fill={INK}>
+                {r.km}
+              </text>
+            </g>
+          ))}
+        </>
+      );
+    }
+    case "geoguesser": {
+      // Peta datar + garis tebakan ke jawaban.
+      return (
+        <>
+          <rect x="8" y="14" width="144" height="72" rx="6" fill="#eaf2f8" />
+          <path d="M20 30 q16 -8 28 2 q6 12 -6 18 q-20 2 -22 -20 z" fill={GREEN} opacity="0.45" />
+          <path d="M74 26 q18 -6 30 4 q8 16 -8 22 q-22 4 -24 -26 z" fill={GREEN} opacity="0.5" />
+          <path d="M116 50 q14 -4 22 6 q-2 14 -14 14 q-12 -6 -8 -20 z" fill={GREEN} opacity="0.38" />
+          <line x1="60" y1="66" x2="104" y2="44" stroke={INK} strokeWidth="1.6" strokeDasharray="4 3" />
+          <circle cx="60" cy="66" r="4.5" fill={INK} />
+          <circle cx="104" cy="44" r="6" fill={YELLOW} stroke={INK} strokeWidth="1.5" />
+          <rect x="86" y="72" width="34" height="12" rx="6" fill={INK} />
+          <text x="103" y="78.5" dy="0.35em" textAnchor="middle" fontSize="7.5" fontWeight={700} fill={PAPER}>
+            4.120
+          </text>
+        </>
+      );
+    }
+    case "solitaire": {
+      // Dua punggung kartu + tiga kartu berkipas.
+      const W = 34;
+      const H = 48;
+      const card = (x: number, y: number, rot: number, back: string | null, rank?: string, suit?: string, ink?: string) => (
+        <g transform={`translate(${x} ${y}) rotate(${rot})`}>
+          <rect width={W} height={H} rx="4" fill={back ?? PAPER} stroke={INK} strokeWidth="1.4" />
+          {back ? (
+            <>
+              <rect x="3.5" y="3.5" width={W - 7} height={H - 7} rx="2.5" fill="none" stroke={PAPER} strokeWidth="1" opacity="0.55" />
+              <path d={`M6 6 L${W - 6} ${H - 6} M${W - 6} 6 L6 ${H - 6}`} stroke={PAPER} strokeWidth="1" opacity="0.35" />
+            </>
+          ) : (
+            <>
+              <text x="5" y="14" fontSize="9" fontWeight="800" fill={ink}>
+                {rank}
+              </text>
+              <text x="5" y="22" fontSize="8" fill={ink}>
+                {suit}
+              </text>
+              <text x={W - 6} y={H - 6} textAnchor="end" fontSize="16" fill={ink}>
+                {suit}
+              </text>
+            </>
+          )}
+        </g>
+      );
+      return (
+        <g transform="translate(88 50)">
+          {card(-66, -20, -20, GREEN)}
+          {card(-54, -23, -13, YELLOW)}
+          {card(-38, -24, -8, null, "A", "♠", INK)}
+          {card(-20, -23, 0, null, "K", "♥", "#dc2626")}
+          {card(-2, -22, 8, null, "A", "♣", INK)}
+        </g>
+      );
+    }
+    case "snowrider": {
+      // Lereng salju: jalan meliuk, dua pinus, satu kado, kereta kecil.
+      return (
+        <>
+          <path d="M0 34 Q42 24 84 32 T160 28 V100 H0Z" fill={PAPER} />
+          <path d="M0 34 Q42 24 84 32 T160 28" fill="none" stroke={GREY} strokeWidth="1" opacity="0.5" />
+          <path d="M78 34 C74 46 98 52 94 64 C90 78 64 84 56 100 H114 C118 82 108 70 110 56 C112 44 92 42 88 34 Z" fill={GREY} opacity="0.5" />
+          <path d="M84 40 l2 6 M97 50 l1 7 M85 62 l2 7 M97 74 l1 7 M80 86 l0 7" stroke={PAPER} strokeWidth="2" strokeLinecap="round" />
+          <path d="M26 42 l10 -16 l10 16 Z" fill={GREEN} />
+          <path d="M22 56 l14 -20 l14 20 Z" fill={GREEN} />
+          <rect x="32" y="56" width="8" height="10" rx="1" fill={INK} opacity="0.75" />
+          <path d="M124 26 l8 -14 l8 14 Z" fill={GREEN} />
+          <path d="M121 38 l11 -16 l11 16 Z" fill={GREEN} />
+          <rect x="124" y="38" width="7" height="9" rx="1" fill={INK} opacity="0.75" />
+          <rect x="112" y="70" width="24" height="20" rx="2.5" fill={YELLOW} />
+          <rect x="109" y="65" width="30" height="7" rx="2" fill={INK} />
+          <rect x="121" y="65" width="6" height="25" fill={PAPER} />
+          <rect x="109" y="77" width="30" height="5" fill={PAPER} />
+          <ellipse cx="66" cy="93" rx="21" ry="3.5" fill={INK} opacity="0.16" />
+          <path d="M52 84 L82 84 L77 91 L56 91 Z" fill={INK} />
+          <path d="M52 92 L82 92" stroke={GREY} strokeWidth="3.5" strokeLinecap="round" />
+          <rect x="60" y="73" width="13" height="12" rx="4" fill={GREEN} />
+          <circle cx="66.5" cy="68" r="6" fill={YELLOW} />
+          <path d="M60.5 66 a6 6 0 0 1 12 0 Z" fill={INK} />
+        </>
+      );
+    }
+    case "driftboss": {
+      // Jalan isometrik zig-zag: ubin belah ketupat bersisi tebal, mobil kecil, koin.
+      const TW = 26;
+      const TH = 12;
+      const at = (i: number, j: number): [number, number] => [30 + (i - j) * (TW / 2), 8 + (i + j) * (TH / 2)];
+      const path: [number, number][] = [];
+      for (let i = 0; i <= 4; i++) path.push([i, 0]);
+      for (let j = 1; j <= 3; j++) path.push([4, j]);
+      for (let i = 5; i <= 11; i++) path.push([i, 3]);
+      const key = (i: number, j: number) => `${i},${j}`;
+      const has = new Set(path.map(([i, j]) => key(i, j)));
+      const [carX, carY] = at(6.5, 3);
+      const [coinX, coinY] = at(9, 3);
+      const hw = TW / 2;
+      const hh = TH / 2;
+      const thick = 5;
+      return (
+        <>
+          {path.map(([i, j]) => {
+            const [x, y] = at(i, j);
+            return (
+              <g key={key(i, j)}>
+                {!has.has(key(i + 1, j)) && (
+                  <polygon points={`${x + hw},${y} ${x},${y + hh} ${x},${y + hh + thick} ${x + hw},${y + thick}`} fill={GREY} />
+                )}
+                {!has.has(key(i, j + 1)) && (
+                  <polygon points={`${x - hw},${y} ${x},${y + hh} ${x},${y + hh + thick} ${x - hw},${y + thick}`} fill={GREY} opacity="0.8" />
+                )}
+                <polygon points={`${x},${y - hh} ${x + hw},${y} ${x},${y + hh} ${x - hw},${y}`} fill={PAPER} stroke={INK} strokeOpacity="0.35" strokeWidth="0.8" />
+              </g>
+            );
+          })}
+          <g transform={`translate(${carX} ${carY}) rotate(26.57)`}>
+            <rect x="-11" y="-5.5" width="22" height="11" rx="3.4" fill={GREEN} stroke={INK} strokeWidth="1.2" />
+            <rect x="-4.5" y="-3.6" width="7" height="7.2" rx="1.6" fill={PAPER} />
+            <circle cx="7.6" cy="-2.6" r="1.5" fill={YELLOW} />
+            <circle cx="7.6" cy="2.6" r="1.5" fill={YELLOW} />
+          </g>
+          <circle cx={coinX} cy={coinY - 8} r="5" fill={YELLOW} stroke={INK} strokeWidth="1.3" />
+          <circle cx={coinX} cy={coinY - 8} r="2.2" fill="none" stroke={INK} strokeOpacity="0.45" strokeWidth="1" />
+          <ellipse cx={coinX} cy={coinY + 2} rx="4.5" ry="1.7" fill={INK} opacity="0.18" />
+        </>
+      );
+    }
     case "crosswordle": {
       const black = new Set([1, 8, 12, 16, 23]);
       const s = 14;

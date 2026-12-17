@@ -17,7 +17,9 @@ const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval' https://va.vercel-scripts.com" : ""}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' blob: data:",
+  // Foto landmark & bendera: GeoGuesser memakai upload.wikimedia.org,
+  // Flagle memakai flagcdn.com. Keduanya hanya gambar, bukan skrip/iframe.
+  "img-src 'self' blob: data: https://upload.wikimedia.org https://flagcdn.com",
   "font-src 'self'",
   "connect-src 'self'",
   "worker-src 'self' blob:",

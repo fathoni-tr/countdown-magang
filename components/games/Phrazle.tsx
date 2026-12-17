@@ -1,184 +1,356 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { MAX_HINTS, MAX_WRONG, PHRASES, isSolved, pickHintLetter, pickPhrase, wrongOf } from "@/lib/phrazle";
+import { MARK_RANK, type Mark } from "@/lib/games";
+import { MAX_HINTS, PHRASES, ROWS, lettersOnly, pickHintPos, pickPhrase, scorePhrase, wordLengths } from "@/lib/phrazle";
 import { reportScore } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const WINS_KEY = "phrazle-wins";
 const KEY_ROWS = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
 
+const MARK_CLASS: Record<Mark, string> = {
+  hit: "border-transparent bg-[var(--accent)] text-[var(--bg)]",
+  near: "border-transparent bg-amber-400 text-[#11161c]",
+  miss: "border-transparent bg-[var(--dim)] text-[var(--bg)]",
+};
+
+const ICON = "size-5";
+const Bulb = ({ className = "size-4" }: { className?: string }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className={className} aria-hidden>
+    <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.3.3.5.7.5 1.1v1h6v-1c0-.4.2-.8.5-1.1A6 6 0 0 0 12 3Z" />
+  </svg>
+);
+const Help = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className={ICON} aria-hidden>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.4M12 17h.01" />
+  </svg>
+);
+const Refresh = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={ICON} aria-hidden>
+    <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
+  </svg>
+);
+const Backspace = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" className="size-6" aria-hidden>
+    <path d="M8 5h12a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H8l-6-7 6-7ZM12 9l6 6M18 9l-6 6" />
+  </svg>
+);
+
 export default function Phrazle() {
   // Indeks diisi setelah mount supaya SSR tidak beda dengan klien.
   const [idx, setIdx] = useState<number | null>(null);
-  const [guessed, setGuessed] = useState<string[]>([]);
-  const [hints, setHints] = useState(0);
+  const [rows, setRows] = useState<string[]>([]);
+  const [cur, setCur] = useState("");
+  const [revealed, setRevealed] = useState<number[]>([]);
+  const [msg, setMsg] = useState("");
+  const [shake, setShake] = useState(0);
   const [wins, setWins] = useState(0);
+  const [help, setHelp] = useState(false);
 
   const start = useCallback(() => {
+    setWins(Number(store.get(WINS_KEY)) || 0);
     setIdx(pickPhrase());
-    setGuessed([]);
-    setHints(0);
+    setRows([]);
+    setCur("");
+    setRevealed([]);
+    setMsg("");
   }, []);
 
+  // Ronde & statistik localStorage baru dibaca setelah mount (SSR aman).
   useEffect(() => {
-    setWins(Number(store.get(WINS_KEY)) || 0);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     start();
   }, [start]);
 
   const phrase = idx === null ? null : PHRASES[idx];
   const text = phrase?.text ?? "";
-  const wrong = wrongOf(text, guessed).length;
-  const won = !!phrase && isSolved(text, guessed);
-  const lost = wrong >= MAX_WRONG;
+  const answer = lettersOnly(text);
+  const won = rows.length > 0 && rows[rows.length - 1] === answer;
+  const lost = !won && rows.length >= ROWS;
   const done = won || lost;
 
-  const guess = useCallback(
+  const reject = useCallback((t: string) => {
+    setMsg(t);
+    setShake((n) => n + 1);
+  }, []);
+
+  const submit = useCallback(() => {
+    if (!phrase || done) return;
+    if (cur.length < answer.length) return reject("Kurang huruf");
+    const next = [...rows, cur];
+    setRows(next);
+    setCur("");
+    setMsg("");
+    if (cur === answer) {
+      const n = wins + 1;
+      setWins(n);
+      store.set(WINS_KEY, String(n));
+      // "salah" di leaderboard = baris yang meleset sebelum frasa terpecahkan.
+      reportScore("phrazle", n, next.length - 1);
+      void fire(false, () => {});
+    }
+  }, [answer, cur, done, phrase, reject, rows, wins]);
+
+  const type = useCallback(
     (ch: string) => {
-      if (!phrase || done || guessed.includes(ch)) return;
-      const next = [...guessed, ch];
-      setGuessed(next);
-      if (isSolved(text, next)) {
-        const n = wins + 1;
-        setWins(n);
-        store.set(WINS_KEY, String(n));
-        reportScore("phrazle", n, wrongOf(text, next).length);
-        void fire(false, () => {});
-      }
+      if (!phrase || done) return;
+      setMsg("");
+      setCur((c) => (c.length < answer.length ? c + ch : c));
     },
-    [done, guessed, phrase, text, wins],
+    [answer.length, done, phrase],
   );
 
+  const back = useCallback(() => {
+    setMsg("");
+    setCur((c) => c.slice(0, -1));
+  }, []);
+
   const hint = () => {
-    if (!phrase || done || hints >= MAX_HINTS) return;
-    const l = pickHintLetter(text, guessed);
-    if (!l) return;
-    // Bantuan membuka huruf tanpa dihitung salah; bisa langsung menyelesaikan frasa.
-    setHints(hints + 1);
-    guess(l);
+    if (!phrase || done || revealed.length >= MAX_HINTS) return;
+    const i = pickHintPos(text, rows, revealed);
+    if (i === null) return reject("Semua huruf sudah ketahuan");
+    setRevealed([...revealed, i]);
+    setMsg("");
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (/^[a-zA-Z]$/.test(e.key)) guess(e.key.toUpperCase());
+      if (e.key === "Enter") {
+        // Cegah Enter juga "mengeklik" tombol papan tik yang sedang fokus.
+        e.preventDefault();
+        return submit();
+      }
+      if (e.key === "Backspace") return back();
+      if (/^[a-zA-Z]$/.test(e.key)) type(e.key.toUpperCase());
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [guess]);
+  }, [back, submit, type]);
 
-  if (!phrase) return <div className="w-[min(94vw,460px)] text-sm text-[var(--dim)]">Memuat…</div>;
+  // Warna papan tik: penilaian terbaik yang pernah didapat tiap huruf.
+  const keyMark = useMemo(() => {
+    const m: Record<string, Mark> = {};
+    for (const g of rows) {
+      const marks = scorePhrase(g, text);
+      for (let i = 0; i < g.length; i++) {
+        const prev = m[g[i]];
+        if (!prev || MARK_RANK[marks[i]] > MARK_RANK[prev]) m[g[i]] = marks[i];
+      }
+    }
+    return m;
+  }, [rows, text]);
 
-  const hintsLeft = MAX_HINTS - hints;
+  if (!phrase) return <div className="w-[min(94vw,480px)] text-sm text-[var(--dim)]">Memuat…</div>;
+
+  const lens = wordLengths(text);
+  const L = answer.length;
+  const n = lens.length;
+  // Ukuran kotak menyesuaikan panjang frasa supaya satu baris muat sebaris di
+  // layar lebar; di ponsel kotak berhenti di 22px dan kata turun ke baris baru.
+  const tile = `clamp(22px, calc((min(96vw, 860px) - 24px - ${4 * (L - n)}px) / ${L + 0.6 * (n - 1)}), 48px)`;
+  const hintsLeft = MAX_HINTS - revealed.length;
+
+  const status = won
+    ? `Hebat! Terpecahkan dalam ${rows.length} tebakan.`
+    : lost
+      ? `Jawabannya: ${text}`
+      : msg || (rows.length ? `Sisa ${ROWS - rows.length} tebakan` : "Mulai menebak!");
 
   return (
-    <div className="flex w-[min(94vw,460px)] flex-col gap-3 text-left">
-      <div className="flex items-center justify-between gap-2">
-        <div>
+    <div className="flex w-[min(96vw,860px)] flex-col items-center gap-3" style={{ "--t": tile } as React.CSSProperties}>
+      <div className="grid w-full grid-cols-[auto_1fr_auto] items-center gap-2 border-b border-[var(--line)] pb-2">
+        <IconBtn label="Cara main" onClick={() => setHelp((h) => !h)} pressed={help}>
+          <Help />
+        </IconBtn>
+        <div className="text-center">
           <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">Phrazle</div>
-          <div className="text-xs text-[var(--dim)]">Tebak frasa, maksimal {MAX_WRONG} kali salah</div>
-        </div>
-        <div className="rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-1 text-center">
-          <div className="text-sm font-semibold tabular-nums text-[var(--fg)]">{wins}</div>
-          <div className="text-[10px] uppercase tracking-wider text-[var(--dim)]">Menang</div>
-        </div>
-      </div>
-
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="rounded-full border border-[var(--line)] px-3 py-1 text-[var(--accent)]">{phrase.hint}</span>
-        <span className="flex items-center gap-1 text-[var(--dim)]" aria-label={`Sisa kesempatan ${MAX_WRONG - wrong}`}>
-          Sisa
-          {Array.from({ length: MAX_WRONG }, (_, i) => (
-            <span
-              key={i}
-              className={"size-2.5 rounded-full " + (i < MAX_WRONG - wrong ? "bg-[var(--accent)]" : "bg-[var(--line)]")}
-            />
-          ))}
-        </span>
-      </div>
-
-      {/* Tiap kata satu kelompok agar baris putus di antara kata, bukan di tengah kata. */}
-      <div className="flex flex-wrap justify-center gap-x-4 gap-y-2 rounded-xl border border-[var(--line)] bg-[var(--card)] p-3">
-        {text.split(" ").map((word, wi) => (
-          <div key={wi} className="flex gap-1">
-            {word.split("").map((ch, ci) => {
-              const open = guessed.includes(ch);
-              const missed = !open && lost;
-              return (
-                <span
-                  key={ci}
-                  className={
-                    "flex h-9 w-7 items-center justify-center rounded border-b-2 text-base font-bold " +
-                    (open
-                      ? "border-[var(--accent)] text-[var(--fg)]"
-                      : missed
-                        ? "border-[var(--dim)] text-rose-400"
-                        : "border-[var(--line)] text-transparent")
-                  }
-                >
-                  {open || lost ? ch : "_"}
-                </span>
-              );
-            })}
+          <div className="text-[11px] text-[var(--dim)]">
+            {phrase.hint} · Frasa #{idx! + 1} · {wins} menang
           </div>
-        ))}
+        </div>
+        <IconBtn label="Frasa baru" onClick={start}>
+          <Refresh />
+        </IconBtn>
       </div>
 
-      <div className="flex min-h-5 items-center justify-between text-xs">
-        <span className="text-[var(--accent)]" aria-live="polite">
-          {won && "Benar! Frasa terpecahkan."}
-          {lost && "Kesempatan habis. Ini jawabannya."}
-        </span>
-        <button
-          type="button"
-          onClick={hint}
-          disabled={done || hintsLeft === 0}
-          className="rounded-lg border border-[var(--line)] px-3 py-1 text-[var(--fg)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
-        >
-          Bantuan · {hintsLeft}
-        </button>
-      </div>
-
-      <div className="flex flex-col items-center gap-1.5">
-        {KEY_ROWS.map((row) => (
-          <div key={row} className="flex gap-1">
-            {row.split("").map((k) => {
-              const used = guessed.includes(k);
-              const hit = used && text.includes(k);
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => guess(k)}
-                  disabled={used || done}
-                  className={
-                    "h-10 w-[8.4vw] max-w-9 rounded-md border text-sm font-semibold transition-colors " +
-                    (hit
-                      ? "border-transparent bg-[var(--accent)] text-[var(--bg)]"
-                      : used
-                        ? "border-transparent bg-[var(--dim)] text-[var(--bg)] opacity-50"
-                        : "border-[var(--line)] bg-[var(--card)] text-[var(--fg)] hover:border-[var(--accent)]")
-                  }
-                >
-                  {k}
-                </button>
-              );
-            })}
-          </div>
-        ))}
-      </div>
-
-      {done && (
-        <button
-          type="button"
-          onClick={start}
-          className="rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-semibold text-[var(--bg)]"
-        >
-          Main lagi
-        </button>
+      {help && (
+        <div className="w-full max-w-[480px] rounded-xl border border-[var(--line)] bg-[var(--card)] p-3 text-left text-xs leading-relaxed text-[var(--dim)]">
+          <p className="mb-2 text-[var(--fg)]">Tebak seluruh frasa dalam {ROWS} kali. Ketik hurufnya lalu tekan ENTER.</p>
+          <ul className="flex flex-col gap-1.5">
+            <HelpRow mark="hit">huruf tepat di posisinya</HelpRow>
+            <HelpRow mark="near">huruf ada di frasa, tapi di posisi lain</HelpRow>
+            <HelpRow mark="miss">huruf tidak ada di frasa</HelpRow>
+          </ul>
+          <p className="mt-2">Tombol petunjuk membuka satu huruf (maks. {MAX_HINTS}).</p>
+        </div>
       )}
+
+      <p className="min-h-5 text-center text-xs font-medium text-[var(--fg)]" aria-live="polite">
+        {status}
+        {done && (
+          <button type="button" onClick={start} className="ml-2 text-[var(--accent)] underline underline-offset-4">
+            Main lagi
+          </button>
+        )}
+      </p>
+
+      <div className="flex w-full flex-col gap-1.5">
+        {Array.from({ length: ROWS }, (_, r) => {
+          const submitted = r < rows.length;
+          const active = !done && r === rows.length;
+          const word = submitted ? rows[r] : active ? cur : "";
+          const marks = submitted ? scorePhrase(rows[r], text) : null;
+          let off = 0;
+          return (
+            <div
+              // Remount baris aktif tiap `shake` naik supaya animasi goyang main lagi.
+              key={active ? `${r}-${shake}` : r}
+              aria-label={`Baris ${r + 1}`}
+              className={
+                "flex flex-wrap justify-center gap-x-[calc(var(--t)*0.6)] gap-y-1.5 rounded-xl px-2 py-1.5 transition-colors " +
+                (active
+                  ? "bg-[color-mix(in_oklab,var(--accent)_14%,transparent)]" + (shake ? " furdle-shake" : "")
+                  : "")
+              }
+            >
+              {lens.map((len, wi) => {
+                const from = off;
+                off += len;
+                return (
+                  <div key={wi} className="flex gap-1">
+                    {Array.from({ length: len }, (_, k) => {
+                      const i = from + k;
+                      const isHint = !submitted && !word[i] && active && revealed.includes(i);
+                      return (
+                        <span
+                          key={i}
+                          className={
+                            "grid size-[var(--t)] place-content-center rounded-lg border-2 text-[length:calc(var(--t)*0.46)] font-bold uppercase " +
+                            (marks
+                              ? `furdle-flip ${MARK_CLASS[marks[i]]}`
+                              : isHint
+                                ? "border-dashed border-[var(--accent)] text-[var(--accent)] opacity-70"
+                                : word[i]
+                                  ? "furdle-pop border-[var(--dim)] text-[var(--fg)]"
+                                  : "border-[var(--line)] text-[var(--fg)]")
+                          }
+                          style={marks ? { animationDelay: `${Math.min(i, 20) * 40}ms` } : undefined}
+                        >
+                          {word[i] ?? (isHint ? answer[i] : "")}
+                        </span>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="mt-1 flex w-[min(96vw,600px)] flex-col gap-1.5">
+        {KEY_ROWS.map((row, ri) => (
+          <div key={row} className="flex justify-center gap-1.5">
+            {ri === 2 && (
+              <Key wide onPress={submit} label="Kirim">
+                ENTER
+              </Key>
+            )}
+            {[...row].map((ch) => (
+              <Key key={ch} mark={keyMark[ch]} onPress={() => type(ch)}>
+                {ch}
+              </Key>
+            ))}
+            {ri === 1 && (
+              <button
+                type="button"
+                onClick={hint}
+                disabled={done || hintsLeft === 0}
+                aria-label={`Petunjuk, sisa ${hintsLeft}`}
+                className="flex h-12 max-w-[56px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg bg-[var(--accent)] text-[var(--bg)] shadow-[0_3px_0_color-mix(in_oklab,var(--accent)_60%,black)] transition-opacity disabled:opacity-40"
+              >
+                <Bulb />
+                <span className="text-[8px] font-bold uppercase tracking-wide"><span className="hidden sm:inline">Petunjuk </span>{hintsLeft}</span>
+              </button>
+            )}
+            {ri === 2 && (
+              <Key wide onPress={back} label="Hapus">
+                <Backspace />
+              </Key>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
+  );
+}
+
+function Key({
+  children,
+  mark,
+  wide,
+  label,
+  onPress,
+}: {
+  children: React.ReactNode;
+  mark?: Mark;
+  wide?: boolean;
+  label?: string;
+  onPress: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onPress}
+      aria-label={label}
+      className={
+        "flex h-12 min-w-0 flex-1 items-center justify-center rounded-lg border text-xs font-bold uppercase transition-colors " +
+        (wide ? "max-w-[84px] flex-[1.5] text-[10px] " : "max-w-[52px] ") +
+        (mark
+          ? MARK_CLASS[mark]
+          : "border-[var(--line)] bg-[var(--card)] text-[var(--fg)] hover:border-[var(--dim)] active:bg-[var(--line)]")
+      }
+    >
+      {children}
+    </button>
+  );
+}
+
+function IconBtn({
+  label,
+  onClick,
+  pressed,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  pressed?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      className="grid size-9 place-content-center rounded-full text-[var(--dim)] transition-colors hover:bg-[var(--card)] hover:text-[var(--fg)] aria-pressed:text-[var(--accent)]"
+    >
+      {children}
+    </button>
+  );
+}
+
+function HelpRow({ mark, children }: { mark: Mark; children: React.ReactNode }) {
+  return (
+    <li className="flex items-center gap-2">
+      <span className={"grid size-6 place-content-center rounded-md border-2 text-[11px] font-bold " + MARK_CLASS[mark]}>A</span>
+      {children}
+    </li>
   );
 }

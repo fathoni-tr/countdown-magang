@@ -33,6 +33,19 @@ export const GAMES: Record<string, { label: string; unit: string; max: number; b
   krillion: { label: "Krillion", unit: "poin", max: 700 },
   closeword: { label: "CloseWord", unit: "menang", max: 5000, best: guess("tebakan") },
   crosswordle: { label: "Crosswordle", unit: "menang", max: 5000, best: guess("tebakan") },
+  wordsearch: { label: "Word Search", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat (sulit)", max: 86400 } },
+  unwordle: { label: "Unwordle", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat", max: 86400 } },
+  mothshot: { label: "Mothshot", unit: "poin", max: 1_000_000 },
+  numberle: { label: "Numberle", unit: "menang", max: 5000, best: guess("tebakan", 6) },
+  worldle: { label: "Worldle", unit: "menang", max: 5000, best: guess("tebakan") },
+  globle: { label: "Globle", unit: "menang", max: 5000, best: guess("tebakan") },
+  flagle: { label: "Flagle", unit: "menang", max: 5000, best: guess("tebakan", 6) },
+  georiddle: { label: "Geo Riddle", unit: "teka-teki", max: 5000, best: { unit: "salah", word: "paling sedikit", max: 99 } },
+  townle: { label: "Townle", unit: "menang", max: 5000, best: guess("tebakan", 6) },
+  geoguesser: { label: "GeoGuesser", unit: "poin", max: 25000 },
+  solitaire: { label: "Solitaire", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat", max: 86400 } },
+  snowrider: { label: "Snow Rider", unit: "poin", max: 1_000_000 },
+  driftboss: { label: "Drift Boss", unit: "poin", max: 1_000_000 },
 };
 
 export type GameId = string;

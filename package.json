@@ -8,27 +8,33 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx test-schedule.ts && tsx test-chat.ts && tsx test-games.ts && tsx test-seo.ts && tsx test-weaver.ts && tsx test-waffle.ts && tsx test-squares.ts && tsx test-combinations.ts && tsx test-connect.ts && tsx test-phrazle.ts && tsx test-strands.ts && tsx test-krillion.ts && tsx test-closeword.ts && tsx test-crosswordle.ts"
+    "test": "tsx test-schedule.ts && tsx test-chat.ts && tsx test-games.ts && tsx test-seo.ts && tsx test-weaver.ts && tsx test-waffle.ts && tsx test-squares.ts && tsx test-combinations.ts && tsx test-connect.ts && tsx test-phrazle.ts && tsx test-strands.ts && tsx test-krillion.ts && tsx test-closeword.ts && tsx test-crosswordle.ts && tsx test-unwordle.ts && tsx test-wordsearch.ts && tsx test-mothshot.ts && tsx test-numberle.ts && tsx test-worldle.ts && tsx test-globle.ts && tsx test-flagle.ts && tsx test-georiddle.ts && tsx test-townle.ts && tsx test-geoguesser.ts && tsx test-solitaire.ts && tsx test-snowrider.ts && tsx test-driftboss.ts && tsx test-render.tsx && tsx test-csp.ts"
   },
   "dependencies": {
     "@leenguyen/react-flip-clock-countdown": "^1.7.2",
     "@vercel/analytics": "^1.5.0",
     "canvas-confetti": "^1.9.3",
     "cobe": "^0.6.3",
+    "d3-geo": "^3.1.2",
     "next": "16.4.6",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
     "@types/canvas-confetti": "^1.9.0",
+    "@types/d3-geo": "^3.1.1",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/topojson-client": "^3.1.5",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
     "tsx": "^4.20.6",
-    "typescript": "^5"
+    "typescript": "^5",
+    "world-countries": "^5.1.0"
   }
 }

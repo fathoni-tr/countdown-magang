@@ -5,11 +5,20 @@ import { fire } from "@/lib/confetti";
 import { reportScore } from "@/lib/player";
 import { store } from "@/lib/storage";
 import { COLS, ROWS, isAdjacent, randomPuzzle, type Puzzle } from "@/lib/strands";
+import { ymd } from "@/lib/time";
 import { WORDS } from "@/lib/words";
 
 const WINS_KEY = "strands-wins";
+/** Tanggal (YYYY-MM-DD) terakhir papan harian diselesaikan; cegah menang ganda. */
+const DAILY_KEY = "strands-daily-done";
 const SPAN_COLOR = "#f0b429";
 const HINT_EVERY = 3;
+
+type Mode = "daily" | "free";
+const MODES: { id: Mode; label: string }[] = [
+  { id: "daily", label: "Harian" },
+  { id: "free", label: "Bebas" },
+];
 
 // Set kamus per panjang (4-6), dibuat sekali.
 let dict: Record<number, Set<string>> | null = null;
@@ -19,9 +28,22 @@ const inDict = (w: string): boolean => {
   return dict[w.length].has(w);
 };
 
+/** RNG deterministik (mulberry32) dari string, untuk papan harian. */
+function seeded(s: string): () => number {
+  let a = 0;
+  for (const ch of s) a = (Math.imul(a, 31) + ch.charCodeAt(0)) | 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 export default function Strands() {
   // null sampai efek pertama: membuat papan memakai Math.random.
   const [puzzle, setPuzzle] = useState<Puzzle | null>(null);
+  const [mode, setMode] = useState<Mode>("free");
   const [found, setFound] = useState<string[]>([]);
   const [path, setPath] = useState<number[]>([]);
   const [extra, setExtra] = useState<string[]>([]);
@@ -39,19 +61,28 @@ export default function Strands() {
     setPath(p);
   }, []);
 
-  const start = useCallback(() => {
-    setPuzzle(randomPuzzle());
-    setFound([]);
-    setExtra([]);
-    setHintsUsed(0);
-    setHintCells([]);
-    setMsg("");
-    setP([]);
-  }, [setP]);
+  const start = useCallback(
+    (m: Mode) => {
+      const today = ymd(new Date());
+      const p = m === "daily" ? randomPuzzle(seeded(`strands-${today}`)) : randomPuzzle();
+      const solved = m === "daily" && store.get(DAILY_KEY) === today;
+      setMode(m);
+      setWins(Number(store.get(WINS_KEY)) || 0);
+      setPuzzle(p);
+      setFound(solved ? p.words.map((w) => w.word) : []);
+      setExtra([]);
+      setHintsUsed(0);
+      setHintCells([]);
+      setMsg(solved ? "Papan harian sudah selesai. Coba mode Bebas!" : "");
+      setP([]);
+    },
+    [setP],
+  );
 
   useEffect(() => {
-    setWins(Number(store.get(WINS_KEY)) || 0);
-    start();
+    // Papan dibuat di klien (Math.random + localStorage), bukan saat render server.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    start("free");
   }, [start]);
 
   const total = puzzle?.words.length ?? 0;
@@ -74,6 +105,7 @@ export default function Strands() {
         const w = wins + 1;
         setWins(w);
         store.set(WINS_KEY, String(w));
+        if (mode === "daily") store.set(DAILY_KEY, ymd(new Date()));
         reportScore("strands", w, hintsUsed);
         setMsg("Semua kata ketemu!");
         void fire(false, () => {});
@@ -88,7 +120,7 @@ export default function Strands() {
       return;
     }
     setMsg("Bukan kata tema");
-  }, [extra, found, hintsUsed, puzzle, setP, wins]);
+  }, [extra, found, hintsUsed, mode, puzzle, setP, wins]);
 
   // Sel di bawah titik, hanya bila dekat pusat sel (hindari salah tangkap di sudut).
   const cellAt = (x: number, y: number): number | null => {
@@ -152,7 +184,7 @@ export default function Strands() {
     setMsg("Petunjuk: huruf kata tema disorot");
   };
 
-  // Peta sel -> kata yang sudah ketemu.
+  // Peta sel -> kata yang sudah ketemu (nilai = spangram?).
   const foundCells = useMemo(() => {
     const m = new Map<number, boolean>();
     puzzle?.words.forEach((w) => {
@@ -163,38 +195,61 @@ export default function Strands() {
 
   const center = (i: number) => `${(i % COLS) + 0.5},${Math.floor(i / COLS) + 0.5}`;
   const cur = puzzle ? path.map((i) => puzzle.grid[i]).join("") : "";
-  const meter = extra.length % HINT_EVERY;
+  // Isi tombol Petunjuk: penuh bila ada petunjuk siap, selain itu sebagian sesuai kata lain.
+  const meter = hintsReady > 0 ? 1 : (extra.length % HINT_EVERY) / HINT_EVERY;
 
   return (
-    <div className="flex w-[min(94vw,460px)] flex-col gap-3">
-      <div className="flex items-center justify-between gap-2 text-left">
-        <div>
-          <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">Strands</div>
-          <div className="text-xs text-[var(--dim)]">Temukan kata tema, isi seluruh papan</div>
-        </div>
-        <div className="flex gap-2">
-          <Stat label="Ketemu" value={`${found.length}/${total}`} />
-          <Stat label="Menang" value={String(wins)} />
+    <div className="flex w-[min(94vw,460px)] flex-col items-center gap-3">
+      <div className="flex w-full items-center justify-between gap-2 text-left">
+        <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">Strands</div>
+        <div className="text-xs text-[var(--dim)]">
+          Menang <b className="font-display text-sm text-[var(--fg)]">{wins}</b>
         </div>
       </div>
 
-      <div className="rounded-xl border border-[var(--line)] bg-[var(--card)] px-3 py-2 text-center">
-        <div className="text-[10px] uppercase tracking-widest text-[var(--dim)]">Tema</div>
-        <div className="font-display text-lg text-[var(--fg)]">{puzzle?.theme ?? "…"}</div>
+      <div className="w-full overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--card)] text-center">
+        <div
+          className="py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--fg)]"
+          style={{ background: "color-mix(in oklab, var(--accent) 35%, var(--card))" }}
+        >
+          {mode === "daily" ? "Tema hari ini" : "Tema"}
+        </div>
+        <div className="px-3 py-2.5 text-base font-bold uppercase tracking-wide text-[var(--fg)]">{puzzle?.theme ?? "…"}</div>
       </div>
 
-      <div className="flex h-8 items-center justify-center text-center">
+      <p className="text-xs text-[var(--dim)]">
+        <b className="text-[var(--fg)]">{found.length}</b> dari <b className="text-[var(--fg)]">{total}</b> kata tema ditemukan.
+      </p>
+
+      <div className="flex h-9 w-full items-center justify-center gap-2 text-center">
         {cur ? (
-          <span className="font-display text-2xl uppercase tracking-widest text-[var(--fg)]">{cur}</span>
+          <>
+            <span className="font-display text-2xl uppercase tracking-widest text-[var(--fg)]">{cur}</span>
+            <button
+              type="button"
+              onClick={() => setP([])}
+              aria-label="Hapus pilihan"
+              className="rounded-full border border-[var(--line)] px-2.5 py-0.5 text-xs text-[var(--dim)] hover:text-[var(--fg)]"
+            >
+              Hapus
+            </button>
+            <button
+              type="button"
+              onClick={submit}
+              disabled={path.length < 2}
+              className="rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-xs font-medium text-[var(--bg)] disabled:opacity-40"
+            >
+              Kirim
+            </button>
+          </>
         ) : (
           <span className="text-sm text-[var(--dim)]">{msg || "Seret atau ketuk huruf bersebelahan"}</span>
         )}
       </div>
-      {cur && <p className="-mt-2 text-center text-xs text-[var(--dim)]">{msg}</p>}
 
       <div
         ref={boardRef}
-        className="relative aspect-[6/8] w-full select-none touch-none"
+        className="relative aspect-[6/8] w-[min(100%,360px)] select-none touch-none"
         style={{ touchAction: "none" }}
         onPointerDown={onDown}
         onPointerMove={onMove}
@@ -203,31 +258,7 @@ export default function Strands() {
       >
         {puzzle && (
           <>
-            <div className="grid h-full w-full" style={{ gridTemplateColumns: `repeat(${COLS}, 1fr)`, gridTemplateRows: `repeat(${ROWS}, 1fr)` }}>
-              {puzzle.grid.map((ch, i) => {
-                const isSpan = foundCells.get(i);
-                const isFound = isSpan !== undefined;
-                const sel = path.includes(i);
-                const hinted = hintCells.includes(i) && !isFound;
-                let style: React.CSSProperties = { background: "transparent", color: "var(--fg)" };
-                if (isFound) style = { background: isSpan ? SPAN_COLOR : "var(--accent)", color: "var(--bg)" };
-                if (sel) style = { background: "var(--fg)", color: "var(--bg)" };
-                return (
-                  <div key={i} data-cell={i} className="flex items-center justify-center p-[3px]">
-                    <span
-                      className="pointer-events-none flex h-full w-full items-center justify-center rounded-full font-display text-xl uppercase transition-colors sm:text-2xl"
-                      style={{
-                        ...style,
-                        boxShadow: hinted ? "0 0 0 2px var(--accent)" : undefined,
-                        border: hinted ? "none" : undefined,
-                      }}
-                    >
-                      {ch}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+            {/* Garis penghubung di bawah huruf: kata yang ketemu dan pilihan aktif. */}
             <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${COLS} ${ROWS}`} preserveAspectRatio="none">
               {puzzle.words
                 .filter((w) => found.includes(w.word))
@@ -237,10 +268,9 @@ export default function Strands() {
                     points={w.cells.map(center).join(" ")}
                     fill="none"
                     stroke={w.spangram ? SPAN_COLOR : "var(--accent)"}
-                    strokeWidth={0.12}
+                    strokeWidth={0.22}
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    opacity={0.7}
                   />
                 ))}
               {path.length > 1 && (
@@ -248,70 +278,82 @@ export default function Strands() {
                   points={path.map(center).join(" ")}
                   fill="none"
                   stroke="var(--fg)"
-                  strokeWidth={0.12}
+                  strokeOpacity={0.35}
+                  strokeWidth={0.22}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  opacity={0.6}
                 />
               )}
             </svg>
+            <div className="relative grid h-full w-full" style={{ gridTemplateColumns: `repeat(${COLS}, 1fr)`, gridTemplateRows: `repeat(${ROWS}, 1fr)` }}>
+              {puzzle.grid.map((ch, i) => {
+                const isSpan = foundCells.get(i);
+                const isFound = isSpan !== undefined;
+                const sel = path.includes(i);
+                const hinted = hintCells.includes(i) && !isFound;
+                let style: React.CSSProperties = { color: "var(--fg)" };
+                if (isFound) style = { background: isSpan ? SPAN_COLOR : "var(--accent)", color: isSpan ? "#11161c" : "var(--bg)" };
+                if (sel) style = { background: "color-mix(in oklab, var(--fg) 35%, var(--bg))", color: "var(--fg)" };
+                return (
+                  <div key={i} data-cell={i} className="flex items-center justify-center">
+                    <span
+                      className="pointer-events-none flex aspect-square w-[72%] items-center justify-center rounded-full text-2xl font-medium uppercase transition-colors sm:text-[1.7rem]"
+                      style={{
+                        ...style,
+                        boxShadow: hinted ? "inset 0 0 0 2px var(--accent)" : undefined,
+                      }}
+                    >
+                      {ch}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </>
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-2 text-xs text-[var(--dim)]">
-        <div className="flex items-center gap-1.5" title="Temukan 3 kata lain untuk 1 petunjuk">
-          <span>Petunjuk</span>
-          {Array.from({ length: HINT_EVERY }, (_, i) => (
-            <span
-              key={i}
-              className="h-2.5 w-2.5 rounded-full border border-[var(--line)]"
-              style={{ background: i < meter || hintsReady > 0 ? "var(--accent)" : "transparent" }}
-            />
-          ))}
-          {hintsReady > 0 && <span className="text-[var(--fg)]">×{hintsReady}</span>}
-        </div>
-        <span>{extra.length} kata lain</span>
-      </div>
-
-      <div className="flex justify-center gap-2 text-xs">
-        <button
-          type="button"
-          onClick={() => setP([])}
-          disabled={!path.length}
-          className="rounded-lg border border-[var(--line)] px-4 py-2 text-[var(--fg)] disabled:opacity-40"
-        >
-          Hapus
-        </button>
+      <div className="flex w-full justify-center gap-3 pt-1 text-sm">
         <button
           type="button"
           onClick={hint}
           disabled={hintsReady <= 0 || done}
-          className="rounded-lg border border-[var(--line)] px-4 py-2 text-[var(--fg)] disabled:opacity-40"
+          title={`Temukan ${HINT_EVERY} kata lain (bukan tema) untuk 1 petunjuk`}
+          className="relative w-36 overflow-hidden rounded-full border border-[var(--line)] py-2.5 font-semibold text-[var(--fg)] disabled:text-[var(--dim)]"
         >
-          Petunjuk
+          <span
+            aria-hidden
+            className="absolute inset-y-0 left-0 transition-[width]"
+            style={{ width: `${meter * 100}%`, background: "color-mix(in oklab, var(--accent) 30%, transparent)" }}
+          />
+          <span className="relative">Petunjuk{hintsReady > 1 ? ` ×${hintsReady}` : ""}</span>
         </button>
         <button
           type="button"
-          onClick={submit}
-          disabled={path.length < 2}
-          className="rounded-lg bg-[var(--accent)] px-4 py-2 font-medium text-[var(--bg)] disabled:opacity-40"
+          onClick={() => start("free")}
+          className="w-36 rounded-full bg-[var(--fg)] py-2.5 font-semibold text-[var(--bg)]"
         >
-          Kirim
-        </button>
-        <button type="button" onClick={start} className="rounded-lg border border-[var(--line)] px-4 py-2 text-[var(--fg)]">
-          {done ? "Main lagi" : "Baru"}
+          {done ? "Main lagi" : "Game baru"}
         </button>
       </div>
-    </div>
-  );
-}
+      <p className="-mt-1 text-[11px] text-[var(--dim)]">{extra.length} kata lain · tiap {HINT_EVERY} kata = 1 petunjuk</p>
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-[var(--line)] bg-[var(--card)] px-3 py-1 text-center">
-      <div className="text-[10px] uppercase tracking-widest text-[var(--dim)]">{label}</div>
-      <div className="font-display text-base text-[var(--fg)]">{value}</div>
+      <div className="flex gap-2 text-sm" role="tablist" aria-label="Mode">
+        {MODES.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            role="tab"
+            aria-selected={mode === m.id}
+            onClick={() => start(m.id)}
+            className={`w-28 rounded-full border py-2 font-semibold ${
+              mode === m.id ? "border-[var(--fg)] bg-[var(--fg)] text-[var(--bg)]" : "border-[var(--line)] text-[var(--fg)]"
+            }`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
