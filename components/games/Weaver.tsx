@@ -16,6 +16,12 @@ const MESSAGES = {
   far: "Ubah tepat satu huruf",
 } as const;
 
+// Tepi bawah gelap = efek ubin/tombol timbul; berlaku untuk warna apa pun.
+const RAISED = "shadow-[inset_0_-4px_0_rgb(0_0_0/0.22)]";
+const PILL =
+  "inline-flex h-11 items-center justify-center gap-1.5 rounded-full px-5 text-sm font-bold transition-[opacity,transform] active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-40 " +
+  RAISED;
+
 export default function Weaver() {
   // Pasangan awal dibuat setelah mount agar hasil acak tidak beda dengan server.
   const [pair, setPair] = useState<Pair | null>(null);
@@ -24,6 +30,7 @@ export default function Weaver() {
   const [msg, setMsg] = useState("");
   const [wins, setWins] = useState(0);
   const [gaveUp, setGaveUp] = useState<string[] | null>(null);
+  const [help, setHelp] = useState(false);
 
   const start = useCallback(() => {
     const p = makePair();
@@ -35,6 +42,8 @@ export default function Weaver() {
   }, []);
 
   useEffect(() => {
+    // Baca localStorage & acak soal setelah mount agar tidak beda dengan render server.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setWins(Number(store.get(WINS_KEY)) || 0);
     start();
   }, [start]);
@@ -81,6 +90,15 @@ export default function Weaver() {
     setMsg("");
   };
 
+  // Petunjuk: isi baris aktif dengan langkah berikutnya di jalur terpendek.
+  const hint = () => {
+    if (!pair || done) return;
+    const path = shortestPath(weaverGraph(), ladder[ladder.length - 1], pair.target);
+    if (!path || path.length < 2) return setMsg("Tidak ada jalur dari kata ini, coba batalkan langkah");
+    setCur(path[1]);
+    setMsg("Petunjuk diisi, tekan Kirim");
+  };
+
   const giveUp = () => {
     if (!pair || done) return;
     setGaveUp(shortestPath(weaverGraph(), ladder[ladder.length - 1], pair.target));
@@ -98,49 +116,63 @@ export default function Weaver() {
     return () => window.removeEventListener("keydown", onKey);
   }, [back, submit, type]);
 
-  if (!pair) return <div className="w-[min(94vw,460px)] py-10 text-center text-xs text-[var(--dim)]">Memuat…</div>;
+  if (!pair) return <div className="w-[min(94vw,480px)] py-10 text-center text-xs text-[var(--dim)]">Memuat…</div>;
 
-  const last = ladder[ladder.length - 1];
+  // Kata awal/akhir selalu tampil; baris tengah = langkah pemain.
+  const middle = won ? ladder.slice(1, -1) : ladder.slice(1);
 
   return (
-    <div className="flex w-[min(94vw,460px)] flex-col gap-3">
-      <div className="flex items-center justify-between gap-2 text-left">
-        <div>
-          <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">Weaver</div>
-          <div className="text-xs text-[var(--dim)]">Ubah satu huruf per langkah sampai ke kata tujuan</div>
-        </div>
-        <div className="flex gap-2">
-          <Stat label="Par" value={pair.par} />
-          <Stat label="Langkah" value={steps} />
-          <Stat label="Menang" value={wins} />
+    <div className="flex w-[min(94vw,480px)] flex-col items-center gap-3">
+      <div className="flex w-full items-center justify-end gap-1.5">
+        <IconBtn label="Cara main" onClick={() => setHelp((h) => !h)} pressed={help}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.4M12 17h.01" />
+        </IconBtn>
+        <IconBtn label="Menyerah" onClick={giveUp} disabled={done}>
+          <path d="M5 21V4M5 4h11l-2 4 2 4H5" />
+        </IconBtn>
+        <IconBtn label="Ganti soal" onClick={start}>
+          <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5" />
+        </IconBtn>
+      </div>
+
+      <div className="-mt-1 text-center">
+        <div className="font-display text-2xl uppercase tracking-[0.12em] text-[var(--fg)]">Weaver</div>
+        <div className="text-xs font-semibold text-[var(--dim)]">
+          Optimal: <span className="tabular-nums">{pair.par}</span> · Langkah: <span className="tabular-nums">{steps}</span> · Menang:{" "}
+          <span className="tabular-nums">{wins}</span>
         </div>
       </div>
 
-      <div className="flex flex-col items-center gap-1.5">
-        {ladder.map((w, i) => (
-          <Word key={i} word={w} prev={i > 0 ? ladder[i - 1] : null} tone={i === 0 ? "start" : w === pair.target ? "win" : "plain"} />
+      {help && (
+        <div className="w-full rounded-xl border border-[var(--line)] bg-[var(--card)] p-3 text-left text-xs leading-relaxed text-[var(--dim)]">
+          <div className="mb-1 font-display text-sm uppercase tracking-wider text-[var(--fg)]">Cara main</div>
+          Ubah kata awal menjadi kata tujuan, satu huruf per langkah. Setiap langkah harus kata 4 huruf yang ada di daftar.{" "}
+          <b className="text-emerald-500">Hijau</b> = huruf sudah sama dengan kata tujuan. Coba capai dalam {pair.par} langkah
+          (optimal).
+        </div>
+      )}
+
+      <div className="flex flex-col gap-1.5 rounded-3xl border border-[var(--line)] bg-[var(--card)] p-3 shadow-sm sm:gap-2 sm:p-4">
+        <Word word={pair.start} target={pair.target} tone="end" />
+        {middle.map((w, i) => (
+          <Word key={i} word={w} target={pair.target} tone="step" />
         ))}
-        {!done && <Word word={cur.padEnd(4)} prev={last} tone="input" />}
-        {gaveUp && (
-          <>
-            <div className="text-[0.65rem] uppercase tracking-wider text-[var(--dim)]">Jalur terpendek</div>
-            {gaveUp.slice(1).map((w, i) => (
-              <Word key={`g${i}`} word={w} prev={i === 0 ? last : gaveUp[i]} tone="hint" />
-            ))}
-          </>
-        )}
-        {!won && (
-          <>
-            <div className="text-[var(--dim)]" aria-hidden>⋮</div>
-            <Word word={pair.target} prev={null} tone="goal" />
-          </>
-        )}
+        {!done && <Word word={cur} target={pair.target} tone="input" />}
+        {gaveUp?.slice(1, -1).map((w, i) => (
+          <Word key={`g${i}`} word={w} target={pair.target} tone="hint" />
+        ))}
+        <Word word={pair.target} target={pair.target} tone="end" />
       </div>
 
-      <p className="min-h-5 text-center text-xs text-[var(--dim)]">
+      <p className="min-h-5 text-center text-xs text-[var(--dim)]" aria-live="polite">
         {done ? (
           <>
-            {won ? (steps <= pair.par ? "Sempurna! Sesuai par. " : `Selesai dalam ${steps} langkah (par ${pair.par}). `) : "Menyerah. "}
+            {won
+              ? steps <= pair.par
+                ? "Sempurna! Sesuai optimal. "
+                : `Selesai dalam ${steps} langkah (optimal ${pair.par}). `
+              : "Menyerah. Garis putus-putus = jalur terpendek. "}
             <button onClick={start} className="underline underline-offset-4 hover:text-[var(--fg)]">
               Main lagi
             </button>
@@ -150,26 +182,53 @@ export default function Weaver() {
         )}
       </p>
 
-      <div className="flex justify-center gap-2">
-        <button type="button" onClick={undo} disabled={done || ladder.length < 2} className="rounded-lg border border-[var(--line)] px-3 py-1 text-xs text-[var(--fg)] hover:border-[var(--accent)] disabled:opacity-40">
-          Batalkan langkah
+      <div className="flex items-center justify-center gap-2">
+        <button
+          type="button"
+          onClick={undo}
+          disabled={done || ladder.length < 2}
+          aria-label="Batalkan langkah"
+          title="Batalkan langkah"
+          className={PILL + " size-11 !px-0 bg-[color-mix(in_oklab,var(--fg)_8%,var(--card))] text-[var(--fg)]"}
+        >
+          <svg viewBox="0 0 24 24" className="size-5 fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />
+          </svg>
         </button>
-        <button type="button" onClick={giveUp} disabled={done} className="rounded-lg border border-[var(--line)] px-3 py-1 text-xs text-[var(--fg)] hover:border-[var(--accent)] disabled:opacity-40">
-          Menyerah
+        <button
+          type="button"
+          onClick={hint}
+          disabled={done}
+          className={PILL + " bg-[color-mix(in_oklab,var(--accent)_22%,var(--card))] text-[var(--fg)]"}
+        >
+          <svg viewBox="0 0 24 24" className="size-4 fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3Z" />
+          </svg>
+          Petunjuk
         </button>
-        <button type="button" onClick={start} className="rounded-lg border border-[var(--line)] px-3 py-1 text-xs text-[var(--fg)] hover:border-[var(--accent)]">
-          Ganti soal
+        <button
+          type="button"
+          onClick={submit}
+          disabled={done || cur.length < 4}
+          className={PILL + " bg-[var(--accent)] text-[var(--bg)]"}
+        >
+          Kirim
         </button>
       </div>
 
-      <div className="flex flex-col gap-1.5">
+      <div className="flex w-full flex-col gap-1.5">
         {KEY_ROWS.map((row, i) => (
-          <div key={row} className="flex justify-center gap-1">
-            {i === 2 && <Key wide label="↵" onPress={submit} />}
+          <div key={row} className="flex justify-center gap-1 sm:gap-1.5">
             {[...row].map((ch) => (
               <Key key={ch} label={ch} onPress={() => type(ch)} />
             ))}
-            {i === 2 && <Key wide label="⌫" onPress={back} />}
+            {i === 2 && (
+              <Key wide label="Hapus" onPress={back}>
+                <svg viewBox="0 0 24 24" className="mx-auto size-5 fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1ZM17 9l-6 6M11 9l6 6" />
+                </svg>
+              </Key>
+            )}
           </div>
         ))}
       </div>
@@ -177,32 +236,34 @@ export default function Weaver() {
   );
 }
 
-type Tone = "start" | "plain" | "win" | "input" | "goal" | "hint";
+type Tone = "end" | "step" | "input" | "hint";
 
-const TONE: Record<Tone, string> = {
-  start: "border-[var(--dim)] bg-[var(--card)] text-[var(--fg)]",
-  plain: "border-[var(--line)] bg-[var(--card)] text-[var(--fg)]",
-  win: "border-transparent bg-[var(--accent)] text-[var(--bg)]",
-  input: "border-[var(--dim)] text-[var(--fg)]",
-  goal: "border-dashed border-[var(--accent)] text-[var(--accent)]",
-  hint: "border-dashed border-[var(--line)] text-[var(--dim)]",
-};
-
-// Satu kata; huruf yang berubah dari kata sebelumnya diberi warna aksen.
-function Word({ word, prev, tone }: { word: string; prev: string | null; tone: Tone }) {
+// Satu kata 4 huruf; huruf yang sudah sama dengan kata tujuan berwarna hijau.
+function Word({ word, target, tone }: { word: string; target: string; tone: Tone }) {
   return (
-    <div className="flex gap-1.5">
+    <div className="flex gap-1.5 sm:gap-2">
       {Array.from({ length: 4 }, (_, i) => {
-        const ch = word[i]?.trim() ?? "";
-        const changed = prev !== null && ch !== "" && ch !== prev[i];
+        const ch = word[i] ?? "";
+        let cls: string;
+        if (tone === "input") {
+          const focus = i === word.length;
+          cls =
+            (ch ? "bg-[color-mix(in_oklab,var(--fg)_14%,var(--card))] text-[var(--fg)] " : "bg-[color-mix(in_oklab,var(--fg)_7%,var(--card))] ") +
+            (focus ? "ring-2 ring-inset ring-[var(--accent)]" : "");
+        } else if (tone === "end") {
+          cls = "bg-[var(--accent)] text-[var(--bg)] " + RAISED;
+        } else if (tone === "hint") {
+          cls = "border-2 border-dashed border-[var(--line)] text-[var(--dim)]";
+        } else {
+          cls =
+            (ch === target[i]
+              ? "bg-emerald-500 text-white "
+              : "bg-[color-mix(in_oklab,var(--dim)_55%,var(--card))] text-[var(--card)] ") + RAISED;
+        }
         return (
           <span
             key={i}
-            className={
-              "grid size-12 place-content-center rounded-md border-2 text-2xl font-semibold uppercase " +
-              TONE[tone] +
-              (changed && tone !== "win" ? " !border-[var(--accent)] !text-[var(--accent)]" : "")
-            }
+            className={"grid size-12 place-content-center rounded-xl pb-0.5 text-2xl font-extrabold uppercase sm:size-14 sm:text-3xl " + cls}
           >
             {ch}
           </span>
@@ -212,26 +273,55 @@ function Word({ word, prev, tone }: { word: string; prev: string | null; tone: T
   );
 }
 
-function Key({ label, wide, onPress }: { label: string; wide?: boolean; onPress: () => void }) {
+function Key({ label, wide, onPress, children }: { label: string; wide?: boolean; onPress: () => void; children?: React.ReactNode }) {
   return (
     <button
       type="button"
       onClick={onPress}
+      aria-label={label}
       className={
-        "h-11 rounded-md border border-[var(--line)] bg-[var(--card)] text-sm font-medium uppercase text-[var(--fg)] active:bg-[var(--line)] " +
-        (wide ? "w-[13%] text-base" : "w-[8.6%]")
+        "h-12 min-w-0 flex-1 rounded-lg pb-0.5 text-base font-bold uppercase text-[var(--fg)] transition-transform active:translate-y-px sm:h-14 sm:text-lg " +
+        RAISED +
+        " " +
+        (wide
+          ? "max-w-20 flex-[1.6] bg-[color-mix(in_oklab,var(--fg)_22%,var(--card))]"
+          : "max-w-11 bg-[color-mix(in_oklab,var(--fg)_12%,var(--card))] hover:bg-[color-mix(in_oklab,var(--fg)_18%,var(--card))]")
       }
     >
-      {label}
+      {children ?? label}
     </button>
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
+function IconBtn({
+  label,
+  onClick,
+  pressed,
+  disabled,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  pressed?: boolean;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="min-w-12 rounded-lg border border-[var(--line)] px-2 py-1 text-center">
-      <div className="text-[0.6rem] uppercase tracking-wider text-[var(--dim)]">{label}</div>
-      <div className="font-display text-sm tabular-nums text-[var(--fg)]">{value}</div>
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      disabled={disabled}
+      className={
+        "grid size-9 place-content-center rounded-full border text-[var(--fg)] transition-colors hover:border-[var(--accent)] disabled:opacity-40 " +
+        (pressed ? "border-[var(--accent)]" : "border-[var(--line)]")
+      }
+    >
+      <svg viewBox="0 0 24 24" className="size-5 fill-none stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        {children}
+      </svg>
+    </button>
   );
 }

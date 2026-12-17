@@ -1,5 +1,10 @@
-﻿// Phrazle: tebak frasa (gaya gantung/Wheel of Fortune). Logika murni + data.
+// Phrazle: Wordle untuk frasa. Tiap baris = satu tebakan seluruh frasa (spasi
+// tetap), dinilai per huruf terhadap seluruh frasa. Logika murni + data.
+import { scoreGuess, type Mark } from "./games";
+
+/** Jumlah baris tebakan; juga batas "salah" di leaderboard. */
 export const MAX_WRONG = 6;
+export const ROWS = MAX_WRONG;
 export const MAX_HINTS = 2;
 
 export type Phrase = { text: string; hint: string };
@@ -112,3 +117,26 @@ export function pickHintLetter(text: string, guessed: readonly string[], rnd: ()
 
 export const pickPhrase = (rnd: () => number = Math.random): number => Math.floor(rnd() * PHRASES.length);
 
+/** Huruf frasa tanpa spasi: inilah yang diisi pemain per baris. */
+export const lettersOnly = (text: string): string => text.replace(/[^A-Z]/g, "");
+
+/** Panjang tiap kata, untuk mengelompokkan kotak per kata. */
+export const wordLengths = (text: string): number[] => text.split(" ").map((w) => w.length);
+
+/** Nilai satu tebakan (huruf saja, tanpa spasi) terhadap seluruh frasa. */
+export const scorePhrase = (guess: string, text: string): Mark[] => scoreGuess(guess, lettersOnly(text));
+
+/**
+ * Posisi huruf (indeks di lettersOnly) yang dibuka tombol bantuan: belum pernah
+ * tepat di tebakan mana pun dan belum dibuka. null kalau tidak ada lagi.
+ */
+export function pickHintPos(
+  text: string,
+  rows: readonly string[],
+  revealed: readonly number[],
+  rnd: () => number = Math.random,
+): number | null {
+  const ans = lettersOnly(text);
+  const left = [...ans].map((_, i) => i).filter((i) => !revealed.includes(i) && !rows.some((g) => g[i] === ans[i]));
+  return left.length ? left[Math.floor(rnd() * left.length)] : null;
+}
