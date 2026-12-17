@@ -26,6 +26,11 @@ import { reportScore } from "@/lib/player";
 const GREEN = "#22a55a";
 const SPHERE = { type: "Sphere" } as const;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 8;
+
+/** Peta bisa digeser & di-zoom: skala k dan geseran (x, y) dalam piksel. */
+type View = { zoom: number; x: number; y: number };
 
 type CanvasData = { world: World | null; pin: Guess | null; answer: Answer | null; place: Place | null };
 
@@ -44,6 +49,17 @@ export default function GeoGuesser() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frame = useRef(0);
   const data = useRef<CanvasData>({ world: null, pin: null, answer: null, place: null });
+  const view = useRef<View>({ zoom: 1, x: 0, y: 0 });
+  const pan = useRef<{ id: number; x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
+  const [zoom, setZoom] = useState(1);
+
+  /** Jaga peta tetap menutup kanvas: geseran dibatasi oleh ukuran peta yang sudah diskalakan. */
+  const clampView = (w: number, h: number) => {
+    const v = view.current;
+    v.x = clamp(v.x, w - w * v.zoom, 0);
+    v.y = clamp(v.y, h - h * v.zoom, 0);
+    setZoom(v.zoom);
+  };
 
   const done = !!places && i >= ROUNDS;
   const place = places && i < ROUNDS ? places[i] : null;
@@ -74,6 +90,12 @@ export default function GeoGuesser() {
 
     const proj = projectionFor(w, h);
     const path = geoPath(proj, ctx);
+    const { zoom: k, x: ox, y: oy } = view.current;
+
+    // Benua, laut, dan garis tepi digambar di dalam transform (zoom + geser).
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(k, k);
 
     // Laut.
     ctx.beginPath();
@@ -94,19 +116,24 @@ export default function GeoGuesser() {
       ctx.fillStyle = v("--dim");
       ctx.fill();
       ctx.globalAlpha = 1;
-      ctx.lineWidth = 0.4;
+      ctx.lineWidth = 0.4 / k;
       ctx.strokeStyle = v("--card");
       ctx.stroke();
     }
 
     ctx.beginPath();
     path(SPHERE);
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1 / k;
     ctx.strokeStyle = v("--line");
     ctx.stroke();
+    ctx.restore();
 
-    // proj mengembalikan null untuk titik di belakang globe.
-    const at = (g: Guess) => proj([g.lng, g.lat]);
+    // Penanda digambar di luar transform supaya ukurannya tetap sama saat zoom.
+    // proj mengembalikan null untuk titik di luar area proyeksi.
+    const at = (g: Guess): [number, number] | null => {
+      const p = proj([g.lng, g.lat]);
+      return p ? [ox + k * p[0], oy + k * p[1]] : null;
+    };
     const marker = (p: [number, number], color: string, r: number) => {
       ctx.beginPath();
       ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
@@ -170,9 +197,29 @@ export default function GeoGuesser() {
     ro.observe(cv);
     const mo = new MutationObserver(() => requestDraw());
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
+    // Zoom pakai roda mouse/trackpad, berpusat di kursor. Listener manual
+    // karena React menandai wheel sebagai passive.
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = cv.getBoundingClientRect();
+      const cx = e.clientX - rect.left;
+      const cy = e.clientY - rect.top;
+      const k = view.current.zoom;
+      // Titik peta di bawah kursor harus tetap di bawah kursor setelah zoom.
+      const px = (cx - view.current.x) / k;
+      const py = (cy - view.current.y) / k;
+      const k2 = clamp(k * Math.exp(-e.deltaY * 0.0015), MIN_ZOOM, MAX_ZOOM);
+      view.current.zoom = k2;
+      view.current.x = cx - px * k2;
+      view.current.y = cy - py * k2;
+      clampView(rect.width, rect.height);
+      requestDraw();
+    };
+    cv.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       ro.disconnect();
       mo.disconnect();
+      cv.removeEventListener("wheel", onWheel);
       cancelAnimationFrame(frame.current);
       frame.current = 0;
     };
@@ -221,15 +268,77 @@ export default function GeoGuesser() {
     setPin(null);
     setAnswers([]);
     setImgError(false);
+    resetZoom();
   };
 
-  const onMapClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  /** Seret = geser peta; klik tanpa geseran = taruh pin. */
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pan.current = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      vx: view.current.x,
+      vy: view.current.y,
+      moved: false,
+    };
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = pan.current;
+    if (!p || e.pointerId !== p.id) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    // Ambang 4 px: cukup untuk membedakan klik penempatan pin dari geseran.
+    if (!p.moved && Math.hypot(dx, dy) > 4) p.moved = true;
+    if (!p.moved) return;
+    view.current.x = p.vx + dx;
+    view.current.y = p.vy + dy;
+    clampView(e.currentTarget.clientWidth, e.currentTarget.clientHeight);
+    requestDraw();
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = pan.current;
+    if (!p || e.pointerId !== p.id) return;
+    pan.current = null;
+    if (p.moved) return;
     if (!place || answer) return;
     const rect = e.currentTarget.getBoundingClientRect();
+    const k = view.current.zoom;
     const proj = projectionFor(rect.width, rect.height);
-    const p = proj.invert?.([e.clientX - rect.left, e.clientY - rect.top]);
-    if (!p) return;
-    setPin({ lat: clamp(p[1], -85, 85), lng: p[0] });
+    const q = proj.invert?.([
+      (e.clientX - rect.left - view.current.x) / k,
+      (e.clientY - rect.top - view.current.y) / k,
+    ]);
+    if (!q) return;
+    setPin({ lat: clamp(q[1], -85, 85), lng: q[0] });
+  };
+
+  /** Zoom lewat tombol (juga di layar sentuh tanpa cubit). */
+  const zoomBy = (f: number) => {
+    const cv = canvasRef.current;
+    if (!cv) return;
+    const w = cv.clientWidth;
+    const h = cv.clientHeight;
+    const k = view.current.zoom;
+    const k2 = clamp(k * f, MIN_ZOOM, MAX_ZOOM);
+    // Pertahankan titik tengah peta.
+    const cx = w / 2;
+    const cy = h / 2;
+    const px = (cx - view.current.x) / k;
+    const py = (cy - view.current.y) / k;
+    view.current.zoom = k2;
+    view.current.x = cx - px * k2;
+    view.current.y = cy - py * k2;
+    clampView(w, h);
+    requestDraw();
+  };
+
+  const resetZoom = () => {
+    view.current = { zoom: 1, x: 0, y: 0 };
+    setZoom(1);
+    requestDraw();
   };
 
   const onMapKey = (e: React.KeyboardEvent) => {
@@ -344,11 +453,38 @@ export default function GeoGuesser() {
                   ref={canvasRef}
                   tabIndex={0}
                   role="img"
-                  aria-label="Peta dunia. Klik untuk menaruh pin, panah untuk menggeser, Enter untuk menebak."
-                  onClick={onMapClick}
+                  aria-label="Peta dunia. Klik untuk menaruh pin, seret untuk menggeser, gulir untuk zoom, panah untuk menggeser pin, Enter untuk menebak."
+                  onPointerDown={onPointerDown}
+                  onPointerMove={onPointerMove}
+                  onPointerUp={onPointerUp}
+                  onPointerCancel={() => {
+                    pan.current = null;
+                  }}
                   onKeyDown={onMapKey}
                   className="block aspect-[2/1] w-full cursor-crosshair touch-none rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 />
+                {/* Kontrol zoom: roda mouse, cubit dua jari, atau tombol ini. */}
+                <div className="absolute right-3 top-3 flex flex-col gap-1">
+                  {(
+                    [
+                      ["+", 1.5, "Perbesar"],
+                      ["−", 1 / 1.5, "Perkecil"],
+                      ["⟲", 0, "Reset zoom"],
+                    ] as const
+                  ).map(([label, f, title]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      title={title}
+                      aria-label={title}
+                      onClick={() => (f === 0 ? resetZoom() : zoomBy(f))}
+                      disabled={f !== 0 && (f > 1 ? zoom >= MAX_ZOOM : zoom <= MIN_ZOOM)}
+                      className="grid h-8 w-8 place-items-center rounded-lg border border-[var(--line)] bg-[var(--card)]/90 text-base leading-none text-[var(--fg)] shadow-sm transition-colors hover:border-[var(--accent)] disabled:opacity-40"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 {!world && !failed && (
                   <div className="pointer-events-none absolute inset-0 grid place-items-center text-xs text-[var(--dim)]">Memuat peta…</div>
                 )}
@@ -391,7 +527,8 @@ export default function GeoGuesser() {
                     Tebak lokasi
                   </button>
                   <p className="text-[11px] text-[var(--dim)]">
-                    Papan ketik: fokus ke peta, tombol panah menggeser pin (Shift = jauh), Enter menebak.
+                    Seret peta untuk menggeser, gulir (atau tombol +/−) untuk zoom. Papan ketik: panah menggeser pin (Shift =
+                    jauh), Enter menebak.
                   </p>
                 </div>
               )}

@@ -134,6 +134,7 @@ export default function Solitaire() {
   const [drawMode, setDrawMode] = useState<1 | 3>(1);
   const [ghost, setGhost] = useState<Ghost | null>(null);
   const [hover, setHover] = useState<Dst | null>(null);
+  const [note, setNote] = useState("");
 
   const startedAt = useRef<number | null>(null);
   const drag = useRef<DragState | null>(null);
@@ -180,6 +181,13 @@ export default function Solitaire() {
   }, [load]);
 
   useEffect(() => () => clearPending(), [clearPending]);
+
+  // Pesan "tidak bisa ditaruh di sana" hilang sendiri.
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(""), 2200);
+    return () => clearTimeout(t);
+  }, [note]);
 
   // Timer mulai dari perpindahan pertama (startedAt diisi oleh doMove).
   useEffect(() => {
@@ -228,6 +236,7 @@ export default function Solitaire() {
     const next = moveCard(game, from, to);
     if (!next) return false;
     if (startedAt.current === null) startedAt.current = Date.now();
+    setNote("");
     setHistory((h) => [...h, game].slice(-80));
     setGame(next);
     return true;
@@ -298,16 +307,29 @@ export default function Solitaire() {
 
   /** Rect zona tujuan untuk hit-test pointer (pakai ref, bukan elementFromPoint). */
   const hitTest = (x: number, y: number): Dst | null => {
-    const inside = (r: DOMRect) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    // Toleransi beberapa piksel: ujung kartu di tepi tumpukan tetap terhitung.
+    const near = (r: DOMRect, padX: number, padTop: number, padBottom: number) =>
+      x >= r.left - padX && x <= r.right + padX && y >= r.top - padTop && y <= r.bottom + padBottom;
     for (let i = 0; i < 4; i++) {
       const r = foundationRefs.current[i]?.getBoundingClientRect();
-      if (r && inside(r)) return { zone: "foundation", pile: i };
+      if (r && near(r, 6, 6, 6)) return { zone: "foundation", pile: i };
     }
+    // Tableau: pilih kolom terdekat, dan terima titik sampai jauh di bawah
+    // kartu terakhir (tumpukan kosong hanya setinggi satu kartu).
+    let best: Dst | null = null;
+    let bestDx = Infinity;
     for (let i = 0; i < 7; i++) {
       const r = tableauRefs.current[i]?.getBoundingClientRect();
-      if (r && inside(r)) return { zone: "tableau", pile: i };
+      if (!r) continue;
+      if (y < r.top - 28) continue;
+      if (x < r.left - 10 || x > r.right + 10) continue;
+      const dx = Math.abs(x - (r.left + r.width / 2));
+      if (dx < bestDx) {
+        bestDx = dx;
+        best = { zone: "tableau", pile: i };
+      }
     }
-    return null;
+    return best;
   };
 
   const startDrag = (e: React.PointerEvent<HTMLDivElement>, from: Loc) => {
@@ -355,7 +377,8 @@ export default function Solitaire() {
     setHover(null);
     if (d.active) {
       const to = hitTest(e.clientX, e.clientY);
-      if (to) doMove(d.from, to);
+      if (!to) setNote("Jatuhkan kartu tepat di salah satu tumpukan.");
+      else if (!doMove(d.from, to)) setNote("Kartu itu tidak bisa ditaruh di sana.");
       return;
     }
     tap(d.from);
@@ -436,7 +459,11 @@ export default function Solitaire() {
 
       <div
         className="rounded-2xl border border-[var(--line)] p-2 sm:p-3"
-        style={{ background: "color-mix(in oklab, var(--fg) 6%, var(--bg))" }}
+        style={{
+          background: "color-mix(in oklab, var(--fg) 6%, var(--bg))",
+          // Di layar sentuh, geser kartu tidak boleh ikut menggulir halaman.
+          touchAction: "none",
+        }}
         onContextMenu={(e) => e.preventDefault()}
       >
         {/* Baris atas: stock, waste, lalu 4 fondasi di kanan (grid 7 kolom, sama dengan tableau). */}
@@ -590,7 +617,9 @@ export default function Solitaire() {
       </div>
 
       <p className="min-h-5 text-center text-xs text-[var(--dim)]" aria-live="polite">
-        {won ? (
+        {note ? (
+          <span className="font-semibold text-[var(--accent)]">{note}</span>
+        ) : won ? (
           <>
             🎉 Menang dalam {fmt(elapsed)}!{" "}
             <button

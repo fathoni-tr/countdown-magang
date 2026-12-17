@@ -14,10 +14,15 @@ const FORWARD: Dir[] = [[0, 1], [1, 0]];
 const DIAG: Dir[] = [[1, 1], [-1, 1]];
 const reverse = (d: Dir[]): Dir[] => d.map(([r, c]) => [-r, -c] as const);
 
-export const LEVELS: Record<Difficulty, { label: string; count: number; dirs: Dir[] }> = {
-  mudah: { label: "Mudah", count: 6, dirs: FORWARD },
-  normal: { label: "Normal", count: 8, dirs: [...FORWARD, ...DIAG] },
-  sulit: { label: "Sulit", count: 10, dirs: [...FORWARD, ...DIAG, ...reverse(FORWARD), ...reverse(DIAG)] },
+// Diagonal selalu ada di semua tingkat: tugasnya mencari kata, bukan menghafal
+// bahwa kata hanya boleh mendatar/menurun. Kesulitan dibedakan lewat jumlah
+// kata dan arah terbalik.
+export const LEVELS: Record<Difficulty, { label: string; count: number; diag: number; dirs: Dir[] }> = {
+  // `diag` = jumlah kata yang WAJIB diagonal, supaya papan tidak pernah
+  // kebetulan berisi garis mendatar/menurun saja.
+  mudah: { label: "Mudah", count: 6, diag: 2, dirs: [...FORWARD, ...DIAG] },
+  normal: { label: "Normal", count: 8, diag: 3, dirs: [...FORWARD, ...DIAG, ...reverse(DIAG)] },
+  sulit: { label: "Sulit", count: 10, diag: 4, dirs: [...FORWARD, ...DIAG, ...reverse(FORWARD), ...reverse(DIAG)] },
 };
 
 export type Placed = { word: string; cells: number[] };
@@ -70,14 +75,26 @@ export function makeBoard(diff: Difficulty, rng: Rng = Math.random): Board {
     const pick = pool.slice(0, Math.min(pool.length, lv.count + 4)).sort((a, b) => b.length - a.length);
     const grid = new Array<string>(SIZE * SIZE).fill("");
     const words: Placed[] = [];
-    for (const w of pick) {
-      if (words.length >= lv.count) break;
+    const free = (w: string) =>
       // Hindari kata yang mengandung kata lain (mis. "suling" di "seruling") agar pilihan tidak ambigu.
-      if (words.some((p) => p.word.includes(w) || w.includes(p.word))) continue;
-      const cells = tryPlace(grid, w, lv.dirs, rng);
-      if (!cells) continue;
+      !words.some((p) => p.word.includes(w) || w.includes(p.word));
+    const place = (w: string, dirs: Dir[]) => {
+      const cells = tryPlace(grid, w, dirs, rng);
+      if (!cells) return false;
       cells.forEach((c, k) => (grid[c] = w[k]));
       words.push({ word: w, cells });
+      return true;
+    };
+    // Tahap 1: paksa `lv.diag` kata (terpanjang dulu) ke arah diagonal.
+    // Tahap 2: sisanya bebas sesuai arah tingkat.
+    for (const w of pick) {
+      if (words.length >= lv.diag) break;
+      if (free(w)) place(w, DIAG);
+    }
+    if (words.length < lv.diag) continue;
+    for (const w of pick) {
+      if (words.length >= lv.count) break;
+      if (free(w)) place(w, lv.dirs);
     }
     if (words.length < lv.count) continue;
     for (let i = 0; i < grid.length; i++) if (!grid[i]) grid[i] = FILL[Math.floor(rng() * FILL.length)];
