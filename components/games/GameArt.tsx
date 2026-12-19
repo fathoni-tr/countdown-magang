@@ -33,6 +33,155 @@ const hex = (cx: number, cy: number, r: number) =>
 
 function art(id: string, mode = 0): ReactNode {
   switch (id) {
+    case "flappyrupiah": {
+      // Dua tumpukan uang sebagai pipa, burung kuning di antaranya, satu lembaran.
+      const stack = (x: number, gapTop: number, gapBottom: number) => (
+        <>
+          <rect x={x} y="0" width="20" height={gapTop} rx="2" fill={GREEN} />
+          <rect x={x - 2} y={gapTop - 4} width="24" height="5" rx="2" fill="#7fce9b" />
+          <rect x={x} y={gapBottom} width="20" height={100 - gapBottom} rx="2" fill={GREEN} />
+          <rect x={x - 2} y={gapBottom - 1} width="24" height="5" rx="2" fill="#7fce9b" />
+          {[0, 1, 2].map((k) => (
+            <rect key={`a${k}`} x={x + 4} y={12 + k * 16} width="12" height="1.6" rx="0.8" fill={PAPER} opacity="0.35" />
+          ))}
+        </>
+      );
+      return (
+        <>
+          <rect x="0" y="0" width="160" height="100" fill="#dcefF7" opacity="0.55" />
+          <circle cx="126" cy="18" r="9" fill="#ffe6a3" />
+          <ellipse cx="30" cy="16" rx="14" ry="5" fill={PAPER} opacity="0.8" />
+          {stack(16, 30, 63)}
+          {stack(122, 18, 52)}
+          <rect x="0" y="88" width="160" height="12" fill="#c8d3a2" />
+          <rect x="0" y="88" width="160" height="2.5" fill="#9fc27a" />
+          <g transform="translate(80 48) rotate(-8)">
+            <ellipse cx="0" cy="0" rx="16" ry="12" fill={INK} opacity="0.9" />
+            <ellipse cx="0" cy="0" rx="14" ry="10" fill={YELLOW} />
+            <ellipse cx="-1" cy="4" rx="9" ry="5" fill="#fbe7a8" />
+            <path d="M-15 -2 l-8 -6 l1 11 Z" fill="#e8ae33" />
+            <ellipse cx="-3" cy="-1" rx="9" ry="4.5" fill="#e8ae33" />
+            <circle cx="7" cy="-4" r="4" fill={PAPER} />
+            <circle cx="8" cy="-4" r="2" fill={INK} />
+            <path d="M11 -1 l7 3 l-7 3 Z" fill="#e8892f" />
+            <rect x="16" y="-1" width="10" height="6" rx="1.4" fill="#5f9a6a" stroke={PAPER} strokeWidth="1" />
+          </g>
+          <g transform="translate(105 71) rotate(7)">
+            <rect x="-13" y="-6" width="26" height="12" rx="2" fill="#7f6fa8" />
+            <rect x="-11" y="-4" width="22" height="8" rx="1.4" fill="none" stroke={PAPER} strokeWidth="1" opacity="0.6" />
+            <circle cx="-7" cy="0" r="2.6" fill={PAPER} opacity="0.85" />
+            <text x="4" y="0.5" textAnchor="middle" fontSize="5.5" fontWeight="700" fill={PAPER}>
+              10rb
+            </text>
+          </g>
+        </>
+      );
+    }
+    case "ishihara": {
+      // Pelat titik: latar hijau-zaitun, angka 12 dibentuk pola titik oranye.
+      const dots = [
+        [31, 26], [45, 20], [61, 29], [79, 17], [94, 27], [115, 22], [129, 32],
+        [22, 44], [38, 55], [55, 46], [70, 55], [88, 44], [105, 52], [124, 42], [140, 54],
+        [27, 68], [46, 74], [63, 66], [82, 74], [101, 67], [119, 76], [136, 65],
+        [40, 84], [58, 88], [77, 86], [96, 87], [112, 88], [130, 84], [24, 88],
+      ];
+      return (
+        <>
+          <defs>
+            <pattern id="ishihara-art-dots" width="5.5" height="5.5" patternUnits="userSpaceOnUse">
+              <circle cx="2.75" cy="2.75" r="2.05" fill="#c07a2e" />
+            </pattern>
+          </defs>
+          <circle cx="80" cy="50" r="46" fill="#fffdf6" />
+          {dots.map(([x, y], k) => (
+            <circle key={k} cx={x} cy={y} r={2.4 + ((k * 7) % 5) * 0.32} fill="#7f8a45" />
+          ))}
+          <text
+            x="80"
+            y="52"
+            textAnchor="middle"
+            dy="0.35em"
+            fontSize="56"
+            fontWeight="800"
+            letterSpacing="2"
+            fill="url(#ishihara-art-dots)"
+          >
+            12
+          </text>
+          <circle cx="80" cy="50" r="46" fill="none" stroke={INK} strokeOpacity="0.12" />
+        </>
+      );
+    }
+    case "cryptarithm": {
+      // Persamaan bersusun di kiri, papan angka di kanan; beberapa huruf sudah jadi angka.
+      const rows = [
+        { text: "UANG", y: 22 },
+        { text: "UANG", y: 40 },
+        { text: "HARGA", y: 70 },
+      ];
+      const digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+      return (
+        <>
+          <rect x="12" y="10" width="94" height="76" rx="8" fill={PAPER} opacity="0.9" />
+          {rows.map((r, k) => (
+            <g key={k}>
+              {k === 1 && (
+                <text x="20" y={r.y} dy="0.35em" fontSize="11" fontWeight="800" fill={INK}>
+                  +
+                </text>
+              )}
+              <text x="84" y={r.y} dy="0.35em" textAnchor="end" fontSize="13" fontWeight="800" letterSpacing="3" fill={k === 2 ? GREEN : INK}>
+                {r.text}
+              </text>
+            </g>
+          ))}
+          <line x1="18" y1="52" x2="88" y2="52" stroke={INK} strokeWidth="1.6" />
+          {digits.map((d, k) => (
+            <g key={d} transform={`translate(${116 + (k % 2) * 16} ${14 + Math.floor(k / 2) * 15})`}>
+              <rect width="13" height="12" rx="2.5" fill={d === "4" || d === "7" ? GREEN : PAPER} opacity={d === "4" || d === "7" ? 1 : 0.9} />
+              <text x="6.5" y="6.5" dy="0.35em" textAnchor="middle" fontSize="7.5" fontWeight="700" fill={d === "4" || d === "7" ? PAPER : INK}>
+                {d}
+              </text>
+            </g>
+          ))}
+          <text x="116" y="94" fontSize="6.5" fontWeight="700" fill={INK} opacity="0.55">
+            U=4 · A=7
+          </text>
+        </>
+      );
+    }
+    case "warnabeda": {
+      // Sembilan kotak: delapan sewarna, satu sedikit berbeda (ditandai cincin).
+      const base = "#d3c6e9";
+      const odd = "#e5c7d8";
+      const cells = Array.from({ length: 9 }, (_, k) => ({
+        x: 30 + (k % 3) * 33,
+        y: 8 + Math.floor(k / 3) * 29,
+        fill: k === 4 ? odd : base,
+      }));
+      return (
+        <>
+          <rect x="0" y="0" width="160" height="100" fill="#f4effa" opacity="0.7" />
+          {cells.map((c, k) => (
+            <g key={k}>
+              <rect x={c.x} y={c.y} width="27" height="25" rx="5" fill="#1f2937" opacity="0.12" />
+              <rect x={c.x} y={c.y - 1.5} width="27" height="25" rx="5" fill={c.fill} />
+              <rect x={c.x} y={c.y - 1.5} width="27" height="7" rx="5" fill={PAPER} opacity="0.18" />
+            </g>
+          ))}
+          <circle cx="93" cy="33" r="20" fill="none" stroke={GREEN} strokeWidth="2.4" strokeDasharray="5 3" />
+          <g transform="translate(128 66)" stroke={INK} strokeWidth="3" fill="none">
+            <circle cx="0" cy="0" r="10" />
+            <circle cx="0" cy="0" r="10" stroke="#fffdf6" strokeOpacity="0.4" strokeWidth="1.4" />
+            <path d="M7.5 7.5 L16 16" strokeLinecap="round" />
+            <path d="M4 -5 h5" strokeOpacity="0.4" strokeWidth="1.6" strokeLinecap="round" />
+          </g>
+          <text x="20" y="94" fontSize="7" fontWeight="700" fill={INK} opacity="0.55">
+            1 dari 9 beda
+          </text>
+        </>
+      );
+    }
     case "krillion": {
       // Laut + udang piksel. Satu "piksel" = 5 unit.
       const P = 5;

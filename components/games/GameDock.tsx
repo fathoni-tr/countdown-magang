@@ -43,11 +43,19 @@ const GeoGuesser = dynamic(() => import("./GeoGuesser"), { ssr: false });
 const Solitaire = dynamic(() => import("./Solitaire"), { ssr: false });
 const SnowRider = dynamic(() => import("./SnowRider"), { ssr: false });
 const DriftBoss = dynamic(() => import("./DriftBoss"), { ssr: false });
+const FlappyRupiah = dynamic(() => import("./FlappyRupiah"), { ssr: false });
+const Ishihara = dynamic(() => import("./Ishihara"), { ssr: false });
+const WarnaBeda = dynamic(() => import("./WarnaBeda"), { ssr: false });
+const Cryptarithm = dynamic(() => import("./Cryptarithm"), { ssr: false });
 
 // Daftar, nama, dan urutan game ada di lib/game-list.ts; di sini cuma
 // pemetaan id -> komponen. Record<GameId, ...> memaksa setiap game baru di
 // daftar punya komponennya.
 const COMPONENTS: Record<GameId, ComponentType> = {
+  flappyrupiah: FlappyRupiah,
+  ishihara: Ishihara,
+  warnabeda: WarnaBeda,
+  cryptarithm: Cryptarithm,
   worldle: Worldle,
   globle: Globle,
   flagle: Flagle,

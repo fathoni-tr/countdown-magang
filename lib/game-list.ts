@@ -27,6 +27,10 @@ export const CATS: { id: GameCat; label: string }[] = [
 ];
 
 export const GAME_LIST = [
+  { id: "flappyrupiah", name: "Flappy Rupiah", desc: "Terbang mengikuti nilai tukar USD/IDR: naik-turun burung menggerakkan kurs, dan tiap gerbang menambah bonus.", color: "#d6ecd8", cat: "other" },
+  { id: "ishihara", name: "Tes Buta Warna", desc: "Temukan angka di antara titik-titik dua warna: sepuluh pelat bergaya Ishihara.", color: "#f3ddd0", cat: "other" },
+  { id: "warnabeda", name: "Warna Beda", desc: "Pilih satu dari sembilan kotak yang warnanya berbeda; tiap level selisihnya makin tipis.", color: "#e7e0f2", cat: "other" },
+  { id: "cryptarithm", name: "Cryptarithm", desc: "Ganti tiap huruf dengan satu angka sampai penjumlahan bersusunnya benar.", color: "#e2dcf5", cat: "math" },
   { id: "worldle", name: "Worldle", desc: "Tebak negara dari siluetnya dalam 6 kali, dibantu jarak dan arah.", color: "#cfe8d8", cat: "geo" },
   { id: "globle", name: "Globle", desc: "Tebak negara misteri di globe; makin merah warnanya, makin dekat.", color: "#f6d6c8", cat: "geo" },
   { id: "flagle", name: "Flagle", desc: "Tebak negara dari bendera yang perlahan terbuka di balik enam ubin.", color: "#d7e7f5", cat: "geo" },

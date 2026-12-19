@@ -16,6 +16,10 @@ type BestSpec = { unit: string; word: string; max: number };
 const guess = (unit: string, max = 999): BestSpec => ({ unit, word: "terbaik", max });
 
 export const GAMES: Record<string, { label: string; unit: string; max: number; best?: BestSpec }> = {
+  flappyrupiah: { label: "Flappy Rupiah (USD/IDR)", unit: "rupiah", max: 1_000_000 },
+  ishihara: { label: "Tes Buta Warna", unit: "benar", max: 10_000 },
+  warnabeda: { label: "Warna Beda", unit: "level", max: 200 },
+  cryptarithm: { label: "Cryptarithm", unit: "teka-teki", max: 5000 },
   furdle: { label: "Furdle", unit: "beruntun", max: 500 },
   multidle: { label: "Dordle/Quordle/Octordle", unit: "menang", max: 5000, best: guess("tebakan ekstra") },
   spellbee: { label: "SpellBee", unit: "kata", max: 200 },
