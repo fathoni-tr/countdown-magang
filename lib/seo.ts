@@ -35,7 +35,7 @@ export const FEATURES = [
   `Mode "hari kerja": hanya menghitung jam kerja (Senin–Jumat, ${WORK_HOURS}), melewati libur nasional dan cuti bersama`,
   "Kata semangat yang berganti sesuai jam dan hari",
   "Chat anonim real-time tanpa akun; pesan hilang setelah 5 detik dan tidak disimpan",
-  "Mini game: Furdle (Wordle bahasa Indonesia), 2048, Blue Puzzle, Block Blast, Minesweeper",
+  "Mini game: Furdle (Wordle bahasa Indonesia), 2048, Sudoku, Cryptarithm, Flappy Rupiah (chart USD/IDR), Tes Buta Warna, Warna Beda, dan puluhan lainnya",
   "Tema terang/gelap, bisa dipasang sebagai aplikasi (PWA), ramah ponsel",
 ];
 

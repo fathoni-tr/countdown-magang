@@ -187,3 +187,121 @@ sebelum `navigator.serviceWorker.register` di `components/InfoBar.tsx`.
 - **WebSocket** — SSE sudah cukup karena arahnya satu jalur (server → client);
   pengiriman pakai POST biasa.
 - **Panel moderasi** — filter kata + rate limit dulu. Naikkan hanya kalau kena spam nyata.
+
+---
+
+## Tahap 3 — Tiga game bertema rupiah — SELESAI
+
+### Yang diminta
+"buat game test buta warna, cryptharim, flappi biard tapi dengan nilai rupiah" — tiga
+mini game baru di `/games`, semuanya memakai bahasa visual rupiah.
+
+### File
+| File | Aksi | Isi |
+|---|---|---|
+| `lib/money.ts` | baru | `formatRupiah` / `formatRupiahShort` dengan `Intl` `id-ID` (Rp 1.250.000). |
+| `lib/rng.ts` | baru | `mulberry32` — PRNG ber-seed supaya pelat dan gerbang bisa diuji. |
+| `lib/ishihara.ts` | baru | Generator pelat: angka digambar dari 10×14 polyline, ±700 titik di grid berjitter, 4 palet dua warna, `makePlate` / `makeRound` / `figureRatio`. |
+| `lib/cryptarithm.ts` | baru | Solver DFS per kolom, `checkAssignment` (`ok`/`missing`/`repeat`/`leading-zero`/`wrong`), 9 soal dengan solusi tunggal. |
+| `lib/flappy.ts` | baru | Fisika dan dunia Flappy (gravitasi, kepakan, celah, kecepatan, hadiah) — murni, tanpa React. |
+| `components/games/Ishihara.tsx` | baru | 10 pelat per ronde, 4 pilihan, umpan balik, total perangkat, layar hasil. |
+| `components/games/Cryptarithm.tsx` | baru | Persamaan bersusun, papan angka, papan tik, 2 petunjuk, validasi, layar menang. |
+| `components/games/FlappyRupiah.tsx` | baru | Kanvas `requestAnimationFrame`, tumpukan uang sebagai gerbang, lembaran rupiah, HUD saldo. |
+| `test-rupiah.ts` | baru | 18 pemeriksaan: format rupiah, pelat, solver, fisika, hadiah, autopilot. |
+| `lib/game-list.ts`, `lib/leaderboard.ts`, `components/games/GameDock.tsx`, `components/games/GameArt.tsx`, `components/games/Leaderboard.tsx`, `test-render.tsx`, `package.json`, `README.md`, `app/games/page.tsx`, `lib/seo.ts` | ubah | Daftar game, peta komponen, ilustrasi SVG, satuan skor, tes render, dokumentasi. |
+
+### Tes Buta Warna
+- Sepuluh pelat per ronde; tiap pelat menyembunyikan satu angka dari dua warna yang
+  terangnya mirip. Angka dibentuk dari titik yang warnanya berbeda dari latar.
+- Empat pilihan jawaban, satu benar, panjang digit sama. Salah tetap dibuka jawabannya
+  supaya bisa belajar; tidak ada hukuman.
+- Total benar disimpan per perangkat (`ishihara-total`) dan dilaporkan ke papan
+  peringkat dengan satuan "benar". Ada catatan tegas: **bukan diagnosis medis**.
+
+### Cryptarithm
+- Sembilan soal (UANG+UANG=HARGA, NASI+NASI=MAKAN, SEND+MORE=MONEY, dst.), semuanya
+  diverifikasi punya tepat satu solusi.
+- Klik huruf di persamaan, tekan angka; angka yang dipakai huruf lain otomatis pindah.
+  Papan tik 0–9, Enter untuk periksa, Backspace untuk hapus.
+- Dua petunjuk per soal memakai solver. Validasi membedakan kosong, kembar, nol di
+  depan, dan penjumlahan salah. Jumlah terpecahkan disimpan di `cryptarithm-solved`.
+
+### Flappy Rupiah
+- Tiap gerbang yang lolos bernilai **Rp 10.000**; lembaran uang di celah bernilai
+  Rp 1.000–50.000. Kecepatan naik perlahan lalu berhenti di batas.
+- Rekor terbaik per perangkat (`flappyrupiah-best`), skor dilaporkan ke papan peringkat
+  dengan satuan rupiah; papan peringkat memformat angkanya jadi "Rp …".
+
+### Hasil verifikasi
+- `npm test` lolos: 18 pemeriksaan rupiah + seluruh game lain ter-render (37 kartu) +
+  tes CSP.
+- `npx tsc --noEmit` bersih; `npm run build` sukses (rute statis tetap statis,
+  `/api/*` dinamis).
+- `eslint` untuk semua file baru bersih. Lint seluruh repo masih menandai pola
+  `setState` di dalam effect yang sudah ada sebelum tahap ini (Countdown, Globe,
+  beberapa game lama) — bukan dari tiga game baru.
+- Diuji di browser lewat CDP dengan membaca DOM/JS, tanpa screenshot: kartu dan
+  ilustrasi tampil; Ishihara menyelesaikan ronde penuh 10 pelat lalu kembali ke pelat 1;
+  Cryptarithm menyelesaikan SATU+JASA=LUNAS, skor 0→1 dan tersimpan; Flappy bisa mulai,
+  bermain, menampilkan layar hasil rupiah, dan main lagi. Tidak ada error konsol.
+
+> Catatan: ekonomi Flappy Rupiah (Rp 10.000/gerbang dan saldo) diganti mekanik
+> nilai tukar USD/IDR di Tahap 4.
+
+---
+
+## Tahap 4 — Flappy jadi chart trading + Warna Beda — SELESAI
+
+### Yang diminta
+- Flappy Rupiah dibuat "kayak grafik trading", dengan referensi grafik USD/IDR
+  Google Finance berjendela 5 hari.
+- Game tambahan untuk tes buta warna: sembilan kotak warna, pilih satu yang warnanya
+  berbeda; tiap level bedanya makin sedikit sampai semua warna hampir sama.
+
+### Flappy Rupiah — tampilan chart
+- Nilai tukar jadi nyawa permainan (`lib/flappy.ts`):
+  - mulai dari **Rp 18.400 per 1 dolar AS** (kurs acuan);
+  - burung naik = kurs naik `RATE_UP` (26 rupiah per satuan dunia), burung turun
+    = kurs turun `RATE_DOWN` (20) — kenaikan sengaja lebih besar, jadi flapping
+    yang rapi menaikkan kurs;
+  - waktu mendorong kurs naik `RATE_DRIFT` (6 rupiah/detik), jadi makin lama
+    bertahan makin tinggi nilainya;
+  - gerbang menambah bonus Rp 100, lembaran rupiah Rp 25–1.000;
+  - `peak` menyimpan nilai tukar tertinggi, dan **skor = peak** yang masuk papan
+    peringkat ("Flappy Rupiah (USD/IDR)").
+- Kanvas digambar ulang jadi chart USD/IDR:
+  - grid harga yang ikut bergeser mengikuti kurs (label 250 rupiah di sekitar
+    kurs sekarang, jadi sumbu ikut naik saat kurs naik) dan grid tanggal 5 hari
+    (15–19 Des);
+  - candle hiasan hijau/merah di latar;
+  - rintangan berupa candle besar: merah "JUAL" di atas celah dan hijau "BELI" di
+    bawah celah, lengkap dengan wick dan bibir celah yang tebal;
+  - posisi burung jadi penanda harga: garis harga biru di belakangnya (jejak 64
+    sampel), koin Rp, dan label harga berjalan;
+  - label "USD/IDR", kurs terkini, keterangan "Rupiah per dolar AS", dan badge "5D".
+- HUD menampilkan **Kurs** berjalan dan jumlah gerbang; layar hasil menampilkan
+  nilai tukar tertinggi, kurs terakhir, gerbang, lembaran, dan rekor.
+
+### Warna Beda — sembilan kotak
+| File | Aksi | Isi |
+|---|---|---|
+| `lib/kotakwarna.ts` | baru | Papan 3×3, satu kotak beda, selisih hue/lightness menyusut per level, deterministik per seed. |
+| `components/games/WarnaBeda.tsx` | baru | Papan kotak, level naik tiap jawaban benar, salah = sesi selesai, best disimpan, skor dilaporkan. |
+| `test-kotakwarna.ts` | baru | 8 pemeriksaan: jumlah kotak, satu beda, selisih menurun, batas minimum, determinisme, format warna, posisi acak. |
+- Level 1 selisihnya 30° hue dan 10 poin lightness; tiap level dikali 0,94, lalu
+  mentok di 2° hue dan 0,7 lightness (level 99). Posisi kotak beda diacak.
+- Skor = level yang dicapai, disimpan di `warnabeda-best`, masuk papan peringkat
+  dengan satuan "level".
+
+### Integrasi & verifikasi
+- `lib/game-list.ts` (38 kartu; Flappy Rupiah dan Warna Beda di tab "Lainnya"),
+  `lib/leaderboard.ts`, `GameDock`, `GameArt` (ilustrasi 3×3 + kaca pembesar),
+  `test-render`, `package.json`, README, `app/games/page.tsx`, dan `lib/seo.ts`.
+- `npm test` lolos (22 pemeriksaan rupiah + 8 pemeriksaan Warna Beda + seluruh game
+  ter-render), `npx tsc --noEmit` bersih, `npm run build` sukses.
+- Diuji lewat CDP DOM/JS tanpa screenshot: chart punya grid, candle hijau/merah, dan
+  garis harga biru; Flappy mulai dari kurs ±Rp 18.400, kurs naik ke Rp 19.100+ saat
+  burung terbang, hasil menyimpan nilai tukar tertinggi, dan main lagi mengulang
+  dari kurs awal. Warna Beda: level 1→4 lewat tiga jawaban benar, klik salah mengakhiri sesi,
+  `warnabeda-best` menyimpan level 4, dan main lagi kembali ke level 1. Tanpa error
+  konsol.

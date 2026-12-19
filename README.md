@@ -11,7 +11,7 @@ The UI is in Bahasa Indonesia. Built with Next.js 16, React 19, and Tailwind CSS
   - **Work days only** — counts only working hours (Mon–Fri, 07:30–16:00), skips national holidays and *cuti bersama*, and freezes outside working hours.
 - **Quotes** that change with the time of day (morning, work, lunch break, after work, day off) and the day of the week.
 - **Anonymous bubble chat** — messages float up the screen for every visitor online at that moment, then vanish after 5 seconds. No accounts, no database, no history.
-- **Games**: Furdle (an Indonesian Wordle with 4–6 letter words), 2048, Blue Puzzle, Block Blast (drag & drop, combos), and Minesweeper (3 levels, chording, long-press to flag on touch screens).
+- **Games**: Furdle (an Indonesian Wordle with 4–6 letter words), 2048, Blue Puzzle, Block Blast (drag & drop, combos), Minesweeper (3 levels, chording, long-press to flag on touch screens), Cryptarithm (letters-to-digits sums), Flappy Rupiah (fly the USD/IDR chart — the rate starts at 18,400 and climbs as the marker goes up), a ten-plate Ishihara-style colour blindness test, and Warna Beda (spot the odd colour among nine squares, with the difference shrinking each level).
 - **Confetti** when the workday ends (once per day per device) and when the internship is over.
 - **Link previews** with an image and description when shared on WhatsApp, Telegram, X, and others.
 - **Search & AI discoverability**: `robots.txt`, `sitemap.xml`, schema.org JSON-LD (`WebSite` + `WebApplication`), a text summary in the static HTML for crawlers that don't run JavaScript, and [`/llms.txt`](https://llmstxt.org) for AI agents.

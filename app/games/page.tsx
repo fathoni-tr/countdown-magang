@@ -6,7 +6,7 @@ import { GAME_LIST } from "@/lib/game-list";
 import { HEADING, SITE_NAME } from "@/lib/seo";
 
 const TITLE = `Semua Game — ${SITE_NAME}`;
-const DESCRIPTION = `${GAME_LIST.length} mini game gratis buat teman-teman magang, dibagi empat kategori: game kata (Furdle, Dordle sampai Sedecordle, SpellBee, Connect, Strands), game geografi (Worldle, Globle, Flagle, Townle), matematika & logika (Sudoku, 2048, Numberle), dan lainnya (Block Blast, Minesweeper, Solitaire). Lengkap dengan papan peringkat.`;
+const DESCRIPTION = `${GAME_LIST.length} mini game gratis buat teman-teman magang, dibagi empat kategori: game kata (Furdle, Dordle sampai Sedecordle, SpellBee, Connect, Strands), game geografi (Worldle, Globle, Flagle, Townle), matematika & logika (Sudoku, 2048, Numberle, Cryptarithm), dan lainnya (Block Blast, Minesweeper, Solitaire, Flappy Rupiah bertema chart USD/IDR, Tes Buta Warna, Warna Beda). Lengkap dengan papan peringkat.`;
 
 export const metadata: Metadata = {
   title: TITLE,

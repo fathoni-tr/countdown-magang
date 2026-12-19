@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { GAMES, NAME_RE, isGame, type Entry } from "@/lib/leaderboard";
+import { formatRupiah } from "@/lib/money";
 import { NAME_EVENT, SCORE_EVENT, getName, randomName, setName } from "@/lib/player";
 
 const subscribe = (cb: () => void) => {
@@ -119,7 +120,7 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
                 {i + 1}. {e.name}
               </span>
               <span className="text-right tabular-nums">
-                {e.score} {GAMES[game].unit}
+                {GAMES[game].unit === "rupiah" ? formatRupiah(e.score) : `${e.score} ${GAMES[game].unit}`}
                 {spec && e.best != null && (
                   <span className="ml-1.5 text-[var(--dim)]">
                     · {spec.word} {spec.unit === "detik" ? clock(e.best) : `${e.best} ${spec.unit}`}
