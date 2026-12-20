@@ -1,5 +1,5 @@
 // Cek terkecil untuk batas chat: panjang, filter kata, rate limit, pub/sub.
-// Jalankan: npx tsx test-chat.ts
+// Jalankan: npx tsx tests/test-chat.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
@@ -12,10 +12,10 @@ import {
   rateLimit,
   streamCount,
   subscribe,
-} from "./lib/chat/bus";
-import { validate } from "./lib/chat/moderation";
-import { MAX_LEN } from "./lib/chat/protocol";
-import { GET, POST } from "./app/api/chat/route";
+} from "../lib/chat/bus";
+import { validate } from "../lib/chat/moderation";
+import { MAX_LEN } from "../lib/chat/protocol";
+import { GET, POST } from "../app/api/chat/route";
 
 // --- validate -------------------------------------------------------------
 assert.deepEqual(validate("  halo   dunia  "), { ok: true, text: "halo dunia" });

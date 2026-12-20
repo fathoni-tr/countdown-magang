@@ -1,5 +1,12 @@
 # Task — Intern Countdown
 
+> **Catatan struktur terbaru:** seluruh self-check sudah dipindahkan ke satu folder,
+> `tests/` (`tests/test-*.ts` dan `tests/test-render.tsx`, total 31 berkas).
+> `npm test` menjalankan semuanya dari root repo; nama berkas di catatan tahap
+> bawah sudah disesuaikan dengan lokasi baru. Impor di dalam tes memakai `../lib/`
+> atau `../app/`, dan beberapa tes membaca berkas proyek (`next.config.ts`,
+> `app/globals.css`, `lib/quotes.ts`) sehingga harus dijalankan dari root.
+
 ## Tahap 1 — Yang sudah dikerjakan
 
 Next.js 16 (App Router) + React 19 + Tailwind 4, halaman tunggal `force-static`,
@@ -35,7 +42,7 @@ deploy di Vercel.
 - `public/sw.js` — service worker **network-first**, `skipWaiting` + `claim`,
   reload sekali otomatis untuk pengunjung lama supaya tidak kena versi basi.
 - `@vercel/analytics` terpasang di `app/layout.tsx`.
-- `test-schedule.ts` (`npm test`, via tsx) — cek hitungan jadwal, libur, dan pemilihan slot.
+- `tests/test-schedule.ts` (`npm test`, via tsx) — cek hitungan jadwal, libur, dan pemilihan slot.
 
 ---
 
@@ -79,7 +86,7 @@ mendengarkan, pesan hilang begitu saja — itu memang perilaku yang diinginkan.
 | `app/globals.css` | ubah | Keyframes `bubble-rise` + `bubble-wiggle`. |
 | `app/page.tsx` | ubah | Pasang `<ChatBubbles />`. Halaman tetap `force-static`; komponennya client-side. |
 | `public/sw.js` | ubah | Lewatkan `/api/`. Service worker lama meng-clone tiap respons GET untuk cache — pada stream SSE yang tidak pernah selesai itu menahan buffer selamanya, dan fallback offline-nya mengirim HTML ke `EventSource`. Cache dinaikkan ke `v3`. |
-| `test-chat.ts` | baru | Self-check: batas panjang, filter kata (termasuk `4nj1ng` / `anjjjiiing`), positif palsu (`cokelat`, `asuransi`), jendela rate limit, pub/sub + unsubscribe. |
+| `tests/test-chat.ts` | baru | Self-check: batas panjang, filter kata (termasuk `4nj1ng` / `anjjjiiing`), positif palsu (`cokelat`, `asuransi`), jendela rate limit, pub/sub + unsubscribe. |
 
 ### Animasi gelembung
 CSS murni, tanpa library animasi. Dua lapis elemen supaya transform-nya tidak
@@ -141,7 +148,7 @@ ditimpa animasi.
   Alasan tiap penolakan ditulis ulang sebagai komentar di `lib/chat/moderation.ts`
   supaya tidak ada yang menambahkannya kembali tanpa sadar.
 
-  Uji jaring pengaman di `test-chat.ts`: kata & singkatan wajar → 0 tersaring
+  Uji jaring pengaman di `tests/test-chat.ts`: kata & singkatan wajar → 0 tersaring
   keliru; seluruh hinaan yang terdaftar → 0 lolos; 424 kalimat asli dari
   `lib/quotes.ts` → 0 positif palsu. Korpus itu dibaca ulang tiap `npm test`,
   jadi menambah kata ke daftar langsung ketahuan kalau menabrak kalimat wajar.
@@ -207,8 +214,8 @@ mini game baru di `/games`, semuanya memakai bahasa visual rupiah.
 | `components/games/Ishihara.tsx` | baru | 10 pelat per ronde, 4 pilihan, umpan balik, total perangkat, layar hasil. |
 | `components/games/Cryptarithm.tsx` | baru | Persamaan bersusun, papan angka, papan tik, 2 petunjuk, validasi, layar menang. |
 | `components/games/FlappyRupiah.tsx` | baru | Kanvas `requestAnimationFrame`, tumpukan uang sebagai gerbang, lembaran rupiah, HUD saldo. |
-| `test-rupiah.ts` | baru | 18 pemeriksaan: format rupiah, pelat, solver, fisika, hadiah, autopilot. |
-| `lib/game-list.ts`, `lib/leaderboard.ts`, `components/games/GameDock.tsx`, `components/games/GameArt.tsx`, `components/games/Leaderboard.tsx`, `test-render.tsx`, `package.json`, `README.md`, `app/games/page.tsx`, `lib/seo.ts` | ubah | Daftar game, peta komponen, ilustrasi SVG, satuan skor, tes render, dokumentasi. |
+| `tests/test-rupiah.ts` | baru | 18 pemeriksaan: format rupiah, pelat, solver, fisika, hadiah, autopilot. |
+| `lib/game-list.ts`, `lib/leaderboard.ts`, `components/games/GameDock.tsx`, `components/games/GameArt.tsx`, `components/games/Leaderboard.tsx`, `tests/test-render.tsx`, `package.json`, `README.md`, `app/games/page.tsx`, `lib/seo.ts` | ubah | Daftar game, peta komponen, ilustrasi SVG, satuan skor, tes render, dokumentasi. |
 
 ### Tes Buta Warna
 - Sepuluh pelat per ronde; tiap pelat menyembunyikan satu angka dari dua warna yang
@@ -287,7 +294,7 @@ mini game baru di `/games`, semuanya memakai bahasa visual rupiah.
 |---|---|---|
 | `lib/kotakwarna.ts` | baru | Papan 3×3, satu kotak beda, selisih hue/lightness menyusut per level, deterministik per seed. |
 | `components/games/WarnaBeda.tsx` | baru | Papan kotak, level naik tiap jawaban benar, salah = sesi selesai, best disimpan, skor dilaporkan. |
-| `test-kotakwarna.ts` | baru | 8 pemeriksaan: jumlah kotak, satu beda, selisih menurun, batas minimum, determinisme, format warna, posisi acak. |
+| `tests/test-kotakwarna.ts` | baru | 8 pemeriksaan: jumlah kotak, satu beda, selisih menurun, batas minimum, determinisme, format warna, posisi acak. |
 - Level 1 selisihnya 30° hue dan 10 poin lightness; tiap level dikali 0,94, lalu
   mentok di 2° hue dan 0,7 lightness (level 99). Posisi kotak beda diacak.
 - Skor = level yang dicapai, disimpan di `warnabeda-best`, masuk papan peringkat

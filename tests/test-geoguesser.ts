@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { byCode } from "./lib/geo/countries";
-import { haversineKm } from "./lib/geo/map";
+import { byCode } from "../lib/geo/countries";
+import { haversineKm } from "../lib/geo/map";
 import {
   MAX_ROUND_POINTS,
   MAX_TOTAL,
@@ -14,7 +14,7 @@ import {
   scoreGuess,
   shuffle,
   totalPoints,
-} from "./lib/geoguesser";
+} from "../lib/geoguesser";
 
 // ---------- data tempat ----------
 assert.ok(PLACES.length >= 40, `jumlah tempat ${PLACES.length}`);

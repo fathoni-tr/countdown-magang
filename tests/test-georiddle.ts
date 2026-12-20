@@ -12,7 +12,7 @@ import {
   solveRiddle,
   validAnswer,
   type Riddle,
-} from "./lib/georiddle";
+} from "../lib/georiddle";
 
 /** PRNG deterministik supaya tes bisa diulang persis. */
 const mulberry32 = (a: number) => () => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { geoArea, geoMercator, geoPath } from "d3-geo";
 import type { Topology } from "topojson-specification";
-import { byCode } from "./lib/geo/countries";
+import { byCode } from "../lib/geo/countries";
 import {
   bearingDeg,
   buildWorld,
@@ -13,8 +13,8 @@ import {
   normalizeName,
   playable,
   proximity,
-} from "./lib/geo/map";
-import { WORLDLE_MIN_AREA, MAX_GUESSES, rowFor } from "./lib/worldle";
+} from "../lib/geo/map";
+import { WORLDLE_MIN_AREA, MAX_GUESSES, rowFor } from "../lib/worldle";
 
 const topo = JSON.parse(readFileSync("node_modules/world-atlas/countries-50m.json", "utf8")) as Topology;
 const world = buildWorld(topo);

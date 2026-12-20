@@ -1,5 +1,5 @@
 // Logika murni Klondike Solitaire (tanpa React) supaya bisa diuji di
-// test-solitaire.ts. Papan selalu diganti utuh (immutable): undo cukup
+// tests/test-solitaire.ts. Papan selalu diganti utuh (immutable): undo cukup
 // menyimpan Game lama, dan React tinggal membandingkan referensi.
 //
 // Aturan yang dipakai:

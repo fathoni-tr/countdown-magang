@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { byCode } from "./lib/geo/countries";
-import { MAX_GUESSES, TILES, isOver, isWon, newFlagle, parseFlagle, revealed, shuffle, type FlagleState } from "./lib/flagle";
+import { byCode } from "../lib/geo/countries";
+import { MAX_GUESSES, TILES, isOver, isWon, newFlagle, parseFlagle, revealed, shuffle, type FlagleState } from "../lib/flagle";
 
 const mulberry32 = (a: number) => () => {
   a |= 0;

@@ -1,11 +1,11 @@
-// Self-check logika jadwal. Jalankan: npx tsx test-schedule.ts
+// Self-check logika jadwal. Jalankan: npx tsx tests/test-schedule.ts
 // Tanpa framework. Gagal = throw.
 import assert from "node:assert/strict";
-import { SLOTS, nextQuoteIndex, quoteAt, quoteCount, quoteMood, slotOf } from "./lib/quotes";
-import { CONFIG, END_TARGET } from "./lib/config";
-import { getSessionStatus, isWorkday, nextSessionStart, workRemainingMs } from "./lib/schedule";
-import { atTime, parts, ymd } from "./lib/time";
-import { loadHolidays, type Holiday } from "./lib/holidays";
+import { SLOTS, nextQuoteIndex, quoteAt, quoteCount, quoteMood, slotOf } from "../lib/quotes";
+import { CONFIG, END_TARGET } from "../lib/config";
+import { getSessionStatus, isWorkday, nextSessionStart, workRemainingMs } from "../lib/schedule";
+import { atTime, parts, ymd } from "../lib/time";
+import { loadHolidays, type Holiday } from "../lib/holidays";
 
 const HOLIDAYS: Holiday[] = [
   { date: "2026-09-07", name: "Libur Uji", type: "nasional" }, // Senin

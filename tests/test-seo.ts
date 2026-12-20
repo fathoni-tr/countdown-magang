@@ -1,10 +1,10 @@
 // Cek kecil untuk teks SEO dan warna tema yang dibangun dari config.
-// Jalankan: npx tsx test-seo.ts
+// Jalankan: npx tsx tests/test-seo.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { END_TARGET } from "./lib/config";
-import { TARGET_LONG, TARGET_SHORT } from "./lib/seo";
-import { PALETTE } from "./lib/theme";
+import { END_TARGET } from "../lib/config";
+import { TARGET_LONG, TARGET_SHORT } from "../lib/seo";
+import { PALETTE } from "../lib/theme";
 
 // Formatter buatan sendiri (lib/time) harus sama dengan format baku id-ID.
 const intl = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("id-ID", o).format(END_TARGET);

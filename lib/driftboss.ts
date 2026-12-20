@@ -8,7 +8,7 @@
 // dari titik masuk ke titik keluar (keduanya di garis tengah) lalu DIPERBESAR
 // W/2 di keempat sisi. Dua segmen berurutan selalu berbagi persegi W×W yang
 // sama di titik sudutnya -- itulah yang membuat sambungannya rapat tanpa celah
-// (lihat test-driftboss.ts). Panjang busur belok R = SPEED / TURN_RATE dibuat
+// (lihat tests/test-driftboss.ts). Panjang busur belok R = SPEED / TURN_RATE dibuat
 // lebih kecil dari W supaya busur 90° tetap muat di dalam siku jalan.
 
 export type Vec = { x: number; z: number };

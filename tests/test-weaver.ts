@@ -1,7 +1,7 @@
-﻿// Self-check Weaver. Jalankan: npx tsx test-weaver.ts
+﻿// Self-check Weaver. Jalankan: npx tsx tests/test-weaver.ts
 import assert from "node:assert/strict";
-import { bfs, checkStep, makePair, shortestPath, weaverGraph, isStep } from "./lib/weaver";
-import { WORDS } from "./lib/words";
+import { bfs, checkStep, makePair, shortestPath, weaverGraph, isStep } from "../lib/weaver";
+import { WORDS } from "../lib/words";
 
 const g = weaverGraph();
 assert.equal(g.words.size, new Set(WORDS[4]).size);

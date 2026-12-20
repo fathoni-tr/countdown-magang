@@ -1,6 +1,6 @@
-// Self-check Numberle. Jalankan: npx tsx test-numberle.ts
+// Self-check Numberle. Jalankan: npx tsx tests/test-numberle.ts
 import assert from "node:assert/strict";
-import { LEN, checkEquation, evalLeft, makeTarget, scoreGuess } from "./lib/numberle";
+import { LEN, checkEquation, evalLeft, makeTarget, scoreGuess } from "../lib/numberle";
 
 assert.equal(checkEquation("12+34=46"), "ok");
 assert.equal(checkEquation("2*3+4=10"), "ok");

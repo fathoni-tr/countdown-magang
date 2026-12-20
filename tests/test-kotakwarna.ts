@@ -1,4 +1,4 @@
-// Self-check game Warna Beda (sembilan kotak). Jalankan: npx tsx test-kotakwarna.ts
+// Self-check game Warna Beda (sembilan kotak). Jalankan: npx tsx tests/test-kotakwarna.ts
 // Tanpa framework. Gagal = throw.
 import assert from "node:assert/strict";
 import {
@@ -8,7 +8,7 @@ import {
   MIN_LIGHT_DELTA,
   levelDelta,
   makeKotak,
-} from "./lib/kotakwarna";
+} from "../lib/kotakwarna";
 
 let n = 0;
 function check(name: string, fn: () => void) {

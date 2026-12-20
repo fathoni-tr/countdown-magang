@@ -24,7 +24,7 @@ import {
   speedAt,
   type Gift,
   type Obstacle,
-} from "./lib/snowrider";
+} from "../lib/snowrider";
 
 /* ---------- kecepatan ---------- */
 

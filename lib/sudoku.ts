@@ -1,4 +1,4 @@
-// Logika Sudoku murni (tanpa React) supaya bisa diuji di test-games.ts.
+// Logika Sudoku murni (tanpa React) supaya bisa diuji di tests/test-games.ts.
 
 export type Board = number[]; // 81 sel, 0 = kosong
 export type Difficulty = "mudah" | "sedang" | "sulit";

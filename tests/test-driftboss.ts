@@ -1,4 +1,4 @@
-// Self-check Drift Boss. Jalankan: npx tsx test-driftboss.ts
+// Self-check Drift Boss. Jalankan: npx tsx tests/test-driftboss.ts
 import assert from "node:assert/strict";
 import {
   COIN_POINTS,
@@ -20,7 +20,7 @@ import {
   type Rect,
   type Segment,
   type Vec,
-} from "./lib/driftboss";
+} from "../lib/driftboss";
 
 const inside = (r: Rect, p: Vec) =>
   p.x >= r.x0 && p.x <= r.x1 && p.z >= r.z0 && p.z <= r.z1;

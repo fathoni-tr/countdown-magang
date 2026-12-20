@@ -1,6 +1,6 @@
-// Self-check Mothshot. Jalankan: npx tsx test-mothshot.ts
+// Self-check Mothshot. Jalankan: npx tsx tests/test-mothshot.ts
 import assert from "node:assert/strict";
-import { BANDS, FACTS, judge, parseGuess, pickFact, roundPoints } from "./lib/mothshot";
+import { BANDS, FACTS, judge, parseGuess, pickFact, roundPoints } from "../lib/mothshot";
 
 assert.ok(FACTS.length >= 60, `bank soal >= 60 (sekarang ${FACTS.length})`);
 assert.equal(new Set(FACTS.map((f) => f.q)).size, FACTS.length, "soal tidak dobel");

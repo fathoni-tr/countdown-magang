@@ -36,7 +36,7 @@ The site runs at <http://localhost:3000>.
 2. Make your change. Keep each pull request focused on one thing.
 3. Check it before you push:
    ```bash
-   npm test         # must pass
+   npm test         # must pass (run from the repo root)
    npx tsc --noEmit # no type errors
    npm run lint     # don't add new warnings or errors
    npm run build    # must succeed
@@ -50,14 +50,14 @@ The site runs at <http://localhost:3000>.
 - [ ] `npm test` and `npm run build` pass
 - [ ] Works on mobile and desktop, in both light and dark themes
 - [ ] Screenshot or short clip included for visual changes
-- [ ] New game logic has tests in `test-games.ts`
+- [ ] New game logic has tests in `tests/` (add a new `tests/test-<topic>.ts` and list it in the `test` script in `package.json`)
 
 ## Code guidelines
 
 - **Follow the existing style.** Code comments and UI text are in **Bahasa Indonesia**; please keep it that way so the project reads consistently.
 - **Keep logic separate from UI.** Game rules go in `lib/games.ts` as pure functions with no React, so they can be tested. Components in `components/games/` only handle display and input.
-- **Add a test for new logic.** Tests are plain TypeScript files using `node:assert` — no framework. Look at `test-games.ts` for the pattern.
-- **Prefer no new dependencies.** The site is intentionally small (7 runtime packages). If you think a library is needed, explain why in the issue first.
+- **Add a test for new logic.** Tests live in `tests/` and are plain TypeScript files using `node:assert` — no framework. Look at `tests/test-games.ts` for the pattern; a few checks read project files, so `npm test` must run from the repo root.
+- **Prefer no new dependencies.** The site is intentionally small (10 runtime packages). If you think a library is needed, explain why in the issue first.
 - **Use the theme variables** (`--fg`, `--bg`, `--card`, `--accent`, `--line`, `--dim`, and `--bb-1` … `--bb-6`) instead of hard-coded colours, so both themes keep working.
 - **Accessibility matters.** Buttons need labels, everything should be usable by keyboard, and touch targets should be comfortably large.
 - **Dates and working hours** belong in `lib/config.ts`, not scattered across components.

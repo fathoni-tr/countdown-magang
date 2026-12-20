@@ -1,6 +1,6 @@
-// Self-check data & logika Phrazle. Jalankan: npx tsx test-phrazle.ts
+// Self-check data & logika Phrazle. Jalankan: npx tsx tests/test-phrazle.ts
 import assert from "node:assert/strict";
-import { PHRASES, isSolved, lettersOf, lettersOnly, pickHintLetter, pickHintPos, scorePhrase, wordLengths, wrongOf } from "./lib/phrazle";
+import { PHRASES, isSolved, lettersOf, lettersOnly, pickHintLetter, pickHintPos, scorePhrase, wordLengths, wrongOf } from "../lib/phrazle";
 
 assert.ok(PHRASES.length >= 60, "minimal 60 frasa");
 const seen = new Set<string>();
