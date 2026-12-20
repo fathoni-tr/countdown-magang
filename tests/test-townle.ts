@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { byCode } from "./lib/geo/countries";
-import { CITIES } from "./lib/geo/cities";
-import { direction8, haversineKm, normalizeName } from "./lib/geo/map";
+import { byCode } from "../lib/geo/countries";
+import { CITIES } from "../lib/geo/cities";
+import { direction8, haversineKm, normalizeName } from "../lib/geo/map";
 import {
   HINT_AFTER,
   MAX_GUESSES,
@@ -15,7 +15,7 @@ import {
   pickCity,
   popHint,
   searchCities,
-} from "./lib/townle";
+} from "../lib/townle";
 
 // ---------- bank kota ----------
 assert.ok(CITIES.length >= 150, `jumlah kota ${CITIES.length}`);

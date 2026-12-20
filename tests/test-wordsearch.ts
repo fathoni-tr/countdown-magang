@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { LEVELS, SIZE, lineCells, makeBoard, matchWord, occurrences, type Difficulty } from "./lib/wordsearch";
+import { LEVELS, SIZE, lineCells, makeBoard, matchWord, occurrences, type Difficulty } from "../lib/wordsearch";
 
 // Garis lurus.
 assert.deepEqual(lineCells(0, 3), [0, 1, 2, 3]);

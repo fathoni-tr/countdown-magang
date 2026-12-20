@@ -3,7 +3,7 @@
 // warnanya menyusut, jadi makin lama makin mendekati warna yang sama.
 //
 // Semua fungsi di sini murni (tanpa React) supaya sulitnya level bisa diuji
-// tanpa membuka browser. Lihat test-kotakwarna.ts.
+// tanpa membuka browser. Lihat tests/test-kotakwarna.ts.
 import { rng } from "./rng";
 
 export const CELLS = 9;

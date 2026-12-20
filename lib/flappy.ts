@@ -8,7 +8,7 @@
 // digambar di ukuran apa pun tanpa mengubah fisika.
 //
 // Fungsi di sini murni dan bisa disimulasikan tanpa browser (lihat
-// test-flappy.ts, termasuk autopilot yang membuktikan gamenya bisa dimainkan).
+// tests/test-rupiah.ts, termasuk autopilot yang membuktikan gamenya bisa dimainkan).
 import { rng } from "./rng";
 
 export const WORLD_W = 100;

@@ -1,5 +1,5 @@
 // Logika murni Snow Rider: jadwal rintangan, tabrakan, kecepatan, dan skor.
-// Tanpa React/localStorage sama sekali supaya bisa diuji di test-snowrider.ts.
+// Tanpa React/localStorage sama sekali supaya bisa diuji di tests/test-snowrider.ts.
 //
 // Ruang dunia yang dipakai: jalan selebar 2 satuan (x dari -1 sampai 1), dan
 // `dist` = jarak (meter) yang masih harus ditempuh sampai rintangan itu
@@ -8,7 +8,7 @@
 // Jaminan utama generator: tiap baris rintangan menyisakan satu koridor kosong
 // selebar MIN_GAP, dan koridornya hanya bergeser GAP_DRIFT per baris. Jadi
 // selalu ada celah yang bisa dilewati, dan celahnya selalu terjangkau dengan
-// kecepatan belok STEER_SPEED (lihat test-snowrider.ts).
+// kecepatan belok STEER_SPEED (lihat tests/test-snowrider.ts).
 
 export const ROAD_HALF = 1;
 /** Setengah lebar kereta untuk uji tabrakan. */

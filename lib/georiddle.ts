@@ -175,7 +175,7 @@ const pickId = (group: Group, rand: () => number): string => {
   return options[i].id;
 };
 
-/** Cadangan kalau pengacakan gagal terus (harus tetap sah; diuji di test-georiddle.ts). */
+/** Cadangan kalau pengacakan gagal terus (harus tetap sah; diuji di tests/test-georiddle.ts). */
 const FALLBACKS: Riddle[] = [
   { rows: ["region-eropa", "land", "size-small"], cols: ["name-m", "capital-a", "hemi-utara"] },
   { rows: ["region-amerika", "coast", "size-small"], cols: ["name-a", "capital-s", "hemi-selatan"] },

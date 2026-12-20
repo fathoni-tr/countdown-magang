@@ -133,7 +133,7 @@ export const rarity = (pts: number): "Langka" | "Umum" => (pts >= 20 ? "Langka" 
 export type Prompt = { id: string; text: string; seeds: Record<string, number> };
 
 // "jawaban:jumlah|jawaban:jumlah" -> Record. Dibuat ringkas supaya data mudah ditulis tangan.
-/** Jawaban ganda hasil normalisasi saat parse (harus kosong; dicek test-krillion.ts). */
+/** Jawaban ganda hasil normalisasi saat parse (harus kosong; dicek tests/test-krillion.ts). */
 export const SEED_DUPES: string[] = [];
 const parse = (s: string): Record<string, number> => {
   const out: Record<string, number> = {};
@@ -215,7 +215,7 @@ export const PROMPTS: Prompt[] = [
 
 type Extra = { extra: string; aliases: string };
 
-/** Alias yang tidak sah (target tidak ada / bentrok dengan jawaban). Harus kosong; dicek test-krillion.ts. */
+/** Alias yang tidak sah (target tidak ada / bentrok dengan jawaban). Harus kosong; dicek tests/test-krillion.ts. */
 export const ALIAS_ERRORS: string[] = [];
 
 const sources: Record<string, Extra>[] = [EXTRA_1, EXTRA_2, EXTRA_3, FIX_1, FIX_2, FIX_3, FIX_4];

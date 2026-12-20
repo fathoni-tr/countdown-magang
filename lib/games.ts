@@ -1,5 +1,5 @@
 // Logika murni untuk game di GameDock. Dipisah dari komponen supaya bisa
-// diuji tanpa React (lihat test-games.ts).
+// diuji tanpa React (lihat tests/test-games.ts).
 
 /* ---------- 2048 ---------- */
 

@@ -1,6 +1,6 @@
-﻿// Self-check Waffle. Jalankan: npx tsx test-waffle.ts
+﻿// Self-check Waffle. Jalankan: npx tsx tests/test-waffle.ts
 import assert from "node:assert/strict";
-import { isHole, isSolved, isValid, makePuzzle, makeSolution, marks, MAX_SCRAMBLE, MAX_SWAPS, playable } from "./lib/waffle";
+import { isHole, isSolved, isValid, makePuzzle, makeSolution, marks, MAX_SCRAMBLE, MAX_SWAPS, playable } from "../lib/waffle";
 
 for (let i = 0; i < 50; i++) {
   const sol = makeSolution();

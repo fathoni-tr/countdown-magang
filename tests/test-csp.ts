@@ -3,8 +3,8 @@
 // foto GeoGuesser diblokir browser tanpa pesan yang jelas di layar.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PLACES } from "./lib/geoguesser";
-import { flagUrl } from "./lib/geo/guess";
+import { PLACES } from "../lib/geoguesser";
+import { flagUrl } from "../lib/geo/guess";
 
 const cfg = readFileSync("next.config.ts", "utf8");
 const line = cfg.split("\n").find((l) => l.includes('"img-src '));

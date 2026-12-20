@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { Topology } from "topojson-specification";
-import { COUNTRIES } from "./lib/geo/countries";
-import { borderDistanceKm, buildWorld, heatColor, playable, searchCountries } from "./lib/geo/map";
-import { GLOBLE_MIN_AREA, addGuess, kmLabel } from "./lib/globle";
+import { COUNTRIES } from "../lib/geo/countries";
+import { borderDistanceKm, buildWorld, heatColor, playable, searchCountries } from "../lib/geo/map";
+import { GLOBLE_MIN_AREA, addGuess, kmLabel } from "../lib/globle";
 
 const topo = JSON.parse(readFileSync("node_modules/world-atlas/countries-50m.json", "utf8")) as Topology;
 const world = buildWorld(topo);

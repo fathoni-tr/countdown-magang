@@ -1,7 +1,7 @@
-﻿// Self-check Squares. Jalankan: npx tsx test-squares.ts
+﻿// Self-check Squares. Jalankan: npx tsx tests/test-squares.ts
 import assert from "node:assert/strict";
-import { CELLS, isAdjacent, makeBoard, neighbors, solve, validPath } from "./lib/squares";
-import { WORDS } from "./lib/words";
+import { CELLS, isAdjacent, makeBoard, neighbors, solve, validPath } from "../lib/squares";
+import { WORDS } from "../lib/words";
 
 assert.equal(neighbors(0).length, 3);
 assert.equal(neighbors(5).length, 8);

@@ -1,7 +1,7 @@
-// Self-check logika Unwordle. Jalankan: npx tsx test-unwordle.ts
+// Self-check logika Unwordle. Jalankan: npx tsx tests/test-unwordle.ts
 import assert from "node:assert/strict";
-import { scoreGuess } from "./lib/games";
-import { LEN, PATTERN_ROWS, checkGuess, fmtTime, isWord, makePuzzle, samePattern } from "./lib/unwordle";
+import { scoreGuess } from "../lib/games";
+import { LEN, PATTERN_ROWS, checkGuess, fmtTime, isWord, makePuzzle, samePattern } from "../lib/unwordle";
 
 // RNG deterministik supaya kegagalan bisa diulang.
 let seed = 42;

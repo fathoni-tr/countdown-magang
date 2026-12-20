@@ -19,7 +19,7 @@ import {
   type Game,
   type Loc,
   type Suit,
-} from "./lib/solitaire";
+} from "../lib/solitaire";
 
 let seq = 1000;
 const card = (suit: Suit, rank: number, up = true): Card => ({ id: ++seq, suit, rank, up });

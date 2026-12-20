@@ -1,4 +1,4 @@
-// Jalankan: npx tsx test-krillion.ts
+// Jalankan: npx tsx tests/test-krillion.ts
 import assert from "node:assert/strict";
 import {
   DEPTH_FACTS,
@@ -21,8 +21,8 @@ import {
   TIERS,
   tierOf,
   validKey,
-} from "./lib/krillion";
-import { _resetMemory, submit, top } from "./lib/krillion-store";
+} from "../lib/krillion";
+import { _resetMemory, submit, top } from "../lib/krillion-store";
 
 // normalisasi
 assert.equal(normalize("  Kucing  "), "kucing");

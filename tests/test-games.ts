@@ -1,4 +1,4 @@
-// Self-check logika game (2048 + Furdle). Jalankan: npx tsx test-games.ts
+// Self-check logika game (2048 + Furdle). Jalankan: npx tsx tests/test-games.ts
 // Tanpa framework. Gagal = throw.
 import assert from "node:assert/strict";
 import {
@@ -19,10 +19,10 @@ import {
   slide,
   toGrid,
   type Tile,
-} from "./lib/games";
-import { ANSWERS, LENGTHS, WORDS } from "./lib/words";
-import { conflicts, countSolutions, isSolved, makePuzzle, solve } from "./lib/sudoku";
-import { hiveWords, makeHive } from "./lib/spellbee";
+} from "../lib/games";
+import { ANSWERS, LENGTHS, WORDS } from "../lib/words";
+import { conflicts, countSolutions, isSolved, makePuzzle, solve } from "../lib/sudoku";
+import { hiveWords, makeHive } from "../lib/spellbee";
 
 // Sudoku: soal bersolusi tunggal, solusi valid.
 {

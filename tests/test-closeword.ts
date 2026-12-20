@@ -1,6 +1,6 @@
-// Cek CloseWord. Jalankan: npx tsx test-closeword.ts
+// Cek CloseWord. Jalankan: npx tsx tests/test-closeword.ts
 import assert from "node:assert/strict";
-import { classify, hintWord, loadData, rankOf } from "./lib/closeword";
+import { classify, hintWord, loadData, rankOf } from "../lib/closeword";
 
 // Logika dengan data palsu
 const list = ["kucing", "anjing", "hewan"];

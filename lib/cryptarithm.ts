@@ -128,7 +128,7 @@ export const puzzleText = (p: Puzzle): string => `${p.words.join(" + ")} = ${p.r
 
 /**
  * Teka-teki bertema belanja & uang. Semuanya sudah diperiksa punya tepat satu
- * solusi oleh test-cryptarithm.ts; jangan menambah soal tanpa menjalankan tes.
+ * solusi oleh tests/test-rupiah.ts; jangan menambah soal tanpa menjalankan tes.
  */
 export const PUZZLES: readonly Puzzle[] = [
   { words: ["UANG", "UANG"], result: "HARGA" },

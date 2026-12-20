@@ -1,6 +1,6 @@
 # Intern Countdown
 
-A single-page countdown to the last day of an internship — **29 January 2027, 16:00** local time — with daily motivational quotes, an anonymous live chat, and a few small games to pass the time.
+A single-page countdown to the last day of an internship — **29 January 2027, 16:00** local time — with daily motivational quotes, an anonymous live chat, and **38 mini-game cards** across four categories, most of them with a leaderboard.
 
 The UI is in Bahasa Indonesia. Built with Next.js 16, React 19, and Tailwind CSS 4, and deployed on Vercel.
 
@@ -10,12 +10,36 @@ The UI is in Bahasa Indonesia. Built with Next.js 16, React 19, and Tailwind CSS
   - **All days** — the plain calendar time left until the target.
   - **Work days only** — counts only working hours (Mon–Fri, 07:30–16:00), skips national holidays and *cuti bersama*, and freezes outside working hours.
 - **Quotes** that change with the time of day (morning, work, lunch break, after work, day off) and the day of the week.
-- **Anonymous bubble chat** — messages float up the screen for every visitor online at that moment, then vanish after 5 seconds. No accounts, no database, no history.
-- **Games**: Furdle (an Indonesian Wordle with 4–6 letter words), 2048, Blue Puzzle, Block Blast (drag & drop, combos), Minesweeper (3 levels, chording, long-press to flag on touch screens), Cryptarithm (letters-to-digits sums), Flappy Rupiah (fly the USD/IDR chart — the rate starts at 18,400 and climbs as the marker goes up), a ten-plate Ishihara-style colour blindness test, and Warna Beda (spot the odd colour among nine squares, with the difference shrinking each level).
+- **Anonymous bubble chat** — messages float up the screen for every visitor online at that moment, then vanish after 5 seconds. No accounts, no chat history.
+- **Games** — 38 cards in four categories (word, geography, math/logic, other) on a dedicated `/games` page. Each card links back to the countdown page with the game open, so a game URL can be shared.
+- **Per-game leaderboards** — top 10 players per game, with a second ranking value for win/loss games (fewest guesses, fastest time, and so on). Krillion also keeps a shared answer pool.
 - **Confetti** when the workday ends (once per day per device) and when the internship is over.
 - **Link previews** with an image and description when shared on WhatsApp, Telegram, X, and others.
 - **Search & AI discoverability**: `robots.txt`, `sitemap.xml`, schema.org JSON-LD (`WebSite` + `WebApplication`), a text summary in the static HTML for crawlers that don't run JavaScript, and [`/llms.txt`](https://llmstxt.org) for AI agents.
+- **Security headers** (CSP, frame denial, MIME sniffing protection, permissions policy) applied to every route.
 - Light/dark theme, an installable PWA, and a mobile-friendly layout.
+
+## Games
+
+`/games` groups the same list that `lib/game-list.ts` uses for the game dock and the games page. A card opens `/?game=<id>`; a game can be closed again to return to the countdown.
+
+| Category | Cards |
+| --- | --- |
+| **Game Kata** (19) | Furdle, Dordle, Quordle, Octordle, Sedecordle, SpellBee, Connect, Squares, Combinations, Phrazle, Waffle, Crosswordle, Strands, Weaver, Word Search, Unwordle, Mothshot, CloseWord, Krillion |
+| **Game Geografi** (6) | Worldle, Globle, Flagle, Geo Riddle, Townle, GeoGuesser |
+| **Matematika & Logika** (6) | Cryptarithm, Numberle, Sudoku, 2048, Blue Puzzle, Minesweeper |
+| **Lainnya** (7) | Flappy Rupiah, Tes Buta Warna, Warna Beda, Solitaire, Snow Rider, Drift Boss, Block Blast |
+
+Multidle is one game with four cards: Dordle, Quordle, Octordle, and Sedecordle (mode is stored in the URL as `&mode=0..3`).
+
+Some games are more than they look:
+
+- **Flappy Rupiah** is a USD/IDR trading chart: flapping moves the exchange rate, and the score is the highest rate reached.
+- **Krillion** asks for the least-obvious answer to a prompt. Answers submitted by three or more players are automatically approved into the shared pool.
+- **Tes Buta Warna** is an Ishihara-style colour test, not a medical diagnosis.
+- **Warna Beda** shrinks the colour difference on every correct answer.
+
+Game logic lives in `lib/*.ts` as pure functions (no React, no browser APIs) and is covered by the test suite.
 
 ## Getting started
 
@@ -28,17 +52,36 @@ npm install
 npm run dev
 ```
 
-Then open <http://localhost:3000>.
+Then open <http://localhost:3000>; the games page is at <http://localhost:3000/games>.
 
-| Script          | What it does                                               |
-| --------------- | ---------------------------------------------------------- |
-| `npm run dev`   | Development server with hot reload                         |
-| `npm run build` | Production build                                           |
-| `npm start`     | Serve the production build                                 |
-| `npm test`      | Logic checks for the schedule, chat, and games (via `tsx`) |
-| `npm run lint`  | ESLint                                                     |
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Development server with hot reload |
+| `npm run build` | Production build |
+| `npm start` | Serve the production build |
+| `npm test` | All 31 logic checks in `tests/`, run with `tsx` |
+| `npm run lint` | ESLint |
+| `npx tsc --noEmit` | Type-check the whole project |
 
-No environment variables are required. Optional: `GOOGLE_SITE_VERIFICATION` — the code from Google Search Console's "HTML tag" method; when set, the `google-site-verification` meta tag is added at build time.
+`npm test` must run from the project root: some checks read project files such as `app/globals.css`, `next.config.ts`, and `lib/quotes.ts`. To run one check directly, for example `npx tsx tests/test-schedule.ts`.
+
+## Environment variables
+
+The countdown, quotes, chat, and all game logic need **no environment variables**. Two optional groups:
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `GOOGLE_SITE_VERIFICATION` | Optional | The code from Google Search Console's "HTML tag" method. When set, the `google-site-verification` meta tag is added at build time. |
+| `SUPABASE_URL` | Optional | Base URL of a Supabase project. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Optional | Server-only service role key used for the leaderboard and Krillion storage. Never expose it with a `NEXT_PUBLIC_` prefix. |
+
+Without the Supabase pair, leaderboards and Krillion answers live in server memory: they reset when the process restarts and are not shared between serverless instances. With them, set up the database once:
+
+1. In the Supabase SQL editor, run `supabase/schema.sql` (leaderboard) and `supabase/krillion.sql` (Krillion answers).
+2. For an existing leaderboard database created before the second ranking value existed, run `supabase/leaderboard-best.sql` as well. It is safe to run repeatedly.
+3. Add both variables to the deployment environment and redeploy.
+
+No table seed is needed for Krillion: the server inserts the built-in answers from `lib/krillion.ts` lazily on first use.
 
 ## Using it for your own internship
 
@@ -47,14 +90,19 @@ Every date and working hour lives in one file, [`lib/config.ts`](lib/config.ts):
 ```ts
 SITE_URL:   "https://countdown-magang.vercel.app",          // your deployed address
 END_TARGET: { y: 2027, m: 0, d: 29, hour: 16, minute: 0 }, // m is 0-based: 0 = January
+INTERNSHIP_START: null,                                     // optional start date for a progress bar
 WORK_START: { hour: 7, minute: 30 },
 WORK_END:   { hour: 16, minute: 0 },
+BREAK_START: { hour: 12, minute: 0 },                       // affects quote choice only
+BREAK_END:   { hour: 13, minute: 0 },
 WORK_DAYS:  [1, 2, 3, 4, 5],                                // 0 = Sunday
 ```
 
-Change the values and redeploy. The page title, the link-preview text, and the link-preview image are built from these values automatically. Also update:
+Change the values and redeploy. The page title, the link-preview text, the link-preview image, the manifest, the JSON-LD, and `/llms.txt` are built from these values automatically.
 
-- `ORG` (campus/company name, currently `ITPLN`), `BATCH` (cohort label in the heading, currently `2023`), `SITE_NAME`, and `REPO_URL` in [`lib/seo.ts`](lib/seo.ts) — they feed the page title, description, search keywords, JSON-LD, and `/llms.txt`.
+Also update:
+
+- `ORG` (campus/company name, currently `ITPLN`), `BATCH` (cohort label in the heading, currently `2023`), `SITE_NAME`, `SITE_URL`, and `REPO_URL` in [`lib/seo.ts`](lib/seo.ts) — they feed the page title, description, search keywords, JSON-LD, manifest, and `/llms.txt`.
 - the holiday lists in [`public/data/holidays-<year>.json`](public/data/) for every year your countdown covers. Each entry looks like:
 
   ```json
@@ -67,38 +115,60 @@ Change the values and redeploy. The page title, the link-preview text, and the l
 
 ```
 app/
-  page.tsx            Main page (static)
-  layout.tsx          Fonts, metadata, JSON-LD, analytics
-  manifest.ts         PWA manifest
-  opengraph-image.tsx Link-preview image (1200 × 630, built from config)
-  llms.txt/route.ts   Plain-text summary for AI agents
+  page.tsx             Main page (static): countdown, quotes, chat, game dock
+  layout.tsx           Fonts, metadata, JSON-LD, analytics
+  games/page.tsx       All games, grouped by category
+  manifest.ts          PWA manifest
+  opengraph-image.tsx  Link-preview image (1200 × 630, built from config)
+  llms.txt/route.ts    Plain-text summary for AI agents
   robots.ts, sitemap.ts
-  globals.css         Theme colours and all game styles
-  api/chat/route.ts   Chat endpoint: POST sends, GET streams (SSE)
+  globals.css          Theme colours and all game styles
+  api/chat/route.ts    Chat endpoint: POST sends, GET streams (SSE)
+  api/leaderboard/route.ts  Leaderboard top 10 and score submission
+  api/krillion/route.ts     Krillion prompts, shared answers, and ranking
 components/
-  Countdown.tsx       Flip clock and mode toggle
-  QuoteTicker.tsx     Rotating quotes
-  ChatBubbles.tsx     Chat input and floating bubbles
-  InfoBar.tsx         Time zone, clock, next holiday
-  Globe.tsx           Background globe
-  games/              One component per game + GameDock (switcher)
+  Countdown.tsx        Flip clock and mode toggle
+  QuoteTicker.tsx      Rotating quotes
+  ChatBubbles.tsx      Chat input and floating bubbles
+  InfoBar.tsx          Time zone, clock, next holiday, service worker
+  Globe.tsx            Background globe
+  games/               One component per game + GameDock, GamesGrid, GameArt, Leaderboard
+  magicui/             Theme toggle and text animation
 lib/
-  config.ts           Dates and working hours — the single source of truth
-  seo.ts              Title, description, keywords, JSON-LD (built from config)
-  theme.ts            Theme colours for metadata, manifest, and the preview image
-  schedule.ts         Time-left calculations
-  holidays.ts         Loads public/data/holidays-*.json
-  quotes.ts           Quote sets by mood and weekday
-  chat/protocol.ts    Chat contract shared by server and client (limits, error reasons)
-  chat/bus.ts         In-memory broadcast and rate limit
-  chat/moderation.ts  Message cleanup and word filter (server-only)
-  games.ts            Pure game logic (no React), covered by tests
-  words.ts            Furdle word lists
-assets/fonts/         Fonts for the preview image (OFL)
+  config.ts            Dates and working hours — the single source of truth
+  seo.ts               Title, description, keywords, JSON-LD (built from config)
+  theme.ts             Theme colours for metadata, manifest, and the preview image
+  schedule.ts          Time-left calculations
+  holidays.ts          Loads public/data/holidays-*.json
+  quotes.ts            Quote sets by mood and weekday
+  time.ts, storage.ts  Date formatting and safe localStorage
+  confetti.ts          End-of-workday confetti
+  chat/protocol.ts     Chat contract shared by server and client (limits, error reasons)
+  chat/bus.ts          In-memory broadcast and rate limit
+  chat/moderation.ts   Message cleanup and word filter (server-only)
+  leaderboard.ts       Leaderboard storage: Supabase or memory
+  krillion-store.ts    Krillion answer storage: Supabase or memory
+  game-list.ts         Game ids, names, categories, and links
+  games.ts             Shared game logic (2048, Furdle, Block Blast, Minesweeper)
+  <game>.ts            Pure logic for each remaining game
+  words.ts             Word lists for Furdle and other word games
+  closeword-data/      Generated CloseWord vocabulary and ranks
+  geo/                 Generated country/city data and map helpers
+  krillion-data/       Krillion prompt data
+assets/fonts/          Fonts for the preview image (OFL)
 public/
-  data/               Holiday lists
-  sw.js               Service worker (network-first)
-test-*.ts             Self-checks run by `npm test`
+  data/                Holiday lists
+  sw.js                Service worker (network-first; skips /api/)
+  icon-192.png, icon-512.png
+scripts/
+  closeword-build.mjs  Generates lib/closeword-data/
+  gen-geo.mjs          Generates lib/geo/countries.ts
+  krillion-sim.ts      Checks which typed answers Krillion does not know
+supabase/
+  schema.sql           Leaderboard table and submit_score RPC
+  leaderboard-best.sql Second ranking value migration
+  krillion.sql         Krillion answers table and RPC
+tests/                 31 self-checks run by npm test
 ```
 
 ## How the chat works
@@ -114,16 +184,35 @@ Limits:
 
 Because messages live in a single server process's memory, visitors only see each other when their requests reach the same instance. On serverless platforms (including Vercel) streams are also cut after the function's time limit and the client reconnects automatically. That is fine for a small, casual chat, but it is not a guaranteed-delivery system.
 
+## Leaderboards and Krillion
+
+`/api/leaderboard` returns the top 10 for `?game=<id>` and accepts `POST { game, name, score, best? }`. `best` is the optional tie-breaker for games that measure fewest guesses, fastest time, or similar. Scores are capped per game, names are 2–16 characters, and submission is rate-limited. There are no accounts: identity is just the name the player types, so scores are not trusted for prizes.
+
+`/api/krillion` serves a prompt's answers and accepts `POST { prompt, answer }`. Normalization maps spelling variants to a canonical answer, and an answer becomes part of the official pool after three submissions. Both endpoints use Supabase when the environment variables are set and an in-memory fallback otherwise.
+
+## Testing
+
+All checks live in [`tests/`](tests/) and run in one chain with `npm test`. They are plain TypeScript files using `node:assert` (no test framework) and cover:
+
+- countdown modes, holidays, quote slots, and SEO/theme values
+- chat length, word filter, rate limits, and pub/sub
+- pure game logic for every game, including deterministic solvers and generated boards
+- Krillion normalization, scoring, and in-memory storage
+- server rendering of every game component, and the CSP image allow-list
+
+The test suite is intentionally run from the repository root, because a few checks read project files to compare data against them.
+
 ## Deployment
 
-The project deploys to [Vercel](https://vercel.com) with no extra configuration: import the repository and deploy. The main page is pre-rendered as a static page; only `/api/chat` runs on the server.
+The project deploys to [Vercel](https://vercel.com) with no extra configuration: import the repository and deploy. The main page and `/games` are pre-rendered; `/api/*` runs on the server. If you want persistent leaderboards, add the Supabase variables described above.
 
 Any host that runs Next.js (`npm run build && npm start`) also works.
 
 ## Privacy
 
 - **Chat**: messages are not logged or saved. IP addresses are held in server memory only to enforce the rate limit — never written to disk or logs — and are gone whenever the server process restarts.
-- **Settings** (countdown mode, theme, game best scores) are stored in your browser's `localStorage` and never leave your device.
+- **Leaderboards and Krillion**: when Supabase is configured, the player's chosen display name and scores (or submitted Krillion answers) are stored in that database. Without Supabase they exist only in server memory. No email, account, or device identifier is collected.
+- **Settings** (countdown mode, theme, game best scores, player name) are stored in your browser's `localStorage` and never leave your device except when a score is submitted to the leaderboard.
 - **Analytics**: the site uses [Vercel Web Analytics](https://vercel.com/docs/analytics), which collects anonymous page-view data without cookies.
 
 ## Contributing
@@ -133,6 +222,8 @@ Bug reports, ideas, and pull requests are welcome — see [CONTRIBUTING.md](CONT
 ## Credits
 
 - Indonesian word lists: [geovedi/indonesian-wordlist](https://github.com/geovedi/indonesian-wordlist) (public domain). The answer list is narrowed down using word frequencies from [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (content licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)).
+- CloseWord data: [fastText](https://fasttext.cc) Common Crawl Indonesian vectors (CC BY-SA 3.0) and the same Indonesian word lists above.
+- Geography data: [world-countries](https://www.npmjs.com/package/world-countries) (ODbL) and [world-atlas](https://www.npmjs.com/package/world-atlas) / Natural Earth (public domain).
 - Flip clock: [@leenguyen/react-flip-clock-countdown](https://www.npmjs.com/package/@leenguyen/react-flip-clock-countdown) (MIT)
 - Globe: [cobe](https://github.com/shuding/cobe) (MIT)
 - Confetti: [canvas-confetti](https://github.com/catdad/canvas-confetti) (ISC)

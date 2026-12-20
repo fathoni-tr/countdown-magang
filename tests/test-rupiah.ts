@@ -1,9 +1,9 @@
 // Self-check game bertema rupiah: tes buta warna, cryptarithm, dan Flappy
-// Rupiah. Jalankan: npx tsx test-rupiah.ts
+// Rupiah. Jalankan: npx tsx tests/test-rupiah.ts
 // Tanpa framework. Gagal = throw.
 import assert from "node:assert/strict";
-import { formatRupiah } from "./lib/money";
-import { PLATE_ANSWERS, PLATE_R, figureRatio, makePlate, makeRound } from "./lib/ishihara";
+import { formatRupiah } from "../lib/money";
+import { PLATE_ANSWERS, PLATE_R, figureRatio, makePlate, makeRound } from "../lib/ishihara";
 import {
   PUZZLES,
   checkAssignment,
@@ -12,7 +12,7 @@ import {
   puzzleText,
   solve,
   valueOf,
-} from "./lib/cryptarithm";
+} from "../lib/cryptarithm";
 import {
   BIRD_X,
   GATE_BONUS,
@@ -31,7 +31,7 @@ import {
   pipeRects,
   scoreOf,
   step,
-} from "./lib/flappy";
+} from "../lib/flappy";
 
 let n = 0;
 function check(name: string, fn: () => void) {

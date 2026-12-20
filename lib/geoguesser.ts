@@ -4,7 +4,7 @@
 // (maps?layer=c&cbll=..&output=svembed) sekarang dialihkan Google ke
 // maps/embed biasa dan parameter panorama-nya dibuang, jadi yang tampil cuma
 // peta datar. Karena itu dipakai foto landmark dari Wikimedia Commons yang
-// URL-nya sudah diverifikasi ada (lihat test-geoguesser.ts).
+// URL-nya sudah diverifikasi ada (lihat tests/test-geoguesser.ts).
 import { haversineKm } from "./geo/map";
 
 export const ROUNDS = 5;

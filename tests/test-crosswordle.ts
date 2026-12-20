@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { ANSWERS } from "./lib/words";
+import { ANSWERS } from "../lib/words";
 import {
   LINES, N, START_HINTS, allSolved, applyGuess, generateSquare, lineCells, lineWord, startHints, validSquare,
-} from "./lib/crosswordle";
+} from "../lib/crosswordle";
 
 const ans = new Set(ANSWERS[4]);
 let fromAnswers = 0;

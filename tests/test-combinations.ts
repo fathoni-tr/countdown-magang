@@ -1,7 +1,7 @@
-﻿// Self-check Combinations. Jalankan: npx tsx test-combinations.ts
+﻿// Self-check Combinations. Jalankan: npx tsx tests/test-combinations.ts
 import assert from "node:assert/strict";
-import { canMake, makeRound, maxScore, scoreWord, solutions } from "./lib/combinations";
-import { ANSWERS } from "./lib/words";
+import { canMake, makeRound, maxScore, scoreWord, solutions } from "../lib/combinations";
+import { ANSWERS } from "../lib/words";
 
 assert.equal(scoreWord("abcd"), 1);
 assert.equal(scoreWord("abcde"), 2);

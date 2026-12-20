@@ -1,6 +1,6 @@
-﻿// Self-check data & logika Connect. Jalankan: npx tsx test-connect.ts
+﻿// Self-check data & logika Connect. Jalankan: npx tsx tests/test-connect.ts
 import assert from "node:assert/strict";
-import { COLORS, PUZZLES, allWords, judge, pickPuzzle, shuffle } from "./lib/connect";
+import { COLORS, PUZZLES, allWords, judge, pickPuzzle, shuffle } from "../lib/connect";
 
 assert.ok(PUZZLES.length >= 25, "minimal 25 teka-teki");
 PUZZLES.forEach((p, i) => {

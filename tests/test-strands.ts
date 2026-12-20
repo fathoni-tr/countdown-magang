@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { THEMES, combosFor, fallbackPuzzle, generatePuzzle, validatePuzzle } from "./lib/strands";
+import { THEMES, combosFor, fallbackPuzzle, generatePuzzle, validatePuzzle } from "../lib/strands";
 
 assert.ok(THEMES.length >= 8, "minimal 8 tema");
 
