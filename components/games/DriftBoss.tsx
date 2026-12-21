@@ -7,25 +7,26 @@
 // Semua gerak ada di dalam Run (ref) dan digambar langsung ke canvas; React
 // hanya memegang layar (start/bermain/selesai) dan angka HUD yang diperbarui
 // ~10x/detik, supaya render tidak jalan 60x/detik.
+//
+// Papan peringkat: lintasan dibuat dari seed tiket server, simulasi berjalan dengan langkah tetap
+// 1/60 detik, dan tombol per langkah direkam lalu dikirim saat jatuh (lib/runs/games/driftboss.ts).
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   COIN_POINTS,
-  COIN_R,
-  SPEED,
-  START_CAR,
-  coinsHit,
-  makeTrack,
-  onPlatform,
+  LOG_SPEC,
+  STEP_MS,
+  createRun,
   scoreOf,
-  stepCar,
+  stepLogged,
   tileKey,
   tilesOf,
-  type Car,
+  type DriftRun,
   type Tile,
-  type Track,
 } from "@/lib/driftboss";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { InputLog } from "@/lib/inputlog";
+import { NextTicket } from "@/lib/nextticket";
+import { submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "driftboss-best";
@@ -33,18 +34,23 @@ const TWO_PI = Math.PI * 2;
 
 type Phase = "start" | "playing" | "over";
 
-type Run = {
-  track: Track;
+type Run = DriftRun & {
   tiles: Tile[];
   tileSet: Set<string>;
-  car: Car;
-  distance: number;
-  coins: number;
-  taken: Set<number>;
+  /** Tombol sedang ditahan (direkam tiap langkah). */
   held: boolean;
   /** 0..1, animasi jatuh setelah game over. */
   overT: number;
 };
+
+const runFor = (seed: number): Run => {
+  const base = createRun(seed);
+  const tiles = tilesOf(base.track);
+  return { ...base, tiles, tileSet: new Set(tiles.map(tileKey)), held: false, overT: 0 };
+};
+
+/** Tiket papan peringkat diambil lebih awal supaya ronde bisa langsung mulai dari seed server. */
+const tickets = new NextTicket("driftboss");
 
 /** Warna jalan dipaku (bukan warna tema) supaya tetap hangat di terang & gelap. */
 const TOP = "#dbc9a5";
@@ -221,6 +227,12 @@ export default function DriftBoss() {
   const runRef = useRef<Run | null>(null);
   const phaseRef = useRef<Phase>("start");
   const bestRef = useRef(0);
+  // Rekaman ronde untuk papan peringkat: tiket, input per langkah, dan jumlah langkah.
+  const ticketRef = useRef<RunTicket | null>(null);
+  const logRef = useRef(new InputLog(LOG_SPEC.fields));
+  const stepsRef = useRef(0);
+  const starting = useRef(false);
+  const [loading, setLoading] = useState(false);
 
   const [phase, setPhase] = useState<Phase>("start");
   const [dist, setDist] = useState(0);
@@ -229,24 +241,23 @@ export default function DriftBoss() {
   const [newBest, setNewBest] = useState(false);
 
   const startGame = useCallback(() => {
-    const track = makeTrack((Math.random() * 0x7fffffff) | 0);
-    const tiles = tilesOf(track);
-    runRef.current = {
-      track,
-      tiles,
-      tileSet: new Set(tiles.map(tileKey)),
-      car: { ...START_CAR },
-      distance: 0,
-      coins: 0,
-      taken: new Set(),
-      held: false,
-      overT: 0,
-    };
-    phaseRef.current = "playing";
-    setDist(0);
-    setCoins(0);
-    setNewBest(false);
-    setPhase("playing");
+    if (starting.current) return;
+    starting.current = true;
+    setLoading(true);
+    // Biasanya tiket sudah siap (diambil lebih awal); kalau belum, tunggu sebentar.
+    void tickets.take().then((t) => {
+      starting.current = false;
+      setLoading(false);
+      ticketRef.current = t;
+      runRef.current = runFor(t.seed);
+      logRef.current = new InputLog(LOG_SPEC.fields);
+      stepsRef.current = 0;
+      phaseRef.current = "playing";
+      setDist(0);
+      setCoins(0);
+      setNewBest(false);
+      setPhase("playing");
+    });
   }, []);
 
   const finish = useCallback(() => {
@@ -256,6 +267,9 @@ export default function DriftBoss() {
     run.overT = 0;
     phaseRef.current = "over";
     const s = scoreOf(run.distance, run.coins);
+    const t = ticketRef.current;
+    ticketRef.current = null;
+    if (t && s > 0) void submitRun(t, { steps: stepsRef.current, log: logRef.current.toString() });
     setDist(Math.floor(run.distance));
     setCoins(run.coins);
     setPhase("over");
@@ -264,7 +278,6 @@ export default function DriftBoss() {
       setBest(s);
       setNewBest(true);
       store.set(BEST_KEY, String(s));
-      reportScore("driftboss", s);
       void fire(false, () => {});
     } else {
       setNewBest(false);
@@ -278,19 +291,8 @@ export default function DriftBoss() {
     bestRef.current = b;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBest(b);
-    const track = makeTrack((Math.random() * 0x7fffffff) | 0);
-    const tiles = tilesOf(track);
-    runRef.current = {
-      track,
-      tiles,
-      tileSet: new Set(tiles.map(tileKey)),
-      car: { ...START_CAR },
-      distance: 0,
-      coins: 0,
-      taken: new Set(),
-      held: false,
-      overT: 0,
-    };
+    runRef.current = runFor((Math.random() * 0x7fffffff) | 0);
+    tickets.warm();
   }, []);
 
   // Loop gambar + simulasi. Satu rAF, dt dibatasi 50 ms, berhenti saat unmount.
@@ -303,21 +305,19 @@ export default function DriftBoss() {
     let raf = 0;
     let last = 0;
     let hud = 0;
+    let acc = 0;
 
-    const step = (dt: number) => {
-      const run = runRef.current;
-      if (!run) return;
-      const car = stepCar(run.car, run.held, dt);
-      run.car = car;
-      run.distance += SPEED * dt;
-      if (!onPlatform(run.track, car)) {
-        finish();
-        return;
-      }
-      const hits = coinsHit(run.track.coins, run.taken, car, COIN_R);
-      for (const i of hits) {
-        run.taken.add(i);
-        run.coins += 1;
+    /** Langkah tetap 1/60 detik: fisika sama di semua layar dan bisa diputar ulang server. */
+    const step = (run: Run, dt: number) => {
+      acc += dt * 1000;
+      while (acc >= STEP_MS && phaseRef.current === "playing") {
+        acc -= STEP_MS;
+        const v = [run.held ? 1 : 0];
+        logRef.current.push(stepsRef.current++, v);
+        if (stepLogged(run, v)) {
+          finish();
+          return;
+        }
       }
       hud += dt;
       if (hud >= 0.1) {
@@ -329,14 +329,16 @@ export default function DriftBoss() {
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
-      const dt = last ? Math.min((now - last) / 1000, 0.05) : 0;
+      const dt = last ? Math.min((now - last) / 1000, 0.1) : 0;
       last = now;
       const run = runRef.current;
       if (!run) return;
       if (phaseRef.current === "playing") {
         // Tab disembunyikan = jeda; frame yang menumpuk tidak dihitung.
-        if (!document.hidden) step(dt);
+        if (!document.hidden) step(run, dt);
+        else acc = 0;
       } else if (phaseRef.current === "over") {
+        acc = 0;
         run.overT = Math.min(1, run.overT + dt * 2.2);
       }
       drawScene(ctx, cv, run, phaseRef.current, now);
@@ -445,9 +447,10 @@ export default function DriftBoss() {
             <button
               type="button"
               onClick={startGame}
+              disabled={loading}
               className="justify-self-center rounded-full bg-[var(--accent)] px-6 py-2 text-sm font-semibold text-[var(--bg)] transition-opacity hover:opacity-90"
             >
-              Mulai
+              {loading ? "Menyiapkan…" : "Mulai"}
             </button>
           </div>
         )}
@@ -467,9 +470,10 @@ export default function DriftBoss() {
             <button
               type="button"
               onClick={startGame}
+              disabled={loading}
               className="mt-2 justify-self-center rounded-full bg-[var(--accent)] px-6 py-2 text-sm font-semibold text-[var(--bg)] transition-opacity hover:opacity-90"
             >
-              Main lagi
+              {loading ? "Menyiapkan…" : "Main lagi"}
             </button>
           </div>
         )}

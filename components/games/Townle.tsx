@@ -6,7 +6,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { fire } from "@/lib/confetti";
 import type { City } from "@/lib/geo/cities";
 import { cityByName } from "@/lib/geo/cities";
-import { reportScore } from "@/lib/player";
+import { savedTicket } from "@/lib/geo/run";
+import { getTicket, localTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 import {
   HINT_AFTER,
@@ -17,8 +18,8 @@ import {
   fmtKm,
   hintOpen,
   parseSaved,
-  pickCity,
   searchCities,
+  townleAnswer,
   type CityRow,
 } from "@/lib/townle";
 
@@ -26,6 +27,7 @@ const WINS_KEY = "townle-wins";
 const BEST_KEY = "townle-best";
 const GAME_KEY = "townle-game";
 const GREEN = "#22a55a";
+const GAME = "townle";
 
 /** Input autocomplete nama kota (khusus Townle). */
 function CityInput({
@@ -203,31 +205,44 @@ export default function Townle() {
   const [best, setBest] = useState(0);
   const [hint, setHint] = useState(false);
   const [msg, setMsg] = useState("");
+  // Tiket ronde: soal = townleAnswer(ticket.seed) supaya server bisa memeriksa tebakan.
+  const ticket = useRef<RunTicket>(localTicket(GAME));
+  const req = useRef(0);
 
   const target = code ? cityByName.get(code) ?? null : null;
   const won = !!code && guesses.includes(code);
   const over = won || guesses.length >= MAX_GUESSES;
   const exclude = useMemo(() => new Set(guesses), [guesses]);
 
-  const save = (name: string, list: string[]) => store.set(GAME_KEY, JSON.stringify({ name, guesses: list }));
+  const save = (name: string, list: string[]) => store.set(GAME_KEY, JSON.stringify({ name, guesses: list, ticket: ticket.current }));
 
-  const newGame = useCallback((prev: string | null) => {
-    const c = pickCity(prev);
-    setCode(c.name);
+  // Soal baru menunggu tiket server sebentar (offline/timeout -> tiket lokal, ronde tidak dikirim).
+  const newGame = useCallback(async () => {
+    const id = ++req.current;
+    setCode(null);
     setGuesses([]);
     setHint(false);
     setMsg("");
-    save(c.name, []);
+    const t = await getTicket(GAME);
+    if (id !== req.current) return;
+    ticket.current = t;
+    const name = townleAnswer(t.seed);
+    setCode(name);
+    save(name, []);
   }, []);
 
   const start = useCallback(() => {
     setWins(Number(store.get(WINS_KEY)) || 0);
     setBest(Number(store.get(BEST_KEY)) || 0);
-    const saved = parseSaved(store.get(GAME_KEY));
+    const raw = store.get(GAME_KEY);
+    const saved = parseSaved(raw);
     if (saved) {
+      // Tiket hanya dipakai lagi kalau cocok dengan soalnya; kalau tidak, ronde ini tidak dikirim.
+      const t = savedTicket(raw, GAME);
+      ticket.current = t && townleAnswer(t.seed) === saved.name ? t : localTicket(GAME);
       setCode(saved.name);
       setGuesses(saved.guesses);
-    } else newGame(null);
+    } else void newGame();
   }, [newGame]);
 
   // Soal dipilih setelah mount: Math.random saat render = hydration mismatch.
@@ -249,7 +264,7 @@ export default function Townle() {
       setBest(b);
       store.set(WINS_KEY, String(w));
       store.set(BEST_KEY, String(b));
-      reportScore("townle", w, b);
+      void submitRun(ticket.current, { guesses: next });
       setMsg(`Benar! ${target.name} ketemu dalam ${next.length} tebakan.`);
       void fire(false, () => {});
     } else if (next.length >= MAX_GUESSES) {
@@ -289,7 +304,7 @@ export default function Townle() {
           </div>
           <button
             type="button"
-            onClick={() => newGame(code)}
+            onClick={() => void newGame()}
             className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
           >
             Main lagi
@@ -300,7 +315,7 @@ export default function Townle() {
       )}
 
       <p className="min-h-5 w-full text-sm text-[var(--dim)]" aria-live="polite">
-        {msg || (target && !over ? `Tebakan ${guesses.length + 1} dari ${MAX_GUESSES}` : "")}
+        {msg || (target && !over ? `Tebakan ${guesses.length + 1} dari ${MAX_GUESSES}` : !code ? "Menyiapkan soal…" : "")}
       </p>
 
       {canHint && (

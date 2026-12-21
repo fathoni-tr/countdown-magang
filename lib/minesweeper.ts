@@ -90,3 +90,58 @@ export const bestKey = (id: Level["id"]) => `mines-best-${id}`;
 
 /** Rekor baru kalau belum ada atau lebih cepat. */
 export const isBetter = (prev: number, t: number) => prev <= 0 || t < prev;
+
+/* ---------- rekaman ronde (papan peringkat) ---------- */
+
+// Klien mencatat setiap aksi yang MENGUBAH papan sebagai satu bilangan: sel * 2 + (bendera ? 1 : 0),
+// sel = r * w + c (koordinat model, bukan tampilan yang diputar). Aksi pertama selalu gali; ranjau
+// dipasang dari rng(seed tiket) + sel pertama itu, jadi server bisa membangun papan yang sama.
+
+/** Plafon aksi per ronde (gali + chord + bendera bolak-balik). */
+export const MAX_MOVES = 3000;
+
+export const encodeMove = (lv: { w: number }, r: number, c: number, flag: boolean) => (r * lv.w + c) * 2 + (flag ? 1 : 0);
+
+/**
+ * Putar ulang rekaman dengan aturan yang sama seperti komponen: gali sel tertutup = buka, gali sel
+ * terbuka = chord, bendera di sel tertutup = tandai/lepas. Aksi yang tidak mengubah papan, aksi
+ * setelah ronde selesai, atau nilai rusak -> null. Hasil: papan akhir + kena ranjau atau tidak.
+ */
+export function replayMoves(
+  lv: { w: number; h: number; mines: number },
+  moves: unknown,
+  rand: () => number,
+): { grid: MineCell[][]; dead: boolean; won: boolean } | null {
+  if (!Array.isArray(moves) || moves.length < 1 || moves.length > MAX_MOVES) return null;
+  const cells = lv.w * lv.h;
+  let grid: MineCell[][] | null = null;
+  let over = false;
+  for (const m of moves) {
+    if (over || typeof m !== "number" || !Number.isInteger(m) || m < 0 || m >= cells * 2) return null;
+    const flag = m % 2 === 1;
+    const i = (m - (m % 2)) / 2;
+    const r = Math.floor(i / lv.w), c = i % lv.w;
+    if (!grid) {
+      if (flag) return null;
+      const res = msReveal(generate(lv, r, c, rand), r, c);
+      grid = res.grid;
+      over = res.dead || msWon(grid);
+      continue;
+    }
+    const g: MineCell[][] = grid;
+    const cell: MineCell = g[r][c];
+    if (flag) {
+      if (cell.revealed) return null;
+      grid = msFlag(g, r, c);
+      continue;
+    }
+    if (cell.flagged) return null;
+    const res = cell.revealed ? msChord(g, r, c) : msReveal(g, r, c);
+    if (res.grid === g) return null;
+    grid = res.grid;
+    over = res.dead || msWon(grid);
+  }
+  if (!grid) return null;
+  const dead = hitMine(grid) !== null;
+  return { grid, dead, won: !dead && msWon(grid) };
+}

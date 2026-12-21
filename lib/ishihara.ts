@@ -334,10 +334,19 @@ export const TEST_KINDS: readonly PlateKind[] = [
   "hidden-protan", "hidden-deutan",
 ];
 
-/** Satu tes: 12 pelat satu angka, urutan acak (demo tetap pertama). */
+/**
+ * Satu tes: 12 pelat satu angka, urutan acak (demo tetap pertama). Hanya memakai rng(seed) +
+ * aritmetika bulat, jadi server membuat ulang jawaban yang sama persis untuk verifikasi papan
+ * peringkat. Pengacakan Fisher-Yates, BUKAN sort(() => rand() - 0.5): hasil sort dengan pembanding
+ * acak bergantung pada algoritme sort tiap mesin JS (Chrome/Safari/Firefox/Node bisa berbeda).
+ */
 export function makeTest(seed: number): { kind: PlateKind; digit: string; seed: number }[] {
   const rand = rng(seed);
-  const rest = TEST_KINDS.slice(1).sort(() => rand() - 0.5);
+  const rest = TEST_KINDS.slice(1);
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [rest[i], rest[j]] = [rest[j], rest[i]];
+  }
   const kinds = [TEST_KINDS[0], ...rest];
   let prev = "";
   return kinds.map((kind, i) => {

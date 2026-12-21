@@ -1,4 +1,4 @@
-﻿// Logika Squares: grid huruf 4x4, bentuk kata 4-6 huruf lewat sel bertetangga
+// Logika Squares: grid huruf 4x4, bentuk kata 4-6 huruf lewat sel bertetangga
 // (8 arah), sel tidak boleh dipakai ulang dalam satu kata.
 import { ANSWERS, WORDS } from "./words";
 
@@ -15,8 +15,8 @@ const WEIGHTS: Record<string, number> = {
 };
 const BAG = Object.entries(WEIGHTS).flatMap(([ch, n]) => Array<string>(n).fill(ch));
 
-const rnd = (n: number) => Math.floor(Math.random() * n);
-const pickLetter = () => BAG[rnd(BAG.length)];
+type Rand = () => number;
+const int = (rand: Rand, n: number) => Math.floor(rand() * n);
 
 /** Indeks sel bertetangga (8 arah) dari sel i. */
 export function neighbors(i: number): number[] {
@@ -79,12 +79,12 @@ export function validPath(path: number[]): boolean {
 }
 
 /** Cari jalur ular acak sepanjang len di sel bebas; null jika buntu. */
-function snake(len: number, blocked: Set<number>): number[] | null {
+function snake(len: number, blocked: Set<number>, rand: Rand): number[] | null {
   const walk = (path: number[]): number[] | null => {
     if (path.length === len) return path;
     const opts = NEIGH[path[path.length - 1]].filter((j) => !blocked.has(j) && !path.includes(j));
     for (let k = opts.length - 1; k > 0; k--) {
-      const r = rnd(k + 1);
+      const r = int(rand, k + 1);
       [opts[k], opts[r]] = [opts[r], opts[k]];
     }
     for (const j of opts) {
@@ -95,7 +95,7 @@ function snake(len: number, blocked: Set<number>): number[] | null {
   };
   const starts = Array.from({ length: CELLS }, (_, i) => i).filter((i) => !blocked.has(i));
   for (let k = starts.length - 1; k > 0; k--) {
-    const r = rnd(k + 1);
+    const r = int(rand, k + 1);
     [starts[k], starts[r]] = [starts[r], starts[k]];
   }
   for (const s of starts) {
@@ -107,18 +107,18 @@ function snake(len: number, blocked: Set<number>): number[] | null {
 
 export type Board = { grid: string[]; words: string[] };
 
-/** Susun grid dari 1-2 kata jawaban (jalur ular) + isian berbobot. */
-export function makeBoard(): Board {
+/** Susun grid dari 1-2 kata jawaban (jalur ular) + isian berbobot. `rand` = rng(seed tiket). */
+export function makeBoard(rand: Rand = Math.random): Board {
   for (let tries = 0; tries < 300; tries++) {
     const grid = Array<string>(CELLS).fill("");
     const blocked = new Set<number>();
-    const count = 1 + rnd(2);
+    const count = 1 + int(rand, 2);
     let ok = true;
     for (let k = 0; k < count && ok; k++) {
-      const len = k === 0 ? 5 + rnd(2) : 4 + rnd(2);
+      const len = k === 0 ? 5 + int(rand, 2) : 4 + int(rand, 2);
       const pool = ANSWERS[len as 4 | 5 | 6];
-      const w = pool[rnd(pool.length)];
-      const path = snake(len, blocked);
+      const w = pool[int(rand, pool.length)];
+      const path = snake(len, blocked, rand);
       if (!path) {
         ok = k > 0;
         break;
@@ -129,11 +129,10 @@ export function makeBoard(): Board {
       });
     }
     if (!ok) continue;
-    for (let i = 0; i < CELLS; i++) if (!grid[i]) grid[i] = pickLetter();
+    for (let i = 0; i < CELLS; i++) if (!grid[i]) grid[i] = BAG[int(rand, BAG.length)];
     const list = solve(grid);
     if (list.length >= MIN_TOTAL && list.length <= 70) return { grid, words: list };
   }
   const grid = "katabasiruangmeja".slice(0, CELLS).split("");
   return { grid, words: solve(grid) };
 }
-

@@ -1,21 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  canMove,
-  freshTiles,
-  SIZE,
-  slide,
-  spawn,
-  toGrid,
-  type Dir,
-  type Tile,
-} from "@/lib/games";
+import { canMove, SIZE, slide, toGrid, type Dir, type Tile } from "@/lib/games";
+import { DIR_CODE, spawnTile, startTiles } from "@/lib/game2048";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "g2048-best";
+
+/** Ronde untuk papan peringkat: tiket, acak ubin dari seed-nya, dan langkah yang direkam. */
+type Run = { ticket: RunTicket | null; rand: () => number; moves: string[]; score: number; sent: number };
+const noRun = (): Run => ({ ticket: null, rand: Math.random, moves: [], score: 0, sent: 0 });
 
 /**
  * Warna ubin ikut tema situs: makin tinggi nilainya makin pekat ke --accent,
@@ -59,9 +56,9 @@ function cellPos(r: number, c: number): React.CSSProperties {
 }
 
 export default function Game2048() {
-  // Papan lahir kosong lalu diisi satu kali setelah mount: freshTiles() memakai
-  // acak, jadi kalau dipanggil saat SSR hasilnya berbeda dengan klien dan React
-  // membuang seluruh HTML server (hydration mismatch).
+  // Papan lahir kosong lalu diisi setelah tiket ronde tiba: ubin awal berasal dari
+  // seed tiket (server memutar ulang ronde dari seed yang sama). Mengisi saat SSR juga
+  // akan membuat HTML server beda dengan klien (hydration mismatch).
   const [tiles, setTiles] = useState<Tile[]>([]);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
@@ -72,20 +69,47 @@ export default function Game2048() {
   // dipakai untuk menentukan kapan rekornya baru saja terlampaui.
   const target = useRef(0);
   const cheered = useRef(false);
+  const run = useRef<Run>(noRun());
+  /** Penanda ronde terbaru: tiket yang tiba untuk ronde lama dibuang. */
+  const gen = useRef(0);
+
+  /** Kirim rekaman ronde (kalau ada yang baru). Dipanggil saat buntu, ulang, dan menutup game. */
+  const flush = useCallback(() => {
+    const r = run.current;
+    if (!r.ticket || r.score <= 0 || r.moves.length <= r.sent) return;
+    r.sent = r.moves.length;
+    void submitRun(r.ticket, { moves: r.moves.join("") });
+  }, []);
+
+  /** Ronde baru: papan kosong sebentar sampai tiket (dan seed-nya) tiba. */
+  const begin = useCallback(() => {
+    const my = ++gen.current;
+    run.current = noRun();
+    setTiles([]);
+    void getTicket("game2048").then((t) => {
+      if (gen.current !== my) return;
+      const rand = rng(t.seed);
+      run.current = { ...noRun(), ticket: t, rand };
+      setTiles(startTiles(rand));
+    });
+  }, []);
 
   useEffect(() => {
     const b = Number(store.get(BEST_KEY)) || 0;
     setBest(b);
     target.current = b;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setTiles(freshTiles());
-  }, []);
+    begin();
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [begin, flush]);
 
   useEffect(() => {
     if (score <= best) return;
     setBest(score);
     store.set(BEST_KEY, String(score));
-    reportScore("game2048", score);
     // Rekor lama terlampaui: rayakan sekali per ronde. Skor 0 di awal tidak
     // dihitung, jadi ronde pertama (belum ada rekor) tidak langsung meledak.
     if (!cheered.current && target.current > 0 && score > target.current) {
@@ -101,19 +125,25 @@ export default function Game2048() {
       const { tiles: next, gained, moved } = slide(tiles.filter((t) => !t.dead), dir);
       if (!moved) return;
       const g = toGrid(next);
-      const born = spawn(g);
+      const r = run.current;
+      const born = spawnTile(g, r.rand);
       if (born) g[born.r][born.c] = born;
       const all = born ? [...next, born] : next;
+      r.moves.push(DIR_CODE[dir]);
+      r.score += gained;
       setTiles(all);
       setScore((s) => s + gained);
       if (all.some((t) => t.v >= 2048)) setWon(true);
-      setOver(!canMove(g));
+      const end = !canMove(g);
+      setOver(end);
+      if (end) flush();
     },
-    [tiles],
+    [tiles, flush],
   );
 
   const restart = () => {
-    setTiles(freshTiles());
+    flush();
+    begin();
     setScore(0);
     setOver(false);
     setWon(false);

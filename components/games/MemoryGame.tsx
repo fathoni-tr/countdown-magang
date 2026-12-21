@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { closeOpen, deal, flip, isMismatch, isWon, SIZES, sizeOf, type MemSize, type MemState } from "@/lib/memory";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { closeOpen, deal, flip, isMismatch, isWon, RANKED_SIZE, SIZES, sizeOf, type MemSize, type MemState } from "@/lib/memory";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const SIZE_KEY = "memory-size";
@@ -30,8 +31,29 @@ export default function MemoryGame() {
   const [focus, setFocus] = useState(0);
   const [popped, setPopped] = useState<number[]>([]);
   const btns = useRef<(HTMLButtonElement | null)[]>([]);
+  // Rekaman ronde 4x4 untuk papan peringkat: tiket + index kartu yang diketuk (yang mengubah papan).
+  // `round` naik tiap kocokan supaya tiket yang terlambat untuk kocokan lama diabaikan.
+  const run = useRef<{ round: number; ticket: RunTicket | null; taps: number[] }>({ round: 0, ticket: null, taps: [] });
   const won = isWon(st);
   const secs = Math.floor(ms / 1000);
+
+  /**
+   * Ronde baru. Kartu langsung dibagi dengan seed lokal (semuanya tertutup, jadi tidak terlihat);
+   * ukuran 4x4 lalu meminta tiket dan, selama belum ada kartu yang diketuk, membagi ulang dari
+   * seed tiket -- pemain tidak menunggu dan tidak melihat bedanya.
+   */
+  const arm = useCallback((sz: MemSize) => {
+    const my = run.current.round + 1;
+    run.current = { round: my, ticket: null, taps: [] };
+    if (sz.id !== RANKED_SIZE.id) return;
+    void getTicket("memory").then((t) => {
+      if (run.current.round !== my || run.current.taps.length) return;
+      run.current.ticket = t;
+      setSt(deal(sz, rng(t.seed)));
+    });
+  }, []);
+
+  useEffect(() => arm(size), [arm]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Pasangan salah ditutup sendiri setelah sebentar (ketuk kartu lain menutupnya lebih cepat).
   useEffect(() => {
@@ -53,6 +75,7 @@ export default function MemoryGame() {
   }, [running]);
 
   const newGame = (sz: MemSize) => {
+    arm(sz);
     setSt(deal(sz));
     setMs(0);
     setRunning(false);
@@ -71,8 +94,11 @@ export default function MemoryGame() {
 
   const tap = (i: number) => {
     if (won) return;
+    // flip() menutup pasangan salah yang masih terbuka lebih dulu; ketukan yang tidak mengubah papan
+    // diabaikan dan tidak direkam -- sama dengan pemutaran ulang di server (replayTaps).
     const n = flip(st, i);
     if (n === st) return;
+    run.current.taps.push(i);
     setSt(n);
     if (!running) setRunning(true);
     const newly = n.cards.flatMap((c, k) => (c.matched && !st.cards[k].matched ? [k] : []));
@@ -88,10 +114,12 @@ export default function MemoryGame() {
     }
     setRecord(isRecord && !!best);
     void fire(false, () => {});
-    if (size.id === "4x4") {
+    if (size.id === RANKED_SIZE.id) {
       const w = (Number(store.get(WINS_KEY)) || 0) + 1;
       store.set(WINS_KEY, String(w));
-      reportScore("memory", w, nb!.moves);
+      // Server memutar ulang ketukan dari pembagian seed tiket dan menghitung langkahnya sendiri.
+      if (run.current.ticket) void submitRun(run.current.ticket, { taps: run.current.taps });
+      run.current.ticket = null;
     }
   };
 

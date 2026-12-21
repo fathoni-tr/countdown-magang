@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 import { MAX_LEN, MIN_LEN, SIZE, isAdjacent, makeBoard, type Board } from "@/lib/squares";
 
@@ -36,19 +37,52 @@ export default function Squares() {
     setPath(p);
   }, []);
 
-  const start = useCallback(() => {
-    setBoard(makeBoard());
+  // Tiket grid ini + kata yang sudah dikirim; papan peringkat menyimpan jumlah kata tertinggi per grid.
+  const ticket = useRef<RunTicket | null>(null);
+  const foundRef = useRef<string[]>([]);
+  const sent = useRef(0);
+  const gen = useRef(0);
+
+  // Kirim kata grid ini bila bertambah sejak kiriman terakhir (ganti grid, semua ketemu, tab ditinggal).
+  const flush = useCallback(() => {
+    const t = ticket.current;
+    const words = foundRef.current;
+    if (!t || words.length <= sent.current) return;
+    sent.current = words.length;
+    void submitRun(t, { words });
+  }, []);
+
+  const start = useCallback(async () => {
+    flush();
+    const g = ++gen.current;
+    ticket.current = null;
+    foundRef.current = [];
+    sent.current = 0;
+    setBoard(null);
     setFound([]);
     setP([]);
     setMsg("");
     setHints(HINTS);
-  }, [setP]);
+    // Grid dibuat dari seed server supaya bisa diperiksa ulang (offline: seed lokal, tidak dikirim).
+    const t = await getTicket("squares");
+    if (g !== gen.current) return;
+    ticket.current = t;
+    setBoard(makeBoard(rng(t.seed)));
+  }, [flush, setP]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBest(Number(store.get(BEST_KEY)) || 0);
-    start();
-  }, [start]);
+    void start();
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      flush();
+    };
+  }, [flush, start]);
 
   const wordOf = (p: number[]) => (board ? p.map((i) => board.grid[i]).join("") : "");
 
@@ -62,16 +96,19 @@ export default function Squares() {
       if (!board.words.includes(w)) return setMsg("Tidak ada di daftar kata");
       const next = [...found, w];
       setFound(next);
+      foundRef.current = next;
       setMsg("Bagus!");
       if (next.length > best) {
         setBest(next.length);
         store.set(BEST_KEY, String(next.length));
-        reportScore("squares", next.length);
       }
-      if (next.length === board.words.length) void fire(false, () => {});
+      if (next.length === board.words.length) {
+        flush();
+        void fire(false, () => {});
+      }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [board, best, found, setP],
+    [board, best, flush, found, setP],
   );
 
   const turn = (cw: boolean) => {
@@ -237,7 +274,7 @@ export default function Squares() {
         </div>
 
         <p className="text-center text-xs text-[var(--dim)]">
-          <button onClick={start} className="underline underline-offset-4 hover:text-[var(--fg)]">
+          <button onClick={() => void start()} className="underline underline-offset-4 hover:text-[var(--fg)]">
             Grid baru
           </button>
         </p>

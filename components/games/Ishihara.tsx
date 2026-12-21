@@ -11,7 +11,7 @@
 // warna pelat konsisten di mode terang maupun gelap.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NONE, PLATE_SIZE, assess, makePlate, makeTest, type Plate, type PlateKind } from "@/lib/ishihara";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const TOTAL_KEY = "ishihara-total";
@@ -30,10 +30,21 @@ export default function Ishihara() {
   const [answers, setAnswers] = useState<string[]>([]);
   const [total, setTotal] = useState(0);
   const [flash, setFlash] = useState<string | null>(null);
+  // Tiket tes: pelat dibuat dari seed-nya supaya server bisa menghitung ulang jawaban benar.
+  // `round` naik tiap tes baru supaya tiket yang terlambat untuk tes lama diabaikan.
+  const ticket = useRef<RunTicket | null>(null);
+  const round = useRef(0);
 
   const start = useCallback(() => {
-    setSpecs(makeTest((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0));
+    const my = ++round.current;
+    ticket.current = null;
+    setSpecs(null);
     setAnswers([]);
+    void getTicket("ishihara").then((t) => {
+      if (round.current !== my) return;
+      ticket.current = t;
+      setSpecs(makeTest(t.seed));
+    });
   }, []);
 
   useEffect(() => {
@@ -82,11 +93,13 @@ export default function Ishihara() {
       const next = [...answers, a];
       setAnswers(next);
       if (next.length === specs.length) {
-        // Selesai: tambahkan jawaban benar ke total perangkat lalu laporkan.
+        // Selesai: tambahkan jawaban benar ke total perangkat. Papan peringkat menghitung sendiri
+        // jawaban benar dari seed tiket.
         const t = (Number(store.get(TOTAL_KEY)) || 0) + assess(specs, next).correct;
         store.set(TOTAL_KEY, String(t));
         setTotal(t);
-        reportScore("ishihara", t);
+        if (ticket.current) void submitRun(ticket.current, { answers: next });
+        ticket.current = null;
       }
     },
     [specs, answers],

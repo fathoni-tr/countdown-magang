@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { fire } from "@/lib/confetti";
 import { FACTS, LEVELS, MAX_POINTS, ROUND, STEPS, fmt, judge, parseGuess, pickRound, shareText, type Shot } from "@/lib/mothshot";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 // Skor total tetap memakai kunci lama supaya poin pemain lama tidak hilang.
@@ -66,6 +66,9 @@ export default function Mothshot() {
   const actionRef = useRef<HTMLButtonElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const touched = useRef(false);
+  // Papan peringkat: tiket diambil di latar saat ronde mulai; di akhir ronde server menilai ulang
+  // soal + tebakan (lib/runs/games/mothshot.ts).
+  const ticket = useRef<Promise<RunTicket> | null>(null);
 
   const newRound = useCallback(() => {
     window.clearTimeout(timer.current);
@@ -73,6 +76,7 @@ export default function Mothshot() {
     if (seen.length + ROUND > FACTS.length) seen = [];
     const picked = pickRound(seen);
     store.set(SEEN_KEY, JSON.stringify([...seen, ...picked]));
+    ticket.current = getTicket("mothshot");
     setQs(picked);
     setShots([]);
     setPhase("ask");
@@ -140,7 +144,10 @@ export default function Mothshot() {
       store.set(ROUNDS_KEY, String(rounds));
       setNewBest(score > prevBest);
       setStats({ best, total, rounds });
-      if (total >= 1) reportScore("mothshot", total);
+      const t = ticket.current;
+      const data = { facts: qs, guesses: next.map((x) => x.guess) };
+      ticket.current = null;
+      if (t) void t.then((tk) => submitRun(tk, data));
     }
   };
 

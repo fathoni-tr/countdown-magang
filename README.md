@@ -77,12 +77,13 @@ The countdown, quotes, chat, and all game logic need **no environment variables*
 | `GOOGLE_SITE_VERIFICATION` | Optional | The code from Google Search Console's "HTML tag" method. When set, the `google-site-verification` meta tag is added at build time. |
 | `SUPABASE_URL` | Optional | Base URL of a Supabase project. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Optional | Server-only service role key used for the leaderboard and Krillion storage. Never expose it with a `NEXT_PUBLIC_` prefix. |
+| `RUN_SECRET` | Optional | Secret for signing leaderboard round tickets. Defaults to a key derived from `SUPABASE_SERVICE_ROLE_KEY`; without either, a random per-process key is used (fine for local dev). |
 
 Without the Supabase pair, leaderboards and Krillion answers live in server memory: they reset when the process restarts and are not shared between serverless instances. With them, set up the database once:
 
-1. In the Supabase SQL editor, run `supabase/schema.sql` (leaderboard) and `supabase/krillion.sql` (Krillion answers).
-2. For an existing leaderboard database created before the second ranking value existed, run `supabase/leaderboard-best.sql` as well. It is safe to run repeatedly.
-3. Add both variables to the deployment environment and redeploy.
+1. In the Supabase SQL editor, run `supabase/verified-runs.sql` (verified leaderboard) and `supabase/krillion.sql` (Krillion answers). Both are safe to run repeatedly.
+2. Add both variables to the deployment environment and redeploy.
+3. Upgrading from the old leaderboard: after deploying, run `supabase/import-old-scores.sql`. It copies every old score into the new board (nothing is deleted; the old `leaderboard` table stays as an archive), skips only the known fake `Lab AP` rows, and drops the old `submit_score` function that accepted raw scores.
 
 No table seed is needed for Krillion: the server inserts the built-in answers from `lib/krillion.ts` lazily on first use.
 
@@ -127,7 +128,8 @@ app/
   robots.ts, sitemap.ts
   globals.css          Theme colours and all game styles
   api/chat/route.ts    Chat endpoint: POST sends, GET streams (SSE)
-  api/leaderboard/route.ts  Leaderboard top 10 and score submission
+  api/leaderboard/route.ts  Leaderboard top 10 (read only, CDN-cached)
+  api/run/route.ts     Round tickets and verified score submission
   api/krillion/route.ts     Krillion prompts, shared answers, and ranking
 components/
   Countdown.tsx        Flip clock and mode toggle
@@ -150,6 +152,8 @@ lib/
   chat/bus.ts          In-memory broadcast and rate limit
   chat/moderation.ts   Message cleanup and word filter (server-only)
   leaderboard.ts       Leaderboard storage: Supabase or memory
+  runs/                Round tickets + one server-side verifier per game (runs/games/<id>.ts)
+  http.ts              Capped body reads and per-IP rate limiting for API routes
   krillion-store.ts    Krillion answer storage: Supabase or memory
   game-list.ts         Game ids, names, categories, and links
   games.ts             Shared game logic (2048, Furdle, Block Blast, Minesweeper)
@@ -168,8 +172,9 @@ scripts/
   gen-geo.mjs          Generates lib/geo/countries.ts
   krillion-sim.ts      Checks which typed answers Krillion does not know
 supabase/
-  schema.sql           Leaderboard table and submit_score RPC
-  leaderboard-best.sql Second ranking value migration
+  verified-runs.sql    Verified leaderboard tables and submit_run RPC
+  import-old-scores.sql  One-off copy of the old leaderboard into the verified one
+  schema.sql, leaderboard-best.sql  Old (unverified) leaderboard, kept for reference
   krillion.sql         Krillion answers table and RPC
 tests/                 31 self-checks run by npm test
 ```
@@ -181,7 +186,8 @@ The chat uses **Server-Sent Events held in memory** — there is no database and
 Limits:
 
 - 120 characters per message
-- 1 message every 3 seconds per IP address
+- 1 message every 3 seconds per IP address, at most 5 messages per second per server instance
+- At most 25 open streams and 30 new streams per minute per IP; the page closes its stream while the tab is hidden
 - An Indonesian + English profanity filter
 - Bubbles disappear after 5 seconds; at most 15 are on screen at once
 
@@ -189,7 +195,9 @@ Because messages live in a single server process's memory, visitors only see eac
 
 ## Leaderboards and Krillion
 
-`/api/leaderboard` returns the top 10 for `?game=<id>` and accepts `POST { game, name, score, best? }`. `best` is the optional tie-breaker for games that measure fewest guesses, fastest time, or similar. Scores are capped per game, names are 2–16 characters, and submission is rate-limited. There are no accounts: identity is just the name the player types, so scores are not trusted for prizes.
+Scores are never taken from the browser. When a round starts the game asks `GET /api/run?game=<id>` for a signed ticket with a server-chosen seed, builds the round from that seed, and records the player's moves. At the end it sends `POST /api/run?game=<id> { token, name, data }`. The game's verifier in `lib/runs/games/<id>.ts` replays or re-checks the round with the same pure logic and the server stores the score it computed itself. Each ticket counts once, rounds faster than real time are rejected, and each player has a daily cap per game.
+
+`/api/leaderboard` returns the top 10 for `?game=<id>`. Games with difficulty levels also have one board per level (`&level=mudah`, and so on) next to the total. `best` is the tie-breaker for games that measure fewest guesses, fastest time, or similar. There are no accounts: identity is just the name the player types, and a bot that really plays a valid round can still score, so scores are not meant for prizes.
 
 `/api/krillion` serves a prompt's answers and accepts `POST { prompt, answer }`. Normalization maps spelling variants to a canonical answer, and an answer becomes part of the official pool after three submissions. Both endpoints use Supabase when the environment variables are set and an in-memory fallback otherwise.
 

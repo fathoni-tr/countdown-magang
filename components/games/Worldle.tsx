@@ -1,14 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { geoCentroid, geoMercator, geoPath } from "d3-geo";
 import CountryInput from "./CountryInput";
 import { fire } from "@/lib/confetti";
 import { byCode, type Country } from "@/lib/geo/countries";
-import { direction8, loadWorld, mainShape, pickRandom, playable, type World } from "@/lib/geo/map";
-import { reportScore } from "@/lib/player";
+import { direction8, loadWorld, mainShape, type World } from "@/lib/geo/map";
+import { savedTicket } from "@/lib/geo/run";
+import { getTicket, localTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
-import { MAX_GUESSES, WORLDLE_MIN_AREA, parseSaved, rowFor } from "@/lib/worldle";
+import { MAX_GUESSES, parseSaved, rowFor, worldleAnswer } from "@/lib/worldle";
 
 const WINS_KEY = "worldle-wins";
 const BEST_KEY = "worldle-best";
@@ -16,6 +17,7 @@ const GAME_KEY = "worldle-game";
 const W = 300;
 const H = 200;
 const GREEN = "#22a55a";
+const GAME = "worldle";
 
 const km = (n: number) => `${Math.round(n).toLocaleString("id-ID")} km`;
 
@@ -27,20 +29,29 @@ export default function Worldle() {
   const [wins, setWins] = useState(0);
   const [best, setBest] = useState(0);
   const [msg, setMsg] = useState("");
+  // Tiket ronde: soal = worldleAnswer(ticket.seed) supaya server bisa memeriksa tebakan.
+  const ticket = useRef<RunTicket>(localTicket(GAME));
+  const req = useRef(0);
 
   const target = code ? byCode.get(code) ?? null : null;
   const won = !!code && guesses.includes(code);
   const over = won || guesses.length >= MAX_GUESSES;
   const exclude = useMemo(() => new Set(guesses), [guesses]);
 
-  const save = (c: string, g: string[]) => store.set(GAME_KEY, JSON.stringify({ code: c, guesses: g }));
+  const save = (c: string, g: string[]) => store.set(GAME_KEY, JSON.stringify({ code: c, guesses: g, ticket: ticket.current }));
 
-  const newGame = useCallback((w: World, prev: string | null) => {
-    const c = pickRandom(playable(w, WORLDLE_MIN_AREA), (x) => x.code === prev);
-    setCode(c.code);
+  // Soal baru menunggu tiket server sebentar (offline/timeout -> tiket lokal, ronde tidak dikirim).
+  const newGame = useCallback(async () => {
+    const id = ++req.current;
+    setCode(null);
     setGuesses([]);
     setMsg("");
-    save(c.code, []);
+    const t = await getTicket(GAME);
+    if (id !== req.current) return;
+    ticket.current = t;
+    const c = worldleAnswer(t.seed);
+    setCode(c);
+    save(c, []);
   }, []);
 
   // Peta dimuat setelah mount (chunk terpisah); soal dibuat di klien.
@@ -52,11 +63,15 @@ export default function Worldle() {
         setWorld(w);
         setWins(Number(store.get(WINS_KEY)) || 0);
         setBest(Number(store.get(BEST_KEY)) || 0);
-        const saved = parseSaved(store.get(GAME_KEY), (c) => byCode.has(c));
+        const raw = store.get(GAME_KEY);
+        const saved = parseSaved(raw, (c) => byCode.has(c));
         if (saved && w.shapes.has(saved.code) && saved.guesses.length <= MAX_GUESSES) {
+          // Tiket hanya dipakai lagi kalau cocok dengan soalnya; kalau tidak, ronde ini tidak dikirim.
+          const t = savedTicket(raw, GAME);
+          ticket.current = t && worldleAnswer(t.seed) === saved.code ? t : localTicket(GAME);
           setCode(saved.code);
           setGuesses(saved.guesses);
-        } else newGame(w, null);
+        } else void newGame();
       })
       .catch(() => alive && setFailed(true));
     return () => {
@@ -88,7 +103,7 @@ export default function Worldle() {
       setBest(b);
       store.set(WINS_KEY, String(w));
       store.set(BEST_KEY, String(b));
-      reportScore("worldle", w, b);
+      void submitRun(ticket.current, { guesses: next });
       setMsg(`Benar! Ketemu dalam ${next.length} tebakan.`);
       void fire(false, () => {});
     } else if (next.length >= MAX_GUESSES) {
@@ -123,7 +138,7 @@ export default function Worldle() {
             <path d={silhouette} fill={won ? GREEN : "var(--fg)"} stroke={won ? GREEN : "var(--fg)"} strokeWidth={0.6} strokeLinejoin="round" />
           ) : (
             <text x={W / 2} y={H / 2} textAnchor="middle" dominantBaseline="middle" fontSize={13} fill="var(--dim)">
-              {failed ? "Gagal memuat peta. Coba muat ulang." : "Memuat peta…"}
+              {failed ? "Gagal memuat peta. Coba muat ulang." : world ? "Menyiapkan soal…" : "Memuat peta…"}
             </text>
           )}
         </svg>
@@ -173,7 +188,7 @@ export default function Worldle() {
           </div>
           <button
             type="button"
-            onClick={() => world && newGame(world, code)}
+            onClick={() => void newGame()}
             className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
           >
             Main lagi

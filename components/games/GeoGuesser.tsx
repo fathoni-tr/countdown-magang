@@ -14,20 +14,21 @@ import {
   ROUNDS,
   commonsPage,
   fmtCoord,
-  pickPlaces,
+  placesFromSeed,
   scoreGuess,
   totalPoints,
   type Answer,
   type Guess,
   type Place,
 } from "@/lib/geoguesser";
-import { reportScore } from "@/lib/player";
+import { getTicket, localTicket, submitRun, type RunTicket } from "@/lib/player";
 
 const GREEN = "#22a55a";
 const SPHERE = { type: "Sphere" } as const;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 8;
+const GAME = "geoguesser";
 
 /** Peta bisa digeser & di-zoom: skala k dan geseran (x, y) dalam piksel. */
 type View = { zoom: number; x: number; y: number };
@@ -52,6 +53,9 @@ export default function GeoGuesser() {
   const view = useRef<View>({ zoom: 1, x: 0, y: 0 });
   const pan = useRef<{ id: number; x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
   const [zoom, setZoom] = useState(1);
+  // Tiket permainan: 5 tempat = placesFromSeed(ticket.seed); server menghitung ulang poin dari pin.
+  const ticket = useRef<RunTicket>(localTicket(GAME));
+  const req = useRef(0);
 
   /** Jaga peta tetap menutup kanvas: geseran dibatasi oleh ukuran peta yang sudah diskalakan. */
   const clampView = (w: number, h: number) => {
@@ -225,18 +229,26 @@ export default function GeoGuesser() {
     };
   }, [requestDraw]);
 
+  /** Permainan baru menunggu tiket server sebentar (offline/timeout -> tiket lokal, tidak dikirim). */
+  const deal = useCallback(async () => {
+    const id = ++req.current;
+    const t = await getTicket(GAME);
+    if (id !== req.current) return;
+    ticket.current = t;
+    setPlaces(placesFromSeed(t.seed));
+  }, []);
+
   // Soal & peta dimuat setelah mount (Math.random saat render = hydration mismatch).
   useEffect(() => {
     let alive = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPlaces(pickPlaces());
+    void deal();
     loadWorldLite()
       .then((w) => alive && setWorld(w))
       .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [deal]);
 
   const submit = () => {
     if (!place || !pin || answer) return;
@@ -253,7 +265,8 @@ export default function GeoGuesser() {
     if (!places || i >= ROUNDS) return;
     if (i + 1 >= ROUNDS) {
       // Skor total dikirim sekali, saat ronde terakhir selesai.
-      reportScore("geoguesser", totalPoints(answers));
+      // Server menghitung ulang poin dari pin ini (lib/runs/games/geoguesser.ts).
+      void submitRun(ticket.current, { pins: answers.map((a) => [a.lat, a.lng]) });
       setI(ROUNDS);
       return;
     }
@@ -263,7 +276,8 @@ export default function GeoGuesser() {
   };
 
   const restart = () => {
-    setPlaces(pickPlaces(ROUNDS, places?.map((p) => p.id) ?? []));
+    setPlaces(null);
+    void deal();
     setI(0);
     setPin(null);
     setAnswers([]);
@@ -312,7 +326,7 @@ export default function GeoGuesser() {
       (e.clientY - rect.top - view.current.y) / k,
     ]);
     if (!q) return;
-    setPin({ lat: clamp(q[1], -85, 85), lng: q[0] });
+    setPin({ lat: clamp(q[1], -85, 85), lng: clamp(q[0], -180, 180) });
   };
 
   /** Zoom lewat tombol (juga di layar sentuh tanpa cubit). */

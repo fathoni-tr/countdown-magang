@@ -16,17 +16,18 @@ export function hiveWords(letters: string[], center: string): string[] {
   return out;
 }
 
-export function makeHive(): Hive {
+/** Sarang acak; `rand` = rng(seed tiket) supaya server bisa membuat ulang sarang yang sama. */
+export function makeHive(rand: () => number = Math.random): Hive {
   for (let tries = 0; tries < 200; tries++) {
     const pool = ANSWERS[6];
-    const base = [...new Set(pool[Math.floor(Math.random() * pool.length)])];
+    const base = [...new Set(pool[Math.floor(rand() * pool.length)])];
     if (base.length > 7) continue;
     const letters = [...base];
     while (letters.length < 7) {
-      const ch = FILLER[Math.floor(Math.random() * FILLER.length)];
+      const ch = FILLER[Math.floor(rand() * FILLER.length)];
       if (!letters.includes(ch)) letters.push(ch);
     }
-    const center = letters[Math.floor(Math.random() * 7)];
+    const center = letters[Math.floor(rand() * 7)];
     const words = hiveWords(letters, center);
     if (words.length >= 10 && words.length <= 80) return { letters, center, words };
   }

@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 import { ROUND_SECONDS, makeRound, maxScore, scoreWord, shuffled, type Round } from "@/lib/combinations";
 
@@ -24,9 +25,21 @@ export default function Combinations() {
   const [showWords, setShowWords] = useState(false);
   const [tab, setTab] = useState<"order" | "length">("length");
   const endAt = useRef(0);
+  // Tiket ronde ini: ubin dibuat dari seed server, kata yang ditemukan dikirim saat waktu habis.
+  const ticket = useRef<RunTicket | null>(null);
+  const foundRef = useRef<string[]>([]);
+  const gen = useRef(0);
 
-  const prepare = useCallback(() => {
-    const r = makeRound();
+  const prepare = useCallback(async () => {
+    const g = ++gen.current;
+    setRound(null);
+    setTiles([]);
+    setPhase("idle");
+    const t = await getTicket("combinations");
+    if (g !== gen.current) return;
+    const r = makeRound(rng(t.seed));
+    ticket.current = t;
+    foundRef.current = [];
     setRound(r);
     setTiles(r.tiles);
     setSel([]);
@@ -41,7 +54,7 @@ export default function Combinations() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBest(Number(store.get(BEST_KEY)) || 0);
-    prepare();
+    void prepare();
   }, [prepare]);
 
   const begin = () => {
@@ -64,7 +77,8 @@ export default function Combinations() {
       setBest(s);
       store.set(BEST_KEY, String(s));
     }
-    if (s > 0) reportScore("combinations", s);
+    if (s > 0 && ticket.current) void submitRun(ticket.current, { words: foundRef.current });
+    ticket.current = null;
   }, []);
 
   // Hitung mundur; selesai saat waktu habis.
@@ -87,7 +101,9 @@ export default function Combinations() {
     if (found.includes(w)) return setMsg("Sudah ditemukan");
     if (!round.words.includes(w)) return setMsg("Tidak ada di daftar kata");
     const pts = scoreWord(w);
-    setFound([...found, w]);
+    const next = [...found, w];
+    setFound(next);
+    foundRef.current = next;
     setScore((s) => s + pts);
     setMsg(w.length === 6 ? `Semua huruf terpakai! +${pts}` : `Bagus! +${pts}`);
     if (w.length === 6) void fire(false, () => {});
@@ -191,7 +207,12 @@ export default function Combinations() {
         </div>
 
         {phase === "idle" ? (
-          <button type="button" onClick={begin} className="h-12 rounded-full bg-[var(--accent)] px-4 font-semibold text-[var(--bg)]">
+          <button
+            type="button"
+            onClick={begin}
+            disabled={!round}
+            className="h-12 rounded-full bg-[var(--accent)] px-4 font-semibold text-[var(--bg)] disabled:opacity-40"
+          >
             Mulai ({ROUND_SECONDS} detik)
           </button>
         ) : phase === "play" ? (
@@ -224,7 +245,7 @@ export default function Combinations() {
         <p className="text-center text-xs text-[var(--dim)]">
           4 huruf = 1 poin Â· 5 = 2 Â· 6 = 4 + bonus 5
           {" Â· "}
-          <button onClick={prepare} className="underline underline-offset-4 hover:text-[var(--fg)]">
+          <button onClick={() => void prepare()} className="underline underline-offset-4 hover:text-[var(--fg)]">
             Ronde baru
           </button>
         </p>

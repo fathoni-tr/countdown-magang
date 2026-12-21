@@ -37,6 +37,9 @@ export type Kotak = {
   delta: { hue: number; light: number };
 };
 
+/** Seed papan level tertentu dari seed tiket satu sesi (server membuat ulang papan yang sama). */
+export const boardSeed = (seed: number, level: number) => (seed ^ Math.imul(level, 0x9e3779b1)) >>> 0;
+
 const css = (h: number, s: number, l: number) => {
   const hue = ((h % 360) + 360) % 360;
   return `hsl(${Math.round(hue)} ${Math.round(s)}% ${Math.round(l * 10) / 10}%)`;

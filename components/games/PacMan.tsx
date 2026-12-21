@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { ticketPool } from "@/lib/arcaderun";
+import { InputLog } from "@/lib/inputlog";
+import { submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 import {
   COLS,
@@ -13,11 +15,15 @@ import {
   FRUIT_POS,
   FRUITS,
   LEFT,
+  LOG_SPEC,
+  MAX_STEPS,
   NONE,
   RIGHT,
   ROWS,
+  STEP,
   UP,
   createGame,
+  pressVals,
   frightWhite,
   fruitFor,
   idx,
@@ -26,10 +32,16 @@ import {
   wallLinks,
   type Dir,
   type Game,
+  type GameEvent,
   type Ghost,
 } from "@/lib/pacman";
 
 const BEST_KEY = "pacman-best";
+const tickets = ticketPool("pacman");
+
+/** Rekaman ronde untuk papan peringkat: langkah tetap + tekanan arah per langkah. */
+type Run = { ticket: RunTicket; log: InputLog; vals: number[]; steps: number; queue: Dir[]; acc: number };
+const newRun = (ticket: RunTicket): Run => ({ ticket, log: new InputLog(LOG_SPEC.fields), vals: [0, 0], steps: 0, queue: [], acc: 0 });
 /** Labirin 31 baris + 2 baris bawah untuk nyawa dan buah. */
 const VIEW_ROWS = ROWS + 2;
 
@@ -467,6 +479,7 @@ export default function PacMan() {
   const [hud, setHud] = useState({ score: 0, level: 1, lives: 3 });
   const [best, setBest] = useState(0);
   const [finalScore, setFinalScore] = useState(0);
+  const [loading, setLoading] = useState(false);
 
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -475,6 +488,8 @@ export default function PacMan() {
   const uiRef = useRef<Ui>("title");
   const bestRef = useRef(0);
   const swipe = useRef<{ id: number; x: number; y: number } | null>(null);
+  const runRef = useRef<Run | null>(null);
+  const startingRef = useRef(false);
 
   const setMode = useCallback((u: Ui) => {
     uiRef.current = u;
@@ -486,14 +501,29 @@ export default function PacMan() {
     bestRef.current = b;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBest(b);
+    tickets.warm();
   }, []);
 
-  const start = useCallback(() => {
-    gameRef.current = createGame();
+  // Ronde baru menunggu tiket (biasanya sudah diambil lebih dulu): seed tiket = keacakan ronde.
+  const start = useCallback(async () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setLoading(true);
+    const t = await tickets.take();
+    startingRef.current = false;
+    setLoading(false);
+    gameRef.current = createGame(t.seed);
+    runRef.current = newRun(t);
     setHud({ score: 0, level: 1, lives: 3 });
     setMode("running");
     hostRef.current?.focus({ preventScroll: true });
   }, [setMode]);
+
+  /** Tekanan arah masuk antrean; tiap langkah simulasi memakai paling banyak satu. */
+  const press = useCallback((d: Dir) => {
+    const r = runRef.current;
+    if (r && r.queue.length < 8) r.queue.push(d);
+  }, []);
 
   const togglePause = useCallback(() => {
     if (uiRef.current === "running") setMode("paused");
@@ -554,7 +584,9 @@ export default function PacMan() {
       setMode("over");
       setFinalScore(g.score);
       setHud({ score: g.score, level: g.level, lives: 0 });
-      if (g.score > 0) reportScore("pacman", g.score);
+      const r = runRef.current;
+      if (r && g.score > 0 && r.steps <= MAX_STEPS) void submitRun(r.ticket, { steps: r.steps, log: r.log.toString() });
+      runRef.current = null;
       if (g.score > bestRef.current) {
         bestRef.current = g.score;
         setBest(g.score);
@@ -570,8 +602,22 @@ export default function PacMan() {
       if (document.hidden) return;
       const g = gameRef.current;
       if (!g) return;
-      if (uiRef.current === "running" && dt > 0) {
-        const events = update(g, dt);
+      const run = runRef.current;
+      if (uiRef.current === "running" && dt > 0 && run) {
+        // Simulasi maju dalam langkah tetap (sama persis dengan pemutaran ulang server).
+        const events: GameEvent[] = [];
+        run.acc += dt;
+        while (run.acc >= STEP && g.phase !== "over") {
+          run.acc -= STEP;
+          const d = run.queue.shift();
+          if (d !== undefined) {
+            run.vals = pressVals(run.vals, d);
+            run.log.push(run.steps, run.vals);
+            input(g, d);
+          }
+          events.push(...update(g, STEP));
+          run.steps++;
+        }
         if (events.some((e) => e.kind === "over")) endGame(g);
         hudClock += dt;
         if (hudClock > 0.1 || events.length) {
@@ -618,7 +664,7 @@ export default function PacMan() {
         if (mode === "title" || mode === "over") return;
         e.preventDefault();
         if (mode === "paused") setMode("running");
-        if (gameRef.current) input(gameRef.current, d);
+        press(d);
       } else if (k === "p" || k === "escape") {
         if (mode === "running" || mode === "paused") {
           e.preventDefault();
@@ -628,7 +674,7 @@ export default function PacMan() {
         if (el && el.tagName === "BUTTON") return;
         if (mode === "title" || mode === "over") {
           e.preventDefault();
-          start();
+          void start();
         } else if (mode === "paused") {
           e.preventDefault();
           setMode("running");
@@ -637,7 +683,7 @@ export default function PacMan() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [start, togglePause, setMode]);
+  }, [start, togglePause, setMode, press]);
 
   // ---- usap layar: tiap 18 px geseran = satu arah, bisa berantai ----
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -651,7 +697,7 @@ export default function PacMan() {
     const dy = e.clientY - s.y;
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return;
     const d: Dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? RIGHT : LEFT) : dy > 0 ? DOWN : UP;
-    if (gameRef.current) input(gameRef.current, d);
+    press(d);
     swipe.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
   };
   const onPointerUp = () => {
@@ -710,7 +756,7 @@ export default function PacMan() {
                 <b className="text-[var(--fg)]">P</b> / <b className="text-[var(--fg)]">Esc</b> untuk jeda
               </li>
             </ul>
-            <PrimaryButton onClick={start}>Mulai</PrimaryButton>
+            <PrimaryButton onClick={start}>{loading ? "Menyiapkan…" : "Mulai"}</PrimaryButton>
           </Overlay>
         )}
 
@@ -731,7 +777,7 @@ export default function PacMan() {
               Tertinggi <b className="text-[var(--fg)]">{best}</b>
               {finalScore > 0 && finalScore >= best ? " · rekor baru!" : ""}
             </p>
-            <PrimaryButton onClick={start}>Main lagi</PrimaryButton>
+            <PrimaryButton onClick={start}>{loading ? "Menyiapkan…" : "Main lagi"}</PrimaryButton>
           </Overlay>
         )}
       </div>
@@ -766,7 +812,7 @@ function Overlay({ children, lower = false }: { children: React.ReactNode; lower
   );
 }
 
-function PrimaryButton({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+function PrimaryButton({ onClick, children }: { onClick: () => unknown; children: React.ReactNode }) {
   return (
     <button
       type="button"

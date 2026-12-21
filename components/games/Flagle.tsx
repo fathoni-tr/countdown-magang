@@ -1,18 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CountryInput from "./CountryInput";
 import { fire } from "@/lib/confetti";
 import { byCode, type Country } from "@/lib/geo/countries";
 import { direction8, flagUrl, guessRow } from "@/lib/geo/guess";
-import { MAX_GUESSES, TILES, isOver, isWon, newFlagle, parseFlagle, revealed, type FlagleState } from "@/lib/flagle";
-import { reportScore } from "@/lib/player";
+import { MAX_GUESSES, TILES, flagleFromSeed, isOver, isWon, parseFlagle, revealed, type FlagleState } from "@/lib/flagle";
+import { savedTicket } from "@/lib/geo/run";
+import { getTicket, localTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const WINS_KEY = "flagle-wins";
 const BEST_KEY = "flagle-best";
 const GAME_KEY = "flagle-game";
 const GREEN = "#22a55a";
+const GAME = "flagle";
 
 const km = (n: number) => `${Math.round(n).toLocaleString("id-ID")} km`;
 
@@ -49,6 +51,9 @@ export default function Flagle() {
   const [wins, setWins] = useState(0);
   const [best, setBest] = useState<number | null>(null);
   const [msg, setMsg] = useState("");
+  // Tiket ronde: soal = flagleFromSeed(ticket.seed) supaya server bisa memeriksa tebakan.
+  const ticket = useRef<RunTicket>(localTicket(GAME));
+  const req = useRef(0);
 
   const target = game ? byCode.get(game.code) ?? null : null;
   const won = !!game && isWon(game);
@@ -56,19 +61,33 @@ export default function Flagle() {
   const exclude = useMemo(() => new Set(game?.guesses ?? []), [game]);
   const open = useMemo(() => (game ? revealed(game) : new Set<number>()), [game]);
 
-  const start = useCallback(() => {
+  const start = useCallback(async () => {
+    const id = ++req.current;
     setWins(Number(store.get(WINS_KEY)) || 0);
     const rawBest = store.get(BEST_KEY);
     setBest(rawBest === null ? null : Number(rawBest) || null);
-    const saved = parseFlagle(store.get(GAME_KEY));
-    // Permainan yang sudah selesai tidak dipulihkan, supaya skor tidak dihitung dua kali.
-    setGame(saved && !isOver(saved) ? saved : newFlagle());
     setMsg("");
+    const raw = store.get(GAME_KEY);
+    const saved = parseFlagle(raw);
+    // Permainan yang sudah selesai tidak dipulihkan, supaya skor tidak dihitung dua kali.
+    if (saved && !isOver(saved)) {
+      // Tiket hanya dipakai lagi kalau cocok dengan soalnya; kalau tidak, ronde ini tidak dikirim.
+      const t = savedTicket(raw, GAME);
+      ticket.current = t && flagleFromSeed(t.seed).code === saved.code ? t : localTicket(GAME);
+      setGame(saved);
+      return;
+    }
+    // Soal baru menunggu tiket server sebentar (offline/timeout -> tiket lokal, ronde tidak dikirim).
+    setGame(null);
+    const t = await getTicket(GAME);
+    if (id !== req.current) return;
+    ticket.current = t;
+    setGame(flagleFromSeed(t.seed));
   }, []);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    start();
+    void start();
   }, [start]);
 
   const guess = (c: Country) => {
@@ -84,14 +103,14 @@ export default function Flagle() {
       store.set(WINS_KEY, String(w));
       store.set(BEST_KEY, String(b));
       store.set(GAME_KEY, "");
-      reportScore("flagle", w, b);
+      void submitRun(ticket.current, { guesses: next.guesses });
       setMsg(`Benar! Ketemu dalam ${next.guesses.length} tebakan.`);
       void fire(false, () => {});
     } else if (next.guesses.length >= MAX_GUESSES) {
       store.set(GAME_KEY, "");
       setMsg(`Kesempatan habis. Jawabannya ${target.name}.`);
     } else {
-      store.set(GAME_KEY, JSON.stringify(next));
+      store.set(GAME_KEY, JSON.stringify({ ...next, ticket: ticket.current }));
       setMsg("");
     }
   };
@@ -185,7 +204,7 @@ export default function Flagle() {
           </div>
           <button
             type="button"
-            onClick={start}
+            onClick={() => void start()}
             className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
           >
             Main lagi

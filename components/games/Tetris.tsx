@@ -5,19 +5,47 @@ import {
   CLEAR_DELAY,
   COLS,
   HIDDEN,
+  LOG_SPEC,
+  MAX_STEPS,
   ROWS,
+  STEP,
   TOTAL_ROWS,
   TetrisGame,
+  step,
   shapeOf,
   type PieceType,
 } from "@/lib/tetris";
-import { reportScore } from "@/lib/player";
+import { ticketPool } from "@/lib/arcaderun";
+import { InputLog } from "@/lib/inputlog";
+import { submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "tetris-best";
 /** Delayed Auto Shift & Auto Repeat Rate (detik). */
 const DAS = 0.17;
 const ARR = 0.05;
+const tickets = ticketPool("tetris");
+
+/** Ronde yang sedang berjalan: tiket + rekaman aksi per langkah tetap. */
+type Run = {
+  ticket: RunTicket;
+  log: InputLog;
+  vals: number[];
+  steps: number;
+  /** Sisa waktu nyata yang belum diubah jadi langkah. */
+  acc: number;
+  /** Aksi yang menunggu langkah berikutnya: kiri, kanan, putar kiri, putar kanan, turun pelan, jatuh, simpan. */
+  act: number[];
+};
+const newRun = (ticket: RunTicket): Run => ({
+  ticket,
+  log: new InputLog(LOG_SPEC.fields),
+  vals: Array<number>(LOG_SPEC.fields).fill(0),
+  steps: 0,
+  acc: 0,
+  act: Array<number>(LOG_SPEC.fields - 1).fill(0),
+});
 
 type Status = "ready" | "playing" | "paused" | "over";
 
@@ -163,6 +191,8 @@ export default function Tetris() {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gameRef = useRef<TetrisGame | null>(null);
+  const runRef = useRef<Run | null>(null);
+  const startingRef = useRef(false);
   const paletteRef = useRef<Palette | null>(null);
   const cellRef = useRef(26);
   const statusRef = useRef<Status>("ready");
@@ -180,8 +210,8 @@ export default function Tetris() {
     const b = Number(store.get(BEST_KEY)) || 0;
     bestRef.current = b;
     // Rekor dari localStorage hanya ada di klien.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setBest(b);
+    tickets.warm();
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
     reducedRef.current = mq.matches;
     const onMq = () => (reducedRef.current = mq.matches);
@@ -314,16 +344,28 @@ export default function Tetris() {
     const i = input.current;
     i.left = i.right = i.soft = false;
     i.dir = 0;
+    const run = runRef.current;
+    if (run) {
+      run.act.fill(0);
+      run.acc = 0;
+    }
   };
 
   const start = useCallback(() => {
-    gameRef.current = new TetrisGame();
-    seen.current = { rev: -1, clear: null };
-    releaseAll();
-    setRecord(false);
-    setToast(null);
-    syncHud();
-    go("playing");
+    if (startingRef.current) return;
+    startingRef.current = true;
+    // Tiket diambil lebih dulu (biasanya sudah siap): seed tiket -> urutan 7-bag ronde ini.
+    void tickets.take().then((t) => {
+      startingRef.current = false;
+      gameRef.current = new TetrisGame(rng(t.seed));
+      runRef.current = newRun(t);
+      seen.current = { rev: -1, clear: null };
+      releaseAll();
+      setRecord(false);
+      setToast(null);
+      syncHud();
+      go("playing");
+    });
   }, [go, syncHud]);
 
   const finish = useCallback(() => {
@@ -337,7 +379,9 @@ export default function Tetris() {
       setBest(g.score);
       store.set(BEST_KEY, String(g.score));
     }
-    if (g.score >= 1) reportScore("tetris", g.score);
+    const r = runRef.current;
+    if (r && g.score >= 1 && r.steps <= MAX_STEPS) void submitRun(r.ticket, { steps: r.steps, log: r.log.toString() });
+    runRef.current = null;
   }, [go, syncHud]);
 
   const togglePause = useCallback(() => {
@@ -362,20 +406,32 @@ export default function Tetris() {
       const g = gameRef.current;
       if (!g) return;
       const i = input.current;
-      if (i.dir) {
-        i.das += dt;
-        if (i.das >= DAS) {
-          i.arr += dt;
-          while (i.arr >= ARR) {
-            i.arr -= ARR;
-            if (!g.move(i.dir)) {
-              i.arr = 0;
-              break;
+      const run = runRef.current;
+      // Langkah tetap (bukan frame-time): aksi pemain dipakai di awal langkah, persis seperti
+      // pemutaran ulang server. DAS/ARR hanya menambah jumlah geser langkah itu.
+      if (run) {
+        run.acc += dt;
+        while (run.acc >= STEP && !g.over) {
+          run.acc -= STEP;
+          if (i.dir) {
+            i.das += STEP;
+            if (i.das >= DAS) {
+              i.arr += STEP;
+              const f = i.dir < 0 ? 0 : 1;
+              while (i.arr >= ARR) {
+                i.arr -= ARR;
+                if (run.act[f]! < LOG_SPEC.max[f]!) run.act[f]!++;
+              }
             }
           }
+          for (let f = 0; f < run.act.length; f++) run.vals[f] = run.act[f]!;
+          run.vals[7] = i.soft ? 1 : 0;
+          run.log.push(run.steps, run.vals);
+          step(g, run.vals);
+          run.act.fill(0);
+          run.steps++;
         }
       }
-      g.tick(dt, i.soft);
       if (g.lastClear && g.lastClear !== seen.current.clear) {
         seen.current.clear = g.lastClear;
         const { count, points, levelUp } = g.lastClear;
@@ -422,11 +478,13 @@ export default function Tetris() {
   }, [go]);
 
   /* ---------- aksi (dipakai keyboard, tombol, gestur) ---------- */
-  const act = useCallback(
-    (fn: (g: TetrisGame) => unknown) => {
-      const g = gameRef.current;
-      if (!g || statusRef.current !== "playing") return;
-      fn(g);
+  /** Antrekan satu aksi untuk langkah simulasi berikutnya (sama persis dengan isi rekaman). */
+  const queue = useCallback(
+    (field: number) => {
+      if (statusRef.current !== "playing") return;
+      const run = runRef.current;
+      if (!run) return;
+      if (run.act[field]! < LOG_SPEC.max[field]!) run.act[field]!++;
       draw();
     },
     [draw],
@@ -441,9 +499,11 @@ export default function Tetris() {
       i.dir = dir;
       i.das = 0;
       i.arr = 0;
-      act((g) => g.move(dir));
+      const run = runRef.current;
+      const f = dir < 0 ? 0 : 1;
+      if (run && run.act[f]! < LOG_SPEC.max[f]!) run.act[f]!++;
     },
-    [act],
+    [],
   );
 
   const release = useCallback((dir: -1 | 1) => {
@@ -494,14 +554,14 @@ export default function Tetris() {
           return;
         case "ArrowUp":
         case "x":
-          return act((g) => g.rotate(1));
+          return queue(3);
         case "z":
-          return act((g) => g.rotate(-1));
+          return queue(2);
         case " ":
-          return act((g) => g.hardDrop());
+          return queue(5);
         case "c":
         case "Shift":
-          return act((g) => g.holdPiece());
+          return queue(6);
       }
     };
     const up = (e: KeyboardEvent) => {
@@ -515,7 +575,7 @@ export default function Tetris() {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
     };
-  }, [act, press, release, start, togglePause]);
+  }, [press, queue, release, start, togglePause]);
 
   /* ---------- gestur di papan ---------- */
   const gesture = useRef({ id: -1, x: 0, y: 0, sx: 0, sy: 0, t: 0, moved: false });
@@ -527,17 +587,19 @@ export default function Tetris() {
   const onPointerMove = (e: React.PointerEvent) => {
     const g = gesture.current;
     if (g.id !== e.pointerId) return;
-    const step = cellRef.current;
-    while (Math.abs(e.clientX - g.x) >= step) {
+    const cellPx = cellRef.current;
+    const run = runRef.current;
+    while (Math.abs(e.clientX - g.x) >= cellPx) {
       const dir = e.clientX > g.x ? 1 : -1;
-      act((game) => game.move(dir));
-      g.x += dir * step;
+      const f = dir < 0 ? 0 : 1;
+      if (run && run.act[f]! < LOG_SPEC.max[f]!) run.act[f]!++;
+      g.x += dir * cellPx;
       g.moved = true;
     }
     // Seret pelan ke bawah = turun per sel (soft drop manual).
-    while (e.clientY - g.y >= step * 1.2) {
-      act((game) => game.softStep());
-      g.y += step * 1.2;
+    while (e.clientY - g.y >= cellPx * 1.2) {
+      if (run && run.act[4]! < LOG_SPEC.max[4]!) run.act[4]!++;
+      g.y += cellPx * 1.2;
       g.moved = true;
     }
   };
@@ -549,9 +611,9 @@ export default function Tetris() {
     const dy = e.clientY - g.sy;
     const dt = performance.now() - g.t;
     const fast = dt < 260;
-    if (fast && dy > 48 && dy > Math.abs(dx) * 1.5) act((game) => game.hardDrop());
-    else if (fast && dy < -48 && -dy > Math.abs(dx) * 1.5) act((game) => game.holdPiece());
-    else if (!g.moved && Math.hypot(dx, dy) < 10 && dt < 350) act((game) => game.rotate(1));
+    if (fast && dy > 48 && dy > Math.abs(dx) * 1.5) queue(5);
+    else if (fast && dy < -48 && -dy > Math.abs(dx) * 1.5) queue(6);
+    else if (!g.moved && Math.hypot(dx, dy) < 10 && dt < 350) queue(3);
   };
 
   const W = COLS * cell;
@@ -652,7 +714,7 @@ export default function Tetris() {
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => act((g) => g.holdPiece())}
+            onClick={() => queue(6)}
             disabled={!playing}
             aria-label={hud.hold ? `Simpan: bidak ${hud.hold}` : "Simpan bidak"}
             className="tetris-box block w-full rounded-[6px] border-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-default"
@@ -700,13 +762,13 @@ export default function Tetris() {
           <Icon d="M9 5 L16 12 L9 19" />
         </PadButton>
         <span />
-        <PadButton label="Putar kiri" onDown={() => act((g) => g.rotate(-1))}>
+        <PadButton label="Putar kiri" onDown={() => queue(2)}>
           <Icon d="M9 4 L5 8 L9 12 M5 8 H14 A5 5 0 0 1 14 18 H9" />
         </PadButton>
-        <PadButton label="Putar kanan" onDown={() => act((g) => g.rotate(1))}>
+        <PadButton label="Putar kanan" onDown={() => queue(3)}>
           <Icon d="M15 4 L19 8 L15 12 M19 8 H10 A5 5 0 0 0 10 18 H15" />
         </PadButton>
-        <PadButton label="Jatuhkan" onDown={() => act((g) => g.hardDrop())}>
+        <PadButton label="Jatuhkan" onDown={() => queue(5)}>
           <Icon d="M12 4 V15 M7 10 L12 15 L17 10 M6 20 H18" />
         </PadButton>
       </div>

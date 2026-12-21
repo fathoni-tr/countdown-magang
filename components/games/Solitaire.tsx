@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 import {
   RANK_LABEL,
@@ -15,6 +15,7 @@ import {
   deal,
   drawScore,
   drawStock,
+  encodeMove,
   findHint,
   firstFoundationMove,
   foundationPile,
@@ -394,7 +395,8 @@ function layout(game: Game, geo: Geo): { pos: Map<number, CardPos>; height: numb
 /* Komponen                                                            */
 /* ------------------------------------------------------------------ */
 
-type Play = { game: Game; score: number };
+/** log = langkah pemain sejak pembagian (lib/solitaire.ts encodeMove), dikirim ke server saat menang. */
+type Play = { game: Game; score: number; log: number[] };
 type Drag = {
   loc: Loc;
   ids: number[];
@@ -435,6 +437,10 @@ export default function Solitaire() {
   const lastTap = useRef({ t: 0, key: "" });
   const cheered = useRef(false);
   const counted = useRef(false);
+  // Tiket ronde: kartu dibagi dari seed-nya. `round` naik tiap permintaan pembagian baru supaya
+  // tiket yang datang terlambat untuk pembagian lama diabaikan.
+  const ticket = useRef<RunTicket | null>(null);
+  const round = useRef(0);
 
   const game = play?.game ?? null;
   const won = !!game && isWon(game);
@@ -452,7 +458,7 @@ export default function Solitaire() {
   const begin = useCallback((s: number, draw: 1 | 3) => {
     setSeed(s);
     setDrawMode(draw);
-    setPlay({ game: deal(s, draw), score: 0 });
+    setPlay({ game: deal(s, draw), score: 0, log: [] });
     setHistory([]);
     setElapsed(0);
     setStarted(false);
@@ -466,15 +472,31 @@ export default function Solitaire() {
     counted.current = false;
   }, []);
 
-  const newSeed = () => Math.floor(Math.random() * 2 ** 31);
+  /** Pembagian baru: tunggu tiket sebentar (meja kosong), lalu bagi kartu dari seed tiket. */
+  const fresh = useCallback(
+    (draw: 1 | 3) => {
+      const my = ++round.current;
+      ticket.current = null;
+      setDrawMode(draw);
+      setPlay(null);
+      setHistory([]);
+      setResult(null);
+      void getTicket("solitaire").then((t) => {
+        if (round.current !== my) return;
+        ticket.current = t;
+        begin(t.seed, draw);
+      });
+    },
+    [begin],
+  );
 
   useEffect(() => {
     // Baca localStorage dan bagi kartu di klien saja, bukan saat render.
     const draw: 1 | 3 = store.get(DRAW_KEY) === "3" ? 3 : 1;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setStats({ wins: readInt(WINS_KEY), best: readInt(BEST_KEY), bestScore: readInt(SCORE_KEY), played: readInt(PLAYED_KEY) });
-    begin(newSeed(), draw);
-  }, [begin]);
+    fresh(draw);
+  }, [fresh]);
 
   /* ---------- ukuran meja ---------- */
 
@@ -514,7 +536,7 @@ export default function Solitaire() {
   const apply = (next: Play, record = true) => {
     if (!play) return;
     if (record) setHistory((h) => [...h, play].slice(-300));
-    setPlay({ game: next.game, score: Math.max(0, next.score) });
+    setPlay({ game: next.game, score: Math.max(0, next.score), log: next.log });
     setHint(null);
     if (!started) setStarted(true);
     if (!counted.current) {
@@ -529,7 +551,7 @@ export default function Solitaire() {
     if (!play) return false;
     const next = moveCard(play.game, from, to);
     if (!next) return false;
-    apply({ game: next, score: play.score + moveScore(play.game, from, to) });
+    apply({ game: next, score: play.score + moveScore(play.game, from, to), log: [...play.log, encodeMove(from, to)] });
     return true;
   };
 
@@ -538,7 +560,7 @@ export default function Solitaire() {
     const g = play.game;
     const next = drawStock(g);
     if (next === g) return;
-    apply({ game: next, score: play.score + drawScore(g) });
+    apply({ game: next, score: play.score + drawScore(g), log: [...play.log, 0] });
   };
 
   const undo = () => {
@@ -573,7 +595,8 @@ export default function Solitaire() {
     if (d === drawMode) return;
     store.set(DRAW_KEY, String(d));
     // Belum ada langkah: bagian kartu sama, cuma aturan ambilnya yang berubah.
-    begin(started || history.length ? newSeed() : seed, d);
+    if (started || history.length || !play) fresh(d);
+    else begin(seed, d);
   };
 
   /* ---------- auto-complete ---------- */
@@ -583,12 +606,13 @@ export default function Solitaire() {
     const t = setTimeout(() => {
       const g = play.game;
       const mv = firstFoundationMove(g);
+      // Langkah otomatis tidak masuk log: server menjalankan autoFinish() sendiri.
       if (mv) {
         const next = moveCard(g, mv.from, mv.to);
-        if (next) setPlay({ game: next, score: play.score + moveScore(g, mv.from, mv.to) });
+        if (next) setPlay({ game: next, score: play.score + moveScore(g, mv.from, mv.to), log: play.log });
       } else {
         const next = drawStock(g);
-        if (next !== g) setPlay({ game: next, score: play.score });
+        if (next !== g) setPlay({ game: next, score: play.score, log: play.log });
       }
     }, 95);
     return () => clearTimeout(t);
@@ -612,7 +636,9 @@ export default function Solitaire() {
     setStats((s) => ({ ...s, wins, best, bestScore }));
     setResult({ secs, score: final, bonus, record: prevBest === 0 || secs < prevBest });
     void fire(false, () => {});
-    reportScore("solitaire", wins, best);
+    // Server memutar ulang log dari pembagian seed tiket; waktu papan peringkat = jam server.
+    if (ticket.current) void submitRun(ticket.current, { draw: play.game.draw, log: play.log });
+    ticket.current = null;
   }, [won, play, elapsed]);
 
   /* ---------- animasi FLIP: kartu meluncur dari posisi lama ---------- */
@@ -856,7 +882,7 @@ export default function Solitaire() {
       >
         {/* Toolbar */}
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 px-2 pt-2 sm:px-3 sm:pt-3">
-          <button type="button" onClick={() => begin(newSeed(), drawMode)} className={`${btn} bg-[#f3c140] text-[#2b2207] hover:bg-[#f8cd5a]`}>
+          <button type="button" onClick={() => fresh(drawMode)} className={`${btn} bg-[#f3c140] text-[#2b2207] hover:bg-[#f8cd5a]`}>
             <Icon name="new" />
             Game Baru
           </button>
@@ -1045,7 +1071,7 @@ export default function Solitaire() {
                 {result.bonus > 0 && <p className="mt-2 text-xs text-[#5b7a66]">Termasuk bonus waktu +{result.bonus}</p>}
                 <button
                   type="button"
-                  onClick={() => begin(newSeed(), drawMode)}
+                  onClick={() => fresh(drawMode)}
                   className={`${btn} mt-4 bg-[#f3c140] text-[#2b2207] hover:bg-[#f8cd5a]`}
                 >
                   <Icon name="new" />

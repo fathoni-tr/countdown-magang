@@ -3,6 +3,7 @@
 import { byCode } from "./geo/countries";
 import { CITIES, cityByName, type City } from "./geo/cities";
 import { bearingDeg, haversineKm, normalizeName } from "./geo/map";
+import { rng } from "./rng";
 
 export const MAX_GUESSES = 6;
 
@@ -69,10 +70,13 @@ export function searchCities(q: string, limit = 6, exclude?: Set<string>): City[
 }
 
 /** Kota acak untuk soal baru; `avoid` = nama kota soal sebelumnya. */
-export function pickCity(avoid: string | null = null): City {
+export function pickCity(avoid: string | null = null, rand = Math.random): City {
   const pool = CITIES.filter((c) => c.name !== avoid);
-  return pool[Math.floor(Math.random() * pool.length)];
+  return pool[Math.floor(rand() * pool.length)];
 }
+
+/** Kota misteri ronde dari seed tiket (klien & server). */
+export const townleAnswer = (seed: number): string => pickCity(null, rng(seed)).name;
 
 // ---------- perbandingan ----------
 

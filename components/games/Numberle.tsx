@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import type { Mark } from "@/lib/games";
 import { LEN, ROWS, checkEquation, makeTarget, scoreGuess, type Check } from "@/lib/numberle";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const WINS_KEY = "numberle-wins";
@@ -41,8 +42,10 @@ const svg = {
 const BOARD_W = "min(92vw,440px)";
 
 export default function Numberle() {
-  // Target dibuat setelah mount supaya SSR sama dengan render pertama klien.
+  // Target dibuat setelah mount (SSR sama dengan render pertama klien) dari seed tiket server,
+  // supaya server bisa membuat ulang persamaannya saat ronde dikirim.
   const [answer, setAnswer] = useState("");
+  const [ticket, setTicket] = useState<RunTicket | null>(null);
   const [rows, setRows] = useState<string[]>([]);
   const [cur, setCur] = useState("");
   const [msg, setMsg] = useState("");
@@ -50,14 +53,21 @@ export default function Numberle() {
   const [help, setHelp] = useState(false);
   const [wins, setWins] = useState(0);
   const [best, setBest] = useState(0);
+  const req = useRef(0);
 
   const start = useCallback(() => {
+    const id = ++req.current;
     setWins(Number(store.get(WINS_KEY)) || 0);
     setBest(Number(store.get(BEST_KEY)) || 0);
-    setAnswer(makeTarget());
+    setAnswer("");
     setRows([]);
     setCur("");
     setMsg("");
+    void getTicket("numberle").then((t) => {
+      if (id !== req.current) return;
+      setTicket(t);
+      setAnswer(makeTarget(rng(t.seed)));
+    });
   }, []);
 
   useEffect(() => {
@@ -70,11 +80,12 @@ export default function Numberle() {
 
   const type = useCallback(
     (ch: string) => {
-      if (!answer || over) return;
+      // Boleh mengetik selama soal masih dimuat (tiket biasanya datang sekejap).
+      if (over) return;
       setMsg("");
       setCur((c) => (c.length >= LEN ? c : c + ch));
     },
-    [answer, over],
+    [over],
   );
 
   const back = useCallback(() => {
@@ -84,13 +95,14 @@ export default function Numberle() {
   }, [over]);
 
   const enter = useCallback(() => {
-    if (!answer || over) return;
+    if (over) return;
     const res = checkEquation(cur);
     if (res !== "ok") {
       setMsg(REASON[res]);
       setShake((n) => n + 1);
       return;
     }
+    if (!answer) return setMsg("Memuat soal…");
     const next = [...rows, cur];
     setRows(next);
     setCur("");
@@ -101,13 +113,13 @@ export default function Numberle() {
       setBest(b);
       store.set(WINS_KEY, String(w));
       store.set(BEST_KEY, String(b));
-      reportScore("numberle", w, b);
+      if (ticket) void submitRun(ticket, { guesses: next });
       setMsg(["Jenius!", "Luar biasa!", "Hebat!", "Mantap!", "Bagus!", "Nyaris!"][next.length - 1]);
       void fire(false, () => {});
     } else if (next.length >= ROWS) {
       setMsg("Kesempatan habis");
     }
-  }, [answer, best, cur, over, rows, wins]);
+  }, [answer, best, cur, over, rows, ticket, wins]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -127,8 +139,6 @@ export default function Numberle() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [back, enter, type]);
-
-  if (!answer) return <div className="w-[min(94vw,480px)] text-sm text-[var(--dim)]">Memuat…</div>;
 
   const marks = rows.map((r) => scoreGuess(r, answer));
   const keyMark = new Map<string, Mark>();

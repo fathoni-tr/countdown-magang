@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 import { isHole, isSolved, makePuzzle, marks, MAX_SWAPS, swap, type Grid, type Mark } from "@/lib/waffle";
 
@@ -28,8 +29,19 @@ export default function Waffle() {
   const [wins, setWins] = useState(0);
   const [help, setHelp] = useState(false);
 
-  const start = useCallback(() => {
-    const p = makePuzzle();
+  // Tiket soal ini + rekaman tukar [a, b]; dikirim saat menang supaya server bisa memutar ulang.
+  const ticket = useRef<RunTicket | null>(null);
+  const swaps = useRef<[number, number][]>([]);
+  const gen = useRef(0);
+
+  const start = useCallback(async () => {
+    const g = ++gen.current;
+    setPz(null);
+    const t = await getTicket("waffle");
+    if (g !== gen.current) return;
+    const p = makePuzzle(rng(t.seed));
+    ticket.current = t;
+    swaps.current = [];
     setPz(p);
     setGrid(p.grid);
     setLeft(MAX_SWAPS);
@@ -40,7 +52,7 @@ export default function Waffle() {
     // Baca localStorage & acak soal setelah mount agar tidak beda dengan render server.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setWins(Number(store.get(WINS_KEY)) || 0);
-    start();
+    void start();
   }, [start]);
 
   const won = !!pz && isSolved(grid, pz.solution);
@@ -52,6 +64,7 @@ export default function Waffle() {
     if (sel === null) return setSel(i);
     if (sel === i) return setSel(null);
     const next = swap(grid, sel, i);
+    swaps.current.push([sel, i]);
     setGrid(next);
     setSel(null);
     setLeft((l) => l - 1);
@@ -60,7 +73,8 @@ export default function Waffle() {
       const w = wins + 1;
       setWins(w);
       store.set(WINS_KEY, String(w));
-      reportScore("waffle", w, MAX_SWAPS - left + 1);
+      if (ticket.current) void submitRun(ticket.current, { swaps: swaps.current });
+      ticket.current = null;
     }
   };
 
@@ -76,7 +90,7 @@ export default function Waffle() {
           <div className="text-xs text-[var(--dim)]">Tukar huruf sampai 6 kata tersusun</div>
         </div>
         <div className="flex gap-1.5">
-          <IconBtn label="Ganti soal" onClick={start}>
+          <IconBtn label="Ganti soal" onClick={() => void start()}>
             <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5" />
           </IconBtn>
           <IconBtn label="Cara main" onClick={() => setHelp((h) => !h)} pressed={help}>
@@ -139,7 +153,7 @@ export default function Waffle() {
         {done ? (
           <>
             {won ? `Beres! Sisa ${left} tukar. ` : "Kehabisan tukar. "}
-            <button onClick={start} className="underline underline-offset-4 hover:text-[var(--fg)]">
+            <button onClick={() => void start()} className="underline underline-offset-4 hover:text-[var(--fg)]">
               Main lagi
             </button>
           </>

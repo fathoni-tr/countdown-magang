@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { SIZES, isSolved, shuffle, slideAt, solved, tileForDir, type Board, type Dir } from "@/lib/puzzle15";
+import { RANKED_SIZE, SIZES, isSolved, shuffle, slideAt, solved, tileForDir, type Board, type Dir } from "@/lib/puzzle15";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 type Size = (typeof SIZES)[number];
@@ -42,18 +43,36 @@ export default function Puzzle15() {
   const timer = useRef<{ acc: number; since: number | null }>({ acc: 0, since: null });
   const swiped = useRef(false);
   const tray = useRef<HTMLDivElement>(null);
+  // Rekaman ronde 4x4 untuk papan peringkat: tiket (papan diacak dari seed-nya) + index ubin yang
+  // digeser. `round` naik tiap papan baru supaya tiket yang terlambat untuk papan lama diabaikan.
+  const run = useRef<{ round: number; ticket: RunTicket | null; taps: number[] }>({ round: 0, ticket: null, taps: [] });
 
   const now = () => timer.current.acc + (timer.current.since === null ? 0 : performance.now() - timer.current.since);
 
   const newGame = useCallback((size: Size) => {
+    const my = run.current.round + 1;
+    run.current = { round: my, ticket: null, taps: [] };
     setN(size);
-    setBoard(shuffle(size));
     setMoves(0);
     setElapsed(0);
     setWon(false);
     setRecord({ moves: false, ms: false });
     setBest(readBest(size));
     timer.current = { acc: 0, since: null };
+    if (size !== RANKED_SIZE) {
+      setBoard(shuffle(size));
+      setReady(true);
+      return;
+    }
+    // 4x4 masuk papan peringkat: tunggu tiket sebentar, papan diacak dari seed-nya.
+    setReady(false);
+    setBoard(solved(size));
+    void getTicket("puzzle15").then((t) => {
+      if (run.current.round !== my) return;
+      run.current.ticket = t;
+      setBoard(shuffle(size, rng(t.seed)));
+      setReady(true);
+    });
   }, []);
 
   // Acak di klien saja supaya render server tetap deterministik.
@@ -61,7 +80,6 @@ export default function Puzzle15() {
     const saved = Number(store.get(SIZE_KEY));
     // eslint-disable-next-line react-hooks/set-state-in-effect
     newGame((SIZES as readonly number[]).includes(saved) ? (saved as Size) : 4);
-    setReady(true);
   }, [newGame]);
 
   // Jam: berdetak hanya saat berjalan.
@@ -110,10 +128,12 @@ export default function Puzzle15() {
       });
       setBest(next);
       store.set(bestKey(n), JSON.stringify(next));
-      if (n === 4) {
+      if (n === RANKED_SIZE) {
         const wins = (Number(store.get(WINS_KEY)) || 0) + 1;
         store.set(WINS_KEY, String(wins));
-        reportScore("puzzle15", wins, next.moves ?? totalMoves);
+        // Server memutar ulang ketukan dari papan seed tiket dan menghitung langkahnya sendiri.
+        if (run.current.ticket) void submitRun(run.current.ticket, { taps: run.current.taps });
+        run.current.ticket = null;
       }
       void fire(false, () => {});
     },
@@ -122,16 +142,17 @@ export default function Puzzle15() {
 
   const slide = useCallback(
     (index: number) => {
-      if (won || index < 0) return;
+      if (won || index < 0 || !ready) return;
       const r = slideAt(board, n, index);
       if (!r) return;
       if (timer.current.since === null) timer.current.since = performance.now();
+      run.current.taps.push(index);
       const total = moves + r.moved;
       setBoard(r.board);
       setMoves(total);
       if (isSolved(r.board)) win(total);
     },
-    [board, n, moves, won, win],
+    [board, n, moves, won, win, ready],
   );
 
   // Panah memindah ubin ke lubang searah panah.

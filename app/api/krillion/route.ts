@@ -1,48 +1,51 @@
 import { clientIp, crossSite, MAX_BODY_BYTES } from "@/lib/chat/bus";
 import { validate } from "@/lib/chat/moderation";
+import { limiter, readCapped } from "@/lib/http";
 import { canonical, normalize, PROMPT_BY_ID, points, validKey } from "@/lib/krillion";
-import { submit, top, warm } from "@/lib/krillion-store";
+import { submit, top } from "@/lib/krillion-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const json = (body: unknown, status = 200) =>
-  Response.json(body, { status, headers: { "cache-control": "no-store" } });
+const json = (body: unknown, status = 200, cacheControl = "no-store") =>
+  Response.json(body, { status, headers: { "cache-control": cacheControl } });
 
-// Rate limit sendiri: 1 permintaan/detik per IP (rateLimit milik chat 3 detik, terlalu lambat untuk game).
-const MAX_IPS = 5000;
-const lastHit = new Map<string, number>();
-function allow(ip: string, now = Date.now()): boolean {
-  const prev = lastHit.get(ip);
-  if (prev !== undefined && now - prev < 1000) return false;
-  if (lastHit.size >= MAX_IPS) {
-    for (const [k, t] of lastHit) if (now - t >= 1000) lastHit.delete(k);
-    if (lastHit.size >= MAX_IPS) return false;
-  }
-  lastHit.set(ip, now);
-  return true;
-}
+// Kiriman jawaban: 1 per detik per IP (rateLimit milik chat 3 detik, terlalu lambat untuk game).
+const allowPost = limiter(1000, 1, 5000);
+// Baca: CDN 10 detik + cache per instance 5 detik per prompt + rate limit per IP, sama seperti
+// /api/leaderboard, supaya GET yang dibanjiri tidak sampai ke Supabase.
+const allowGet = limiter(10_000, 100, 5000);
+const CDN = "public, s-maxage=10, stale-while-revalidate=50";
+const CACHE_MS = 5000;
+const cache = new Map<string, { at: number; entries: Awaited<ReturnType<typeof top>> }>();
 
 export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
-  const warmIds = sp.get("warm");
-  if (warmIds) {
-    for (const w of warmIds.split(",").slice(0, 10)) if (Object.hasOwn(PROMPT_BY_ID, w)) warm(w);
-    return json({ ok: true });
-  }
+  // ?warm= dulu memaksa tulis seed ke database dari GET publik. Seed sekarang hanya dibuat saat
+  // jawaban pertama prompt itu dikirim / dibaca, jadi warm cukup dijawab tanpa kerja apa pun.
+  if (sp.has("warm")) return json({ ok: true });
   const id = sp.get("prompt");
   if (!id || !Object.hasOwn(PROMPT_BY_ID, id)) return json({ reason: "bad-prompt" }, 400);
+  const hit = cache.get(id);
+  if (hit && Date.now() - hit.at < CACHE_MS) return json({ entries: hit.entries }, 200, CDN);
+  if (!allowGet(clientIp(req.headers))) {
+    if (hit) return json({ entries: hit.entries, stale: true });
+    return json({ reason: "slow-down" }, 429);
+  }
   try {
-    return json({ entries: await top(id, 10) });
+    const entries = await top(id, 10);
+    cache.set(id, { at: Date.now(), entries });
+    return json({ entries }, 200, CDN);
   } catch {
+    if (hit) return json({ entries: hit.entries, stale: true });
     return json({ reason: "unavailable" }, 503);
   }
 }
 
 export async function POST(req: Request) {
   if (crossSite(req.headers)) return json({ reason: "origin" }, 403);
-  const text = await req.text();
-  if (text.length > MAX_BODY_BYTES) return json({ reason: "too-large" }, 413);
+  const text = await readCapped(req, MAX_BODY_BYTES);
+  if (text === null) return json({ reason: "too-large" }, 413);
   let b: { prompt?: unknown; answer?: unknown };
   try {
     b = JSON.parse(text);
@@ -55,9 +58,10 @@ export async function POST(req: Request) {
   const key = canonical(b.prompt, normalize(b.answer));
   if (!validKey(key)) return json({ reason: "invalid" }, 400);
   if (!validate(key).ok) return json({ reason: "bad-word" }, 400);
-  if (!allow(clientIp(req.headers))) return json({ reason: "slow-down" }, 429);
+  if (!allowPost(clientIp(req.headers))) return json({ reason: "slow-down" }, 429);
   try {
     const r = await submit(b.prompt, key);
+    cache.delete(b.prompt);
     return json({
       key,
       approved: r.approved,

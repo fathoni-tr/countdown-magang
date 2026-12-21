@@ -9,25 +9,32 @@
 // Mekaniknya tetap dari lib/flappy.ts (murni, ada tesnya). Di sini hanya
 // gambar: seluruh gerak hidup di ref dan digambar langsung ke canvas, React
 // memegang layar (mulai/bermain/selesai) dan HUD yang diperbarui ~10x/detik.
+//
+// Papan peringkat: ronde dibuat dari seed tiket server, simulasi berjalan dengan langkah tetap
+// 1/60 detik, dan jumlah kepakan per langkah direkam lalu dikirim saat selesai (lib/runs/games/flappyrupiah.ts).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import {
   BIRD_X,
   GATE_BONUS,
   GROUND_Y,
+  LOG_SPEC,
   NOTE_VALUES,
   RATE0,
+  STEP_MS,
   WORLD_H,
   WORLD_W,
-  flap,
   makeFlappy,
   notePos,
   pipeRects,
-  step,
+  scoreOf,
+  stepLogged,
   type Flappy,
 } from "@/lib/flappy";
+import { InputLog } from "@/lib/inputlog";
 import { formatRupiah } from "@/lib/money";
-import { reportScore } from "@/lib/player";
+import { NextTicket } from "@/lib/nextticket";
+import { submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "flappyrupiah-best";
@@ -38,6 +45,9 @@ const RATE_PER_UNIT = 26;
 const DAYS = ["15 Des", "16 Des", "17 Des", "18 Des", "19 Des"];
 
 type Phase = "start" | "playing" | "over";
+
+/** Tiket papan peringkat diambil lebih awal supaya ronde bisa langsung mulai dari seed server. */
+const tickets = new NextTicket("flappyrupiah");
 
 /** Warna dipaku (tidak ikut tema) supaya chart tetap terang di terang & gelap. */
 const INK = "#1f2937";
@@ -381,6 +391,14 @@ export default function FlappyRupiah() {
   const phaseRef = useRef<Phase>("start");
   const bestRef = useRef(0);
   const trailRef = useRef<number[]>([]);
+  /** Jumlah kepakan kumulatif ronde ini (masuk rekaman; stepLogged mengepak saat naik). */
+  const flapsRef = useRef(0);
+  // Rekaman ronde untuk papan peringkat: tiket, input per langkah, dan jumlah langkah.
+  const ticketRef = useRef<RunTicket | null>(null);
+  const logRef = useRef(new InputLog(LOG_SPEC.fields));
+  const stepsRef = useRef(0);
+  const starting = useRef(false);
+  const [loading, setLoading] = useState(false);
 
   const [phase, setPhase] = useState<Phase>("start");
   const [rate, setRate] = useState(RATE0);
@@ -391,15 +409,27 @@ export default function FlappyRupiah() {
   const [newBest, setNewBest] = useState(false);
 
   const startGame = useCallback(() => {
-    runRef.current = makeFlappy((Math.random() * 0x7fffffff) | 0);
-    trailRef.current = [];
-    phaseRef.current = "playing";
-    setRate(RATE0);
-    setPeak(RATE0);
-    setGates(0);
-    setNotes(0);
-    setNewBest(false);
-    setPhase("playing");
+    if (starting.current) return;
+    starting.current = true;
+    setLoading(true);
+    // Biasanya tiket sudah siap (diambil lebih awal); kalau belum, tunggu sebentar.
+    void tickets.take().then((t) => {
+      starting.current = false;
+      setLoading(false);
+      ticketRef.current = t;
+      runRef.current = makeFlappy(t.seed);
+      flapsRef.current = 0;
+      logRef.current = new InputLog(LOG_SPEC.fields);
+      stepsRef.current = 0;
+      trailRef.current = [];
+      phaseRef.current = "playing";
+      setRate(RATE0);
+      setPeak(RATE0);
+      setGates(0);
+      setNotes(0);
+      setNewBest(false);
+      setPhase("playing");
+    });
   }, []);
 
   const finish = useCallback(() => {
@@ -407,7 +437,10 @@ export default function FlappyRupiah() {
     if (!run) return;
     run.alive = false;
     phaseRef.current = "over";
-    const score = Math.round(run.peak);
+    const score = scoreOf(run);
+    const t = ticketRef.current;
+    ticketRef.current = null;
+    if (t && score > 0) void submitRun(t, { steps: stepsRef.current, log: logRef.current.toString() });
     setRate(run.rate);
     setPeak(score);
     setGates(run.gates);
@@ -418,10 +451,7 @@ export default function FlappyRupiah() {
       setBest(score);
       setNewBest(true);
       store.set(BEST_KEY, String(score));
-      if (score > 0) {
-        reportScore("flappyrupiah", score);
-        void fire(false, () => {});
-      }
+      if (score > 0) void fire(false, () => {});
     }
   }, []);
 
@@ -431,6 +461,7 @@ export default function FlappyRupiah() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBest(b);
     runRef.current = makeFlappy((Math.random() * 0x7fffffff) | 0);
+    tickets.warm();
   }, []);
 
   // Satu rAF: simulasi + gambar. Tab tersembunyi tidak ikut menghitung waktu.
@@ -443,25 +474,35 @@ export default function FlappyRupiah() {
     let raf = 0;
     let last = 0;
     let hud = 0;
+    let acc = 0;
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
-      const dt = last ? Math.min((now - last) / 1000, 0.05) : 0;
+      const elapsed = last ? Math.min(now - last, 100) : 0;
       last = now;
       const run = runRef.current;
       if (!run) return;
       if (phaseRef.current === "playing" && !document.hidden) {
-        step(run, dt);
-        trailRef.current.push(run.y);
-        if (trailRef.current.length > 64) trailRef.current.shift();
-        hud += dt;
+        // Langkah tetap 1/60 detik: fisika sama di layar 60/120/144 Hz dan bisa diputar ulang server.
+        acc += elapsed;
+        while (acc >= STEP_MS && phaseRef.current === "playing") {
+          acc -= STEP_MS;
+          const v = [flapsRef.current];
+          logRef.current.push(stepsRef.current++, v);
+          const dead = stepLogged(run, v);
+          trailRef.current.push(run.y);
+          if (trailRef.current.length > 64) trailRef.current.shift();
+          if (dead) finish();
+        }
+        hud += elapsed / 1000;
         if (hud >= 0.1) {
           hud = 0;
           setRate(run.rate);
           setGates(run.gates);
           setNotes(run.notes);
         }
-        if (!run.alive) finish();
+      } else {
+        acc = 0;
       }
       drawScene(ctx, cv, run, now, trailRef.current);
     };
@@ -492,7 +533,7 @@ export default function FlappyRupiah() {
       if (!isFlap(e)) return;
       e.preventDefault();
       if (phaseRef.current === "start" || phaseRef.current === "over") startGame();
-      else if (phaseRef.current === "playing") flap(runRef.current!);
+      else if (phaseRef.current === "playing") flapsRef.current++;
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -501,7 +542,7 @@ export default function FlappyRupiah() {
   const tap = (e: React.PointerEvent<HTMLDivElement>) => {
     if (phaseRef.current !== "playing" || !runRef.current) return;
     e.preventDefault();
-    flap(runRef.current);
+    flapsRef.current++;
   };
 
   return (
@@ -545,9 +586,10 @@ export default function FlappyRupiah() {
             <button
               type="button"
               onClick={startGame}
+              disabled={loading}
               className="justify-self-center rounded-full bg-[var(--accent)] px-6 py-2 text-sm font-semibold text-[var(--bg)] transition-opacity hover:opacity-90"
             >
-              Mulai
+              {loading ? "Menyiapkan…" : "Mulai"}
             </button>
           </div>
         )}
@@ -568,9 +610,10 @@ export default function FlappyRupiah() {
             <button
               type="button"
               onClick={startGame}
+              disabled={loading}
               className="mt-2 justify-self-center rounded-full bg-[var(--accent)] px-6 py-2 text-sm font-semibold text-[var(--bg)] transition-opacity hover:opacity-90"
             >
-              Main lagi
+              {loading ? "Menyiapkan…" : "Main lagi"}
             </button>
           </div>
         )}

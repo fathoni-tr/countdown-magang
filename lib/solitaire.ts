@@ -342,3 +342,58 @@ export function findHint(game: Game): Hint | null {
   if (game.stock.length || game.waste.length) return { draw: true };
   return null;
 }
+
+/* ---------- rekaman ronde (papan peringkat) ---------- */
+
+// Satu langkah pemain = satu bilangan: 0 = tarik stock, selain itu 1 + asal * 11 + tujuan.
+//   asal:   0 waste, 1..4 fondasi 0..3, 5 + tumpukan * 20 + index (tableau)
+//   tujuan: 0..3 fondasi, 4..10 tableau 0..6
+// Langkah selesai-otomatis tidak direkam: server menjalankan autoFinish() sendiri dengan syarat
+// yang sama seperti klien (semua kartu tableau terbuka dan sisanya pasti tuntas).
+
+/** Plafon langkah per ronde (termasuk tarik stock). */
+export const MAX_LOG = 4000;
+const MAX_CODE = 1 + (5 + 6 * 20 + 19) * 11 + 10;
+
+export function encodeMove(from: Loc, to: Dst): number {
+  const f = from.zone === "waste" ? 0 : from.zone === "foundation" ? 1 + from.pile : 5 + from.pile * 20 + from.index;
+  return 1 + f * 11 + (to.zone === "foundation" ? to.pile : 4 + to.pile);
+}
+
+export function decodeMove(code: number): { from: Loc; to: Dst } | null {
+  if (!Number.isInteger(code) || code < 1 || code > MAX_CODE) return null;
+  const t = (code - 1) % 11;
+  const f = (code - 1 - t) / 11;
+  const to: Dst = t < 4 ? { zone: "foundation", pile: t } : { zone: "tableau", pile: t - 4 };
+  if (f === 0) return { from: { zone: "waste" }, to };
+  if (f <= 4) return { from: { zone: "foundation", pile: f - 1 }, to };
+  const p = Math.floor((f - 5) / 20);
+  return { from: { zone: "tableau", pile: p, index: (f - 5) % 20 }, to };
+}
+
+/**
+ * Putar ulang rekaman dari pembagian seed tiket. Tiap langkah harus legal (tarik stock harus
+ * mengubah papan). Sah = menang tepat di akhir rekaman, atau di akhir rekaman selesai-otomatis
+ * berlaku dan menuntaskannya. Hasil: jumlah perpindahan kartu oleh pemain, atau null.
+ */
+export function replayLog(seed: number, draw: 1 | 3, log: unknown): { cardMoves: number } | null {
+  if (!Array.isArray(log) || log.length < 1 || log.length > MAX_LOG) return null;
+  let g = deal(seed, draw);
+  let cardMoves = 0;
+  for (const m of log) {
+    if (typeof m !== "number" || isWon(g)) return null;
+    if (m === 0) {
+      const next = drawStock(g);
+      if (next === g) return null;
+      g = next;
+      continue;
+    }
+    const mv = decodeMove(m);
+    const next = mv && moveCard(g, mv.from, mv.to);
+    if (!next) return null;
+    g = next;
+    cardMoves++;
+  }
+  if (isWon(g)) return { cardMoves };
+  return allFaceUp(g) && isWon(autoFinish(g)) ? { cardMoves } : null;
+}

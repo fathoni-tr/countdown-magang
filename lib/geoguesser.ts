@@ -6,6 +6,7 @@
 // peta datar. Karena itu dipakai foto landmark dari Wikimedia Commons yang
 // URL-nya sudah diverifikasi ada (lihat tests/test-geoguesser.ts).
 import { haversineKm } from "./geo/map";
+import { rng } from "./rng";
 
 export const ROUNDS = 5;
 /** Poin maksimum satu ronde (tepat di titik lokasi). */
@@ -112,6 +113,31 @@ export function shuffle<T>(a: readonly T[], rand = Math.random): T[] {
     [b[i], b[j]] = [b[j], b[i]];
   }
   return b;
+}
+
+/** Lima tempat satu permainan dari seed tiket (klien & server). */
+export const placesFromSeed = (seed: number): Place[] => pickPlaces(ROUNDS, [], rng(seed));
+
+/** Batas pin yang bisa dibuat UI (klik & panah menjepit lintang ke ±85). */
+export const PIN_LAT = 85;
+
+/**
+ * Total poin dari pin pemain (urut ronde) untuk tempat-tempat dari seed. Poin dihitung ulang di sini,
+ * bukan dipercaya dari klien. null bila jumlah/rentang koordinat tidak sah.
+ */
+export function scorePins(seed: number, pins: unknown): number | null {
+  if (!Array.isArray(pins) || pins.length !== ROUNDS) return null;
+  const places = placesFromSeed(seed);
+  let total = 0;
+  for (let k = 0; k < ROUNDS; k++) {
+    const p = pins[k] as unknown;
+    if (!Array.isArray(p) || p.length !== 2) return null;
+    const [lat, lng] = p as unknown[];
+    if (typeof lat !== "number" || typeof lng !== "number" || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    if (Math.abs(lat) > PIN_LAT || Math.abs(lng) > 180) return null;
+    total += scoreGuess(places[k], { lat, lng }).points;
+  }
+  return total;
 }
 
 /** n tempat acak untuk lima ronde; `avoid` = id yang tidak dipakai (ronde sebelumnya). */

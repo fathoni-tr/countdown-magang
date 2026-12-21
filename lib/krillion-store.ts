@@ -146,10 +146,6 @@ function memSubmit(promptId: string, key: string): Submitted {
 }
 
 /** 10 jawaban resmi terpopuler. */
-export function warm(promptId: string): void {
-  if (persistent) void seedRemote(promptId).catch(() => {});
-}
-
 export async function top(promptId: string, limit = 10): Promise<TopEntry[]> {
   if (persistent) {
     try {
@@ -167,4 +163,44 @@ export async function top(promptId: string, limit = 10): Promise<TopEntry[]> {
     .sort((a, b) => b.count - a.count || a.display.localeCompare(b.display))
     .slice(0, limit)
     .map((r) => ({ display: r.display, count: r.count }));
+}
+
+/** Posisi satu jawaban di hitungan resmi: count jawaban itu, sudah resmi atau belum, total count resmi prompt. */
+export type Standing = { count: number; approved: boolean; total: number };
+
+/** Batas halaman saat membaca semua jawaban resmi satu prompt (PostgREST memotong hasil di max-rows). */
+const PAGE = 1000;
+
+/**
+ * Posisi jawaban SAAT INI tanpa mencatatnya. Dipakai verifier papan peringkat (lib/runs/games/krillion.ts)
+ * untuk menilai ulang ronde dari data server, jadi poin tidak pernah diambil dari klien. Database gagal ->
+ * lempar (verifier gagal tertutup; tidak jatuh ke memori seperti submit/top).
+ */
+export async function standing(promptId: string, key: string): Promise<Standing> {
+  if (persistent) {
+    await seedRemote(promptId);
+    let total = 0;
+    let count = 0;
+    let approved = false;
+    // Baca per halaman sampai kosong (tidak bergantung pada nilai max-rows server). Sekitar 600 baris per prompt.
+    for (let from = 0, pages = 0; pages < 50; pages++) {
+      const res = await sb(
+        `krillion_answers?prompt_id=eq.${encodeURIComponent(promptId)}&approved=eq.true&select=answer_key,count&order=answer_key.asc&offset=${from}&limit=${PAGE}`,
+      );
+      const rows = (await res.json()) as { answer_key: string; count: number }[];
+      if (!rows.length) break;
+      for (const r of rows) {
+        total += r.count;
+        if (r.answer_key === key) {
+          count = r.count;
+          approved = true;
+        }
+      }
+      from += rows.length;
+    }
+    return { count, approved, total };
+  }
+  const m = memPrompt(promptId);
+  const row = m.get(key);
+  return { count: row?.count ?? 0, approved: !!row?.approved, total: memTotal(m) };
 }

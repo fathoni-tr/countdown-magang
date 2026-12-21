@@ -10,19 +10,25 @@ import {
   generate,
   hasMoves,
   isCleared,
+  PENALTY_MS,
   sizeOf,
   SIZES,
   type Board,
   type Hit,
   type SizeId,
 } from "@/lib/colortiles";
+import { ticketPool } from "@/lib/arcaderun";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const SIZE_KEY = "colortiles-size";
 const MARK_KEY = "colortiles-marks";
 const bestKey = (s: SizeId) => `colortiles-best-${s}`;
+
+/** Tiket ronde: disiapkan di latar belakang supaya ronde baru tidak menunggu jaringan. */
+const pool = ticketPool("colortiles");
 
 type Phase = "ready" | "play" | "paused" | "over";
 type End = "time" | "stuck" | "clear";
@@ -102,6 +108,14 @@ export default function ColorTiles() {
   const scoreRef = useRef(0);
   const bestRef = useRef(0);
   const fxId = useRef(0);
+  // Ronde terverifikasi: seed tiket menentukan papan, taps = rekaman klik, ms = waktu
+  // main yang dipakai timer (bonus waktu ikut dihitung server).
+  const ticket = useRef<RunTicket | null>(null);
+  const rand = useRef<() => number>(Math.random);
+  const taps = useRef<number[]>([]);
+  const misses = useRef(0);
+  const sent = useRef<RunTicket | null>(null);
+  const roundId = useRef(0);
 
   const go = (p: Phase) => {
     phaseRef.current = p;
@@ -110,7 +124,7 @@ export default function ColorTiles() {
 
   const newGame = useCallback((s: SizeId) => {
     const z = sizeOf(s);
-    setBoard(generate(z.w, z.h));
+    setBoard(null);
     left.current = DURATION_MS;
     setMsLeft(DURATION_MS);
     scoreRef.current = 0;
@@ -125,6 +139,18 @@ export default function ColorTiles() {
     setBest(b);
     phaseRef.current = "ready";
     setPhase("ready");
+    // Papan baru dibuat setelah tiket datang; ronde lama yang belum selesai tidak dikirim.
+    const id = ++roundId.current;
+    sent.current = null;
+    taps.current = [];
+    misses.current = 0;
+    pool.warm();
+    void pool.take().then((t) => {
+      if (id !== roundId.current) return;
+      ticket.current = t;
+      rand.current = rng(t.seed);
+      setBoard(generate(z.w, z.h, rand.current));
+    });
   }, []);
 
   // Papan acak hanya dibuat di klien (hindari beda isi SSR vs hidrasi). Layar
@@ -151,7 +177,13 @@ export default function ColorTiles() {
       setBest(final);
       store.set(bestKey(sizeId), String(final));
     }
-    if (final >= 1) reportScore("colortiles", final);
+    // Akhir ronde: rekaman klik + waktu main. Skor di papan = hasil hitung server.
+    const t = ticket.current;
+    if (t && sent.current !== t) {
+      sent.current = t;
+      const ms = Math.max(0, DURATION_MS - left.current - PENALTY_MS * misses.current);
+      void submitRun(t, { size: sizeId, taps: taps.current, ms });
+    }
     if (reason === "clear") void fire(false, () => {});
     setEnd({ reason, bonus, record });
     setSay(reason === "clear" ? `Papan bersih! Skor ${final}` : reason === "time" ? `Waktu habis. Skor ${final}` : `Tidak ada langkah lagi. Skor ${final}`);
@@ -208,9 +240,11 @@ export default function ColorTiles() {
     if (!board || phaseRef.current === "over" || phaseRef.current === "paused") return;
     const r = click(board, i);
     if (r.kind === "ignored") return;
+    taps.current.push(i);
     if (phaseRef.current === "ready") go("play");
     const id = ++fxId.current;
     if (r.kind === "miss") {
+      misses.current++;
       left.current = applyPenalty(left.current);
       setMsLeft(left.current);
       if (barEl.current) barEl.current.style.transform = `scaleX(${left.current / DURATION_MS})`;

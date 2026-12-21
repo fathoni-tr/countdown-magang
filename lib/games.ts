@@ -217,12 +217,15 @@ export function bbEmpty(): number[][] {
   return Array.from({ length: BB_SIZE }, () => Array<number>(BB_SIZE).fill(0));
 }
 
-/** Keping acak dari 6 bentuk Tetris klasik, plus warnanya. */
-export function bbPiece(): Piece {
-  const shape = BB_SHAPES[Math.floor(Math.random() * BB_SHAPES.length)];
+/**
+ * Keping acak dari 6 bentuk Tetris klasik, plus warnanya. `rand` bisa diganti
+ * rng(ticket.seed) supaya verifier server bisa membuat urutan keping yang sama.
+ */
+export function bbPiece(rand: () => number = Math.random): Piece {
+  const shape = BB_SHAPES[Math.floor(rand() * BB_SHAPES.length)];
   const cells: [number, number][] = [];
   shape.forEach((row, r) => row.forEach((v, c) => v && cells.push([r, c])));
-  return { id: ++bbSeq, cells, color: 1 + Math.floor(Math.random() * BB_COLORS) };
+  return { id: ++bbSeq, cells, color: 1 + Math.floor(rand() * BB_COLORS) };
 }
 
 /** Rotasi 90° searah jarum jam. */

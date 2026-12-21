@@ -1,6 +1,10 @@
 // Logika murni Dino Run (meniru game T-Rex offline Chrome): sprite piksel,
 // fisika lompat, kotak tabrakan, dan pembuat rintangan. Satuan = piksel dunia
 // pada tinggi dunia 150; waktu dalam "bingkai" 60 fps (dt = 1 = 1/60 detik).
+//
+// Papan peringkat: klien menjalankan stepLogged() satu kali per bingkai dengan input yang direkam
+// (lib/inputlog.ts); server memutar ulang rekaman yang sama lewat replay() dengan seed tiket.
+import { readLog, type LogSpec } from "./inputlog";
 
 export type Sprite = readonly string[];
 /** Kotak dalam satuan piksel sprite: [x, y, lebar, tinggi]. */
@@ -293,6 +297,8 @@ export type World = {
   tail: { end: number; gap: number } | null;
   rnd: () => number;
   crashed: boolean;
+  /** Jumlah tekan lompat yang sudah diproses (rekaman menyimpan jumlah kumulatif). */
+  presses: number;
 };
 
 export type Input = { jumpHeld: boolean; downHeld: boolean };
@@ -334,6 +340,7 @@ export function createWorld(width = 600, seed = Date.now()): World {
     tail: null,
     rnd: mulberry32(seed),
     crashed: false,
+    presses: 0,
   };
 }
 
@@ -480,4 +487,46 @@ export function step(w: World, dt: number, input: Input): boolean {
   }
   w.speed = Math.min(MAX_SPEED, w.speed + ACCEL * dt);
   return false;
+}
+
+/* ------------------------------------------------- rekaman & putar ulang */
+
+/** Satu langkah rekaman = satu bingkai 60 fps. */
+export const STEP_MS = 1000 / 60;
+/** Ronde terpanjang yang diterima papan peringkat: 45 menit main tanpa jeda. */
+export const MAX_STEPS = 60 * 60 * 45;
+export const LOG_MAX_CHARS = 250_000;
+/**
+ * Input per langkah: [lompat ditahan 0/1, bawah ditahan 0/1, jumlah tekan lompat kumulatif,
+ * dunia lebar 0/1 (lebar 420 di layar kecil, 600 di layar lebar)].
+ */
+export const LOG_SPEC: LogSpec = { fields: 4, init: [0, 0, 0, 1], min: [0, 0, 0, 0], max: [1, 1, MAX_STEPS, 1] };
+
+/** Satu bingkai dengan input rekaman. Mengembalikan true kalau dino menabrak. */
+export function stepLogged(w: World, v: readonly number[]): boolean {
+  w.width = v[3] ? 600 : 420;
+  if (v[2]! > w.presses) {
+    w.presses = v[2]!;
+    pressJump(w);
+  }
+  return step(w, 1, { jumpHeld: v[0] === 1, downHeld: v[1] === 1 });
+}
+
+/**
+ * Putar ulang satu ronde (data TIDAK tepercaya). Skor kalau dino menabrak tepat di langkah
+ * terakhir rekaman; null kalau rekaman rusak, terlalu panjang, atau ronde belum/sudah berakhir.
+ */
+export function replay(d: { steps?: unknown; log?: unknown }, seed: number): number | null {
+  const steps = d.steps;
+  if (typeof steps !== "number" || !Number.isInteger(steps) || steps < 1 || steps > MAX_STEPS) return null;
+  const changes = readLog(d.log, LOG_SPEC, steps, LOG_MAX_CHARS);
+  if (!changes) return null;
+  const w = createWorld(600, seed);
+  let v: readonly number[] = LOG_SPEC.init!;
+  let k = 0;
+  for (let i = 0; i < steps; i++) {
+    if (changes[k]?.step === i) v = changes[k++]!.vals;
+    if (stepLogged(w, v)) return i === steps - 1 ? scoreOf(w) : null;
+  }
+  return null;
 }

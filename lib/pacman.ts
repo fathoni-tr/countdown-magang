@@ -3,6 +3,11 @@
 // Satuan posisi = ubin; pusat ubin (c, r) ada di koordinat bulat (c, r).
 // Angka-angka (kecepatan, jadwal mode, durasi takut, penghitung titik) mengikuti
 // mesin arcade 1980 sebisa mungkin.
+//
+// Papan peringkat: simulasi maju dalam langkah tetap STEP (update(g, STEP)), input pemain
+// direkam per langkah (lib/inputlog.ts), dan server memutar ulang dengan replay() di bawah.
+// Hanya + - * / floor/round/abs: hasilnya identik di semua mesin JS.
+import { readLog } from "./inputlog";
 
 export const COLS = 28;
 export const ROWS = 31;
@@ -329,7 +334,24 @@ export function chooseDir(
 /** Kecepatan penuh arcade: 75.76 px/s pada ubin 8 px. */
 export const BASE_SPEED = 75.75757625 / 8;
 
-export function speeds(level: number) {
+type Speeds = {
+  pac: number;
+  pacFright: number;
+  ghost: number;
+  ghostFright: number;
+  tunnel: number;
+  elroy1: number;
+  elroy2: number;
+  elroyDots: number;
+  eyes: number;
+};
+// Tabel per level dihitung sekali (dipanggil beberapa kali tiap sub-langkah; jangan alokasi ulang).
+const SPEED_CACHE: Speeds[] = [];
+
+export function speeds(level: number): Speeds {
+  const key = Math.min(level, 21);
+  const hit = SPEED_CACHE[key];
+  if (hit) return hit;
   const t =
     level === 1
       ? [0.8, 0.9, 0.75, 0.5, 0.4, 0.8, 0.85]
@@ -342,7 +364,7 @@ export function speeds(level: number) {
     number, number, number, number, number, number, number,
   ];
   const elroyDots = level === 1 ? 20 : level === 2 ? 30 : level <= 5 ? 40 : level <= 8 ? 50 : level <= 11 ? 60 : level <= 14 ? 80 : level <= 18 ? 100 : 120;
-  return { pac, pacFright, ghost, ghostFright, tunnel, elroy1, elroy2, elroyDots, eyes: BASE_SPEED * 1.7 };
+  return (SPEED_CACHE[key] = { pac, pacFright, ghost, ghostFright, tunnel, elroy1, elroy2, elroyDots, eyes: BASE_SPEED * 1.7 });
 }
 
 /** Durasi bergantian scatter, chase, scatter, ... (detik). */
@@ -353,8 +375,10 @@ export function modeSchedule(level: number): number[] {
 }
 
 export type Mode = "scatter" | "chase";
+const SCHEDULE_CACHE: number[][] = [];
 export function modeAt(level: number, t: number): Mode {
-  const s = modeSchedule(level);
+  const key = Math.min(level, 5);
+  const s = (SCHEDULE_CACHE[key] ??= modeSchedule(level));
   let acc = 0;
   for (let i = 0; i < s.length; i++) {
     acc += s[i]!;
@@ -526,8 +550,14 @@ function wrapDelta(a: number, b: number) {
   return d;
 }
 
+/** Hantu pertama (selain Blinky) yang masih di rumah. */
+function houseGhost(g: Game): Ghost | undefined {
+  for (let i = 1; i < g.ghosts.length; i++) if (g.ghosts[i]!.state === "house") return g.ghosts[i];
+  return undefined;
+}
+
 function release(g: Game) {
-  const pg = g.ghosts.slice(1).find((gh) => gh.state === "house");
+  const pg = houseGhost(g);
   if (!pg) {
     g.globalDots = null;
     return;
@@ -618,8 +648,15 @@ function moveGhost(g: Game, gh: Ghost, dt: number) {
       if (tunnel) speed = Math.min(speed, sp.tunnel);
       else if (gh.id === BLINKY && !gh.fright && g.dotsLeft <= sp.elroyDots)
         speed = g.dotsLeft <= sp.elroyDots / 2 ? sp.elroy2 : sp.elroy1;
-      const target = gh.fright ? null : ghostTarget(g, gh);
-      advance(gh, speed * dt, (cc, rr) => chooseDir(m, cc, rr, gh.dir, target, g.rand, !gh.fright));
+      // Target dihitung dari posisi SEBELUM bergerak, tapi baru saat dibutuhkan (di pusat ubin):
+      // kebanyakan sub-langkah tidak sampai ke pusat ubin, jadi hemat CPU pemutaran ulang server.
+      const sx = gh.x;
+      const sy = gh.y;
+      let target: Target | null | undefined;
+      advance(gh, speed * dt, (cc, rr) => {
+        if (target === undefined) target = gh.fright ? null : ghostTarget(g, { ...gh, x: sx, y: sy });
+        return chooseDir(m, cc, rr, gh.dir, target, g.rand, !gh.fright);
+      });
       return;
     }
   }
@@ -637,7 +674,7 @@ function eatTile(g: Game, ev: GameEvent[]) {
   g.idleT = 0;
   if (g.globalDots !== null) g.globalDots++;
   else {
-    const pg = g.ghosts.slice(1).find((gh) => gh.state === "house");
+    const pg = houseGhost(g);
     if (pg) pg.dots++;
   }
   if (dot === 1) {
@@ -802,4 +839,48 @@ export function update(g: Game, dt: number): GameEvent[] {
     ev.push({ kind: "extra" });
   }
   return ev;
+}
+
+/* ------------------------------------------------- rekaman & pemutaran ulang */
+
+/** Satu langkah simulasi tetap (detik). Klien dan server sama-sama memanggil update(g, STEP). */
+export const STEP = 1 / 120;
+export const STEP_MS = 1000 / 120;
+/** Plafon langkah satu ronde (30 menit permainan nyata). Pemutaran ulang server ~1 us/langkah. */
+export const MAX_STEPS = 120 * 60 * 30;
+/** Plafon panjang rekaman (karakter). Satu tekanan arah = 2-4 karakter. */
+export const MAX_LOG = 120_000;
+/**
+ * Rekaman input: medan 0 = arah tekanan terakhir (0..3), medan 1 = paritas yang dibalik kalau arah
+ * yang sama ditekan lagi. Jadi tiap catatan di rekaman = tepat satu tekanan arah di langkah itu.
+ */
+export const LOG_SPEC = { fields: 2, min: [0, 0], max: [3, 1] } as const;
+
+/** Nilai rekaman untuk tekanan arah `d` setelah nilai sebelumnya `prev`. */
+export function pressVals(prev: readonly number[], d: Dir): [number, number] {
+  return d === prev[0] ? [d, 1 - prev[1]!] : [d, prev[1]!];
+}
+
+/**
+ * Putar ulang satu ronde dari seed tiket + rekaman. Setiap langkah: terapkan tekanan arah di
+ * langkah itu (kalau ada) lalu update(g, STEP) -- persis urutan di komponen. Hasil: game yang
+ * TAMAT tepat di langkah terakhir, atau null kalau rekaman rusak / ronde belum (atau sudah lebih
+ * awal) berakhir.
+ */
+export function replay(seed: number, steps: number, log: unknown): Game | null {
+  if (!Number.isInteger(steps) || steps < 1 || steps > MAX_STEPS) return null;
+  const changes = readLog(log, LOG_SPEC, steps, MAX_LOG);
+  if (!changes) return null;
+  const g = createGame(seed);
+  let k = 0;
+  for (let s = 0; s < steps; s++) {
+    if (g.phase === "over") return null;
+    const c = changes[k];
+    if (c && c.step === s) {
+      input(g, c.vals[0] as Dir);
+      k++;
+    }
+    update(g, STEP);
+  }
+  return g.phase === "over" ? g : null;
 }

@@ -34,6 +34,49 @@ export function pickSecret(data: Data, rng: () => number = Math.random): string 
   return s[Math.floor(rng() * s.length)];
 }
 
+/** Petunjuk per ronde. */
+export const MAX_HINTS = 3;
+/** Batas undian ulang supaya kata yang baru keluar tidak muncul lagi. */
+export const MAX_DRAWS = 51;
+/** Penanda petunjuk di rekaman ronde (kata kosakata selalu huruf a-z). */
+export const HINT = "?";
+
+/** Rahasia hasil undian ke-`draws` dari deretan `rng` (klien mengundi ulang kata yang baru keluar). */
+export function nthSecret(data: Data, rng: () => number, draws: number): string {
+  let s = "";
+  for (let i = 0; i < draws; i++) s = pickSecret(data, rng);
+  return s;
+}
+
+/**
+ * Putar ulang satu ronde: `moves` = kata tebakan atau HINT, urut kronologis. Menang = tebakan
+ * terakhir adalah rahasia. Hasil = jumlah tebakan (petunjuk ikut dihitung), null bila tidak sah.
+ */
+export function replay(data: Data, secret: string, moves: readonly string[]): number | null {
+  const list = data.lists[secret];
+  if (!list) return null;
+  const used = new Set<string>();
+  let best = list.length + 2;
+  let hints = 0;
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    if (m === HINT) {
+      const h = ++hints <= MAX_HINTS ? hintWord(list, best, used, secret) : null;
+      if (!h) return null;
+      used.add(h.word);
+      best = Math.min(best, h.rank);
+      continue;
+    }
+    if (used.has(m)) return null;
+    const v = classify(data, secret, m);
+    if (v.kind === "unknown") return null;
+    if (v.rank === 1) return i === moves.length - 1 ? moves.length : null;
+    used.add(m);
+    best = Math.min(best, v.rank);
+  }
+  return null;
+}
+
 // 1 = tepat, index+2 = ada di daftar, selain itu null.
 export function rankOf(list: string[], guess: string, secret: string): number | null {
   if (guess === secret) return 1;

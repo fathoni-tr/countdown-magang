@@ -9,76 +9,55 @@
 // yang diperbarui saat berubah, jadi tidak ada render 60x/detik.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BALL_R,
   H,
-  HIT_POINTS,
   LEVELS,
-  MAX_BALLS,
+  LIVES,
+  LOG_SPEC,
+  MAX_STEPS,
   PADDLE_H,
-  PADDLE_W,
-  PADDLE_WIDE,
   PADDLE_Y,
-  POWER_CHANCE,
-  POWER_FALL,
   POWER_H,
-  POWER_KINDS,
-  POWER_POINTS,
   POWER_W,
-  SLOW_FACTOR,
-  SLOW_TIME,
+  STEP,
   W,
-  WIDE_TIME,
-  ballSpeed,
-  brickScore,
-  catches,
-  cleared,
+  applyInput,
   isAlive,
-  levelBonus,
+  newGame,
   paddleBounce,
-  parseLevel,
-  splitBall,
-  stepBall,
-  type Ball,
+  stepGame,
   type Brick,
-  type Paddle,
+  type Game,
+  type GameEvent,
   type PowerKind,
 } from "@/lib/blockbreaker";
+import { ticketPool } from "@/lib/arcaderun";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { InputLog } from "@/lib/inputlog";
+import { submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "blockbreaker-best";
-const LIVES = 3;
-const KEY_SPEED = 470; // satuan dunia per detik
-const CLEAR_TIME = 1.8;
 const TWO_PI = Math.PI * 2;
+const tickets = ticketPool("blockbreaker");
 
 type Phase = "start" | "playing" | "paused" | "clear" | "over";
 
-type Power = { x: number; y: number; kind: PowerKind; t: number };
 type Particle = { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number };
 
-type Game = {
-  li: number;
-  bricks: Brick[];
-  flash: number[];
-  balls: Ball[];
-  stuck: boolean;
-  stuckOff: number;
-  paddle: Paddle;
-  /** Posisi tujuan papan dari mouse/sentuh; null = dikendalikan tombol. */
-  target: number | null;
-  left: boolean;
-  right: boolean;
-  wideT: number;
-  slowT: number;
-  powers: Power[];
-  parts: Particle[];
-  lives: number;
-  score: number;
-  speed: number;
-  clearT: number;
-};
+/**
+ * Rekaman ronde: `cur` = input yang sedang berlaku (diubah handler tombol/mouse), dipakai dan
+ * dicatat sekali per langkah simulasi tetap. Server memutar ulang rekaman yang sama.
+ */
+type Run = { ticket: RunTicket; log: InputLog; prev: number[]; cur: number[]; steps: number; acc: number };
+const newRun = (ticket: RunTicket): Run => ({
+  ticket,
+  log: new InputLog(LOG_SPEC.fields, LOG_SPEC.init),
+  prev: [...LOG_SPEC.init],
+  cur: [...LOG_SPEC.init],
+  steps: 0,
+  acc: 0,
+});
 
 type Hud = { score: number; lives: number; level: number; wide: number; slow: number };
 
@@ -88,59 +67,17 @@ const POWER_INFO: Record<PowerKind, { label: string; color: number }> = {
   slow: { label: "Bola lambat", color: 4 },
 };
 
-function serve(g: Game) {
-  g.balls = [{ x: g.paddle.x, y: PADDLE_Y - BALL_R, vx: 0, vy: 0, r: BALL_R }];
-  g.stuck = true;
-  g.stuckOff = (Math.random() * 2 - 1) * 12;
-  g.powers = [];
-  g.wideT = 0;
-  g.slowT = 0;
-}
-
-function loadLevel(g: Game, li: number) {
-  g.li = li;
-  g.bricks = parseLevel(LEVELS[li % LEVELS.length].rows);
-  g.flash = g.bricks.map(() => 0);
-  g.speed = ballSpeed(li);
-  g.parts = [];
-  serve(g);
-}
-
-function newGame(): Game {
-  const g: Game = {
-    li: 0,
-    bricks: [],
-    flash: [],
-    balls: [],
-    stuck: true,
-    stuckOff: 0,
-    paddle: { x: W / 2, w: PADDLE_W },
-    target: null,
-    left: false,
-    right: false,
-    wideT: 0,
-    slowT: 0,
-    powers: [],
-    parts: [],
-    lives: LIVES,
-    score: 0,
-    speed: 0,
-    clearT: 0,
-  };
-  loadLevel(g, 0);
-  return g;
-}
-
 const reducedMotion = () =>
   typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-function burst(g: Game, b: Brick) {
+/** Partikel pecahan: hiasan saja, memakai Math.random (tidak memengaruhi ronde). */
+function burst(parts: Particle[], b: Brick) {
   const n = reducedMotion() ? 4 : 12;
   for (let k = 0; k < n; k++) {
     const a = Math.random() * TWO_PI;
     const s = 40 + Math.random() * 130;
     const max = 0.45 + Math.random() * 0.35;
-    g.parts.push({
+    parts.push({
       x: b.x + Math.random() * b.w,
       y: b.y + Math.random() * b.h,
       vx: Math.cos(a) * s,
@@ -153,108 +90,19 @@ function burst(g: Game, b: Brick) {
   }
 }
 
-type Event = "none" | "lost" | "over" | "clear";
-
-function step(g: Game, dt: number): Event {
-  // Papan: tombol menang atas mouse selama ditekan.
-  const p = g.paddle;
-  const tw = g.wideT > 0 ? PADDLE_WIDE : PADDLE_W;
-  p.w += (tw - p.w) * Math.min(1, dt * 12);
-  if (g.left !== g.right) {
-    g.target = null;
-    p.x += (g.right ? 1 : -1) * KEY_SPEED * dt;
-  } else if (g.target !== null) {
-    p.x = g.target;
-  }
-  p.x = Math.max(p.w / 2, Math.min(W - p.w / 2, p.x));
-
-  g.wideT = Math.max(0, g.wideT - dt);
-  g.slowT = Math.max(0, g.slowT - dt);
-  for (let i = 0; i < g.flash.length; i++) if (g.flash[i] > 0) g.flash[i] = Math.max(0, g.flash[i] - dt * 6);
-
-  for (let i = g.parts.length - 1; i >= 0; i--) {
-    const q = g.parts[i];
+function stepParts(parts: Particle[], dt: number) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const q = parts[i];
     q.life -= dt;
     if (q.life <= 0) {
-      g.parts.splice(i, 1);
+      parts.splice(i, 1);
       continue;
     }
     q.vy += 520 * dt;
     q.x += q.vx * dt;
     q.y += q.vy * dt;
   }
-
-  if (g.stuck) {
-    const lim = p.w / 2 - BALL_R;
-    const b = g.balls[0];
-    b.x = p.x + Math.max(-lim, Math.min(lim, g.stuckOff));
-    b.y = PADDLE_Y - BALL_R;
-    return "none";
-  }
-
-  const bdt = g.slowT > 0 ? dt * SLOW_FACTOR : dt;
-  for (let i = g.balls.length - 1; i >= 0; i--) {
-    const ball = g.balls[i];
-    const r = stepBall(ball, g.bricks, p, bdt);
-    for (const h of r.hits) {
-      g.flash[h] = 1;
-      const b = g.bricks[h];
-      if (!b.solid && b.hp > 0) g.score += HIT_POINTS;
-    }
-    for (const d of r.destroyed) {
-      const b = g.bricks[d];
-      g.score += brickScore(b);
-      burst(g, b);
-      if (Math.random() < POWER_CHANCE && g.powers.length < 3) {
-        const pool = g.balls.length >= MAX_BALLS ? POWER_KINDS.filter((k) => k !== "multi") : POWER_KINDS;
-        g.powers.push({ x: b.x + b.w / 2, y: b.y + b.h / 2, kind: pool[(Math.random() * pool.length) | 0], t: 0 });
-      }
-    }
-    if (r.lost) g.balls.splice(i, 1);
-  }
-
-  for (let i = g.powers.length - 1; i >= 0; i--) {
-    const pw = g.powers[i];
-    pw.y += POWER_FALL * dt;
-    pw.t += dt;
-    if (catches(pw.x, pw.y, p)) {
-      g.powers.splice(i, 1);
-      g.score += POWER_POINTS;
-      if (pw.kind === "wide") g.wideT = WIDE_TIME;
-      else if (pw.kind === "slow") g.slowT = SLOW_TIME;
-      else {
-        const extra: Ball[] = [];
-        for (const b of g.balls) if (g.balls.length + extra.length < MAX_BALLS) extra.push(...splitBall(b));
-        g.balls.push(...extra.slice(0, MAX_BALLS - g.balls.length));
-      }
-    } else if (pw.y - POWER_H > H) {
-      g.powers.splice(i, 1);
-    }
-  }
-
-  if (cleared(g.bricks)) {
-    g.score += levelBonus(g.li + 1, g.lives);
-    g.clearT = CLEAR_TIME;
-    return "clear";
-  }
-  if (g.balls.length === 0) {
-    g.lives -= 1;
-    if (g.lives <= 0) return "over";
-    serve(g);
-    return "lost";
-  }
-  return "none";
 }
-
-function launch(g: Game) {
-  if (!g.stuck) return;
-  const b = g.balls[0];
-  const v = paddleBounce(b.x, g.paddle, g.speed);
-  b.vx = v.vx;
-  b.vy = v.vy;
-  g.stuck = false;
-}
-
 // ------------------------------------------------------------------ gambar
 type Theme = { card: string; fg: string; dim: string; line: string; accent: string; pal: string[] };
 
@@ -327,7 +175,7 @@ function drawPowerIcon(ctx: CanvasRenderingContext2D, kind: PowerKind, x: number
   }
 }
 
-function draw(ctx: CanvasRenderingContext2D, cv: HTMLCanvasElement, g: Game, phase: Phase, now: number) {
+function draw(ctx: CanvasRenderingContext2D, cv: HTMLCanvasElement, g: Game, parts: Particle[], phase: Phase, now: number) {
   const cw = cv.clientWidth;
   const ch = cv.clientHeight;
   if (!cw || !ch) return;
@@ -409,7 +257,7 @@ function draw(ctx: CanvasRenderingContext2D, cv: HTMLCanvasElement, g: Game, pha
   }
 
   // Partikel pecahan.
-  for (const q of g.parts) {
+  for (const q of parts) {
     ctx.globalAlpha = Math.max(0, q.life / q.max);
     ctx.fillStyle = t.pal[q.color];
     ctx.fillRect(q.x - q.size / 2, q.y - q.size / 2, q.size, q.size);
@@ -476,6 +324,9 @@ export default function BlockBreaker() {
   const gameRef = useRef<Game | null>(null);
   const phaseRef = useRef<Phase>("start");
   const bestRef = useRef(0);
+  const partsRef = useRef<Particle[]>([]);
+  const runRef = useRef<Run | null>(null);
+  const startingRef = useRef(false);
 
   const [phase, setPhaseState] = useState<Phase>("start");
   const [hud, setHud] = useState<Hud>({ score: 0, lives: LIVES, level: 1, wide: 0, slow: 0 });
@@ -483,6 +334,7 @@ export default function BlockBreaker() {
   const [newBest, setNewBest] = useState(false);
   const [stuck, setStuck] = useState(true);
   const [clearName, setClearName] = useState("");
+  const [loading, setLoading] = useState(false);
 
   const setPhase = useCallback((p: Phase) => {
     phaseRef.current = p;
@@ -507,8 +359,17 @@ export default function BlockBreaker() {
     setStuck(g.stuck);
   }, []);
 
-  const start = useCallback(() => {
-    gameRef.current = newGame();
+  // Ronde baru menunggu tiket (biasanya sudah diambil lebih dulu): seed tiket = keacakan ronde.
+  const start = useCallback(async () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setLoading(true);
+    const t = await tickets.take();
+    startingRef.current = false;
+    setLoading(false);
+    gameRef.current = newGame(rng(t.seed));
+    runRef.current = newRun(t);
+    partsRef.current = [];
     setNewBest(false);
     syncHud();
     setPhase("playing");
@@ -520,22 +381,33 @@ export default function BlockBreaker() {
     if (!g) return;
     setPhase("over");
     syncHud();
+    const r = runRef.current;
+    if (r && g.score > 0 && r.steps <= MAX_STEPS) void submitRun(r.ticket, { steps: r.steps, log: r.log.toString() });
+    runRef.current = null;
     if (g.score > bestRef.current) {
       bestRef.current = g.score;
       setBest(g.score);
       setNewBest(true);
       store.set(BEST_KEY, String(g.score));
-      reportScore("blockbreaker", g.score);
       void fire(false, () => {});
     }
   }, [setPhase, syncHud]);
 
+  /** Ubah input yang berlaku (medan LOG_SPEC); dipakai di langkah simulasi berikutnya. */
+  const setInput = (i: number, v: number) => {
+    const r = runRef.current;
+    if (r) r.cur[i] = v;
+  };
+  const launchBall = () => {
+    const r = runRef.current;
+    // Satu luncuran per langkah: paritas yang dibalik dua kali sebelum langkah berikutnya = batal.
+    if (r && r.cur[3] === r.prev[3]) r.cur[3] ^= 1;
+  };
+
   const pause = useCallback(() => {
     if (phaseRef.current !== "playing") return;
-    const g = gameRef.current;
-    if (g) {
-      g.left = g.right = false;
-    }
+    const r = runRef.current;
+    if (r) r.cur[0] = r.cur[1] = 0;
     setPhase("paused");
   }, [setPhase]);
 
@@ -551,9 +423,10 @@ export default function BlockBreaker() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBest(b);
     gameRef.current = newGame();
+    tickets.warm();
   }, []);
 
-  // Loop simulasi + gambar.
+  // Loop simulasi (langkah tetap, sama dengan pemutaran ulang server) + gambar.
   useEffect(() => {
     const cv = canvasRef.current;
     if (!cv) return;
@@ -570,36 +443,40 @@ export default function BlockBreaker() {
       const g = gameRef.current;
       if (!g) return;
       const ph = phaseRef.current;
-      if (ph === "playing" && !document.hidden) {
+      const run = runRef.current;
+      stepParts(partsRef.current, ph === "playing" || ph === "clear" ? dt : 0);
+      if ((ph === "playing" || ph === "clear") && !document.hidden && run) {
         const before = g.score;
-        const ev = step(g, dt);
+        const wasStuck = g.stuck;
+        let ev: GameEvent = "none";
+        run.acc += dt;
+        while (run.acc >= STEP && !g.over) {
+          run.acc -= STEP;
+          applyInput(g, run.prev, run.cur);
+          run.log.push(run.steps, run.cur);
+          run.prev = run.cur.slice();
+          const e = stepGame(g, STEP);
+          run.steps++;
+          for (const b of g.broken) burst(partsRef.current, b);
+          if (e !== "none") ev = e;
+          if (e === "over" || e === "clear") break;
+        }
         if (ev === "over") finish();
         else if (ev === "clear") {
           setClearName(LEVELS[(g.li + 1) % LEVELS.length].name);
           setPhase("clear");
           syncHud();
-        } else if (ev === "lost" || g.score !== before) syncHud();
+        } else if (ev === "level") {
+          setPhase("playing");
+          syncHud();
+        } else if (ev === "lost" || g.score !== before || g.stuck !== wasStuck) syncHud();
         hudT += dt;
         if (hudT > 0.25) {
           hudT = 0;
           syncHud();
         }
-      } else if (ph === "clear") {
-        // Partikel tetap jatuh selama jeda antar level.
-        for (const q of g.parts) {
-          q.life -= dt;
-          q.vy += 520 * dt;
-          q.x += q.vx * dt;
-          q.y += q.vy * dt;
-        }
-        g.clearT -= dt;
-        if (g.clearT <= 0) {
-          loadLevel(g, g.li + 1);
-          setPhase("playing");
-          syncHud();
-        }
       }
-      draw(ctx, cv, g, phaseRef.current, now);
+      draw(ctx, cv, g, partsRef.current, phaseRef.current, now);
     };
     raf = requestAnimationFrame(loop);
 
@@ -625,21 +502,18 @@ export default function BlockBreaker() {
       const k = e.key;
       if (k === "ArrowLeft" || k === "a" || k === "A") {
         if (ph === "playing") {
-          g.left = true;
+          setInput(0, 1);
           e.preventDefault();
         }
       } else if (k === "ArrowRight" || k === "d" || k === "D") {
         if (ph === "playing") {
-          g.right = true;
+          setInput(1, 1);
           e.preventDefault();
         }
       } else if (k === " " || e.code === "Space") {
         if (ph === "playing") {
           e.preventDefault();
-          if (g.stuck) {
-            launch(g);
-            setStuck(false);
-          }
+          if (g.stuck && !e.repeat) launchBall();
         } else if (ph === "paused") {
           e.preventDefault();
           resume();
@@ -650,10 +524,8 @@ export default function BlockBreaker() {
       }
     };
     const up = (e: KeyboardEvent) => {
-      const g = gameRef.current;
-      if (!g) return;
-      if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") g.left = false;
-      if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") g.right = false;
+      if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") setInput(0, 0);
+      if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") setInput(1, 0);
     };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
@@ -664,36 +536,30 @@ export default function BlockBreaker() {
   }, [pause, resume]);
 
   // Mouse: papan mengikuti kursor. Sentuh: geser jari, lepas untuk meluncur.
+  // Posisi dibulatkan ke satuan dunia supaya rekamannya ringkas.
   const toWorld = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    return ((e.clientX - r.left) / r.width) * W;
+    return Math.max(0, Math.min(W, Math.round(((e.clientX - r.left) / r.width) * W)));
   };
   const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const g = gameRef.current;
     if (!g || phaseRef.current !== "playing") return;
     if (e.pointerType !== "mouse" && e.buttons === 0) return;
-    g.target = toWorld(e);
+    setInput(2, toWorld(e));
   };
   const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const g = gameRef.current;
     if (!g || phaseRef.current !== "playing") return;
     if ((e.target as HTMLElement).closest("button")) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    g.target = toWorld(e);
-    if (e.pointerType === "mouse" && g.stuck) {
-      launch(g);
-      setStuck(false);
-    }
+    setInput(2, toWorld(e));
+    if (e.pointerType === "mouse" && g.stuck) launchBall();
   };
   const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const g = gameRef.current;
     if (!g || phaseRef.current !== "playing") return;
-    if (e.pointerType !== "mouse" && g.stuck) {
-      launch(g);
-      setStuck(false);
-    }
+    if (e.pointerType !== "mouse" && g.stuck) launchBall();
   };
-
   const level = LEVELS[(hud.level - 1) % LEVELS.length];
   const round = Math.floor((hud.level - 1) / LEVELS.length) + 1;
   const btn =
@@ -751,8 +617,8 @@ export default function BlockBreaker() {
               Gerakkan papan dengan mouse, jari, atau tombol panah. Bola memantul makin miring kalau kena ujung papan.
               Balok bergaris butuh beberapa pukulan; balok abu-abu tidak bisa pecah.
             </p>
-            <button type="button" onClick={start} className={`${btn} mt-2`}>
-              Mulai
+            <button type="button" onClick={start} disabled={loading} className={`${btn} mt-2`}>
+              {loading ? "Menyiapkan…" : "Mulai"}
             </button>
           </div>
         )}
@@ -786,8 +652,8 @@ export default function BlockBreaker() {
                 Rekor baru!
               </p>
             )}
-            <button type="button" onClick={start} className={`${btn} mt-2`}>
-              Main lagi
+            <button type="button" onClick={start} disabled={loading} className={`${btn} mt-2`}>
+              {loading ? "Menyiapkan…" : "Main lagi"}
             </button>
           </div>
         )}

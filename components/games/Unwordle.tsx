@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import type { Mark } from "@/lib/games";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 import { HINT_PENALTY, LEN, MAX_HINTS, checkGuess, fmtTime, makePuzzle, type Check, type Puzzle } from "@/lib/unwordle";
 
@@ -38,6 +39,7 @@ const svg = {
 export default function Unwordle() {
   // Teka-teki dibuat setelah mount supaya SSR tidak beda dengan klien.
   const [pz, setPz] = useState<Puzzle | null>(null);
+  const [ticket, setTicket] = useState<RunTicket | null>(null);
   const [fills, setFills] = useState<string[]>([]);
   const [active, setActive] = useState(0);
   const [cur, setCur] = useState("");
@@ -51,26 +53,33 @@ export default function Unwordle() {
   const [now, setNow] = useState(0);
   const [wins, setWins] = useState(0);
   const [best, setBest] = useState(0);
+  const req = useRef(0);
 
+  // Teka-teki dari seed tiket (server membuatnya ulang). Tiket diminta tepat saat ronde dimulai karena
+  // waktu papan peringkat dihitung server sejak tiket dibuat; teka-teki lama tetap tampil sampai tiba.
   const start = useCallback(() => {
-    const p = makePuzzle();
-    const t = Date.now();
-    setWins(Number(store.get(WINS_KEY)) || 0);
-    setBest(Number(store.get(BEST_KEY)) || 0);
-    setPz(p);
-    setFills(p.patterns.map(() => ""));
-    setActive(0);
-    setCur("");
-    setHints({});
-    setMsg("");
-    setAcc(0);
-    setSince(t);
-    setNow(t);
+    const id = ++req.current;
+    void getTicket("unwordle").then((tk) => {
+      if (id !== req.current) return;
+      const p = makePuzzle(rng(tk.seed));
+      const t = Date.now();
+      setWins(Number(store.get(WINS_KEY)) || 0);
+      setBest(Number(store.get(BEST_KEY)) || 0);
+      setTicket(tk);
+      setPz(p);
+      setFills(p.patterns.map(() => ""));
+      setActive(0);
+      setCur("");
+      setHints({});
+      setMsg("");
+      setAcc(0);
+      setSince(t);
+      setNow(t);
+    });
   }, []);
 
   // Ronde & statistik localStorage baru dibaca setelah mount (SSR aman).
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     start();
   }, [start]);
 
@@ -118,10 +127,11 @@ export default function Unwordle() {
       setBest(b);
       store.set(WINS_KEY, String(w));
       store.set(BEST_KEY, String(b));
-      reportScore("unwordle", w, b);
+      // Server memeriksa isian; waktu papan = jam server sejak tiket + penalti petunjuk.
+      if (ticket) void submitRun(ticket, { fills: next, hints: hintCount });
       void fire(false, () => {});
     },
-    [acc, active, best, done, fills, hintCount, paused, pz, reject, since, wins],
+    [acc, active, best, done, fills, hintCount, paused, pz, reject, since, ticket, wins],
   );
 
   const type = useCallback(
