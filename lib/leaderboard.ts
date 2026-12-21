@@ -50,6 +50,20 @@ export const GAMES: Record<string, { label: string; unit: string; max: number; b
   solitaire: { label: "Solitaire", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat", max: 86400 } },
   snowrider: { label: "Snow Rider", unit: "poin", max: 1_000_000 },
   driftboss: { label: "Drift Boss", unit: "poin", max: 1_000_000 },
+  minesweeper: { label: "Minesweeper", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat (sulit)", max: 86400 } },
+  tetris: { label: "Tetris", unit: "poin", max: 10_000_000 },
+  snake: { label: "Snake", unit: "apel", max: 1000 },
+  blockbreaker: { label: "Block Breaker", unit: "poin", max: 1_000_000 },
+  pacman: { label: "PAC-MAN", unit: "poin", max: 1_000_000 },
+  memory: { label: "Memory", unit: "menang", max: 5000, best: guess("langkah") },
+  tictacgo: { label: "Tic-Tac-Go", unit: "menang", max: 5000 },
+  colortiles: { label: "Color Tiles", unit: "poin", max: 100_000 },
+  gardengnomes: { label: "Garden Gnomes", unit: "meter", max: 1000 },
+  dinorun: { label: "Dino Run", unit: "poin", max: 1_000_000 },
+  spaceinvaders: { label: "Space Invaders", unit: "poin", max: 1_000_000 },
+  connectfour: { label: "Connect Four", unit: "menang", max: 5000 },
+  puzzle15: { label: "Puzzle 15", unit: "menang", max: 5000, best: { unit: "langkah", word: "paling sedikit", max: 99_999 } },
+  simon: { label: "Simon", unit: "level", max: 500 },
 };
 
 export type GameId = string;

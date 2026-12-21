@@ -3,6 +3,36 @@
 // dipasang kartu (warna dari lib/game-list.ts), jadi warna di sini sengaja
 // dipaku -- tidak ikut tema -- supaya tetap kontras di atas pastel.
 import type { ReactNode } from "react";
+import BlockBreakerArt from "./art/BlockBreakerArt";
+import ColorTilesArt from "./art/ColorTilesArt";
+import ConnectFourArt from "./art/ConnectFourArt";
+import DinoRunArt from "./art/DinoRunArt";
+import GardenGnomesArt from "./art/GardenGnomesArt";
+import MemoryGameArt from "./art/MemoryGameArt";
+import PacManArt from "./art/PacManArt";
+import Puzzle15Art from "./art/Puzzle15Art";
+import SimonArt from "./art/SimonArt";
+import SnakeArt from "./art/SnakeArt";
+import SpaceInvadersArt from "./art/SpaceInvadersArt";
+import TetrisArt from "./art/TetrisArt";
+import TicTacGoArt from "./art/TicTacGoArt";
+
+// Game yang lebih baru menaruh ilustrasinya di berkas sendiri (art/<Nama>Art.tsx).
+const ART_FILES: Record<string, () => ReactNode> = {
+  tetris: TetrisArt,
+  snake: SnakeArt,
+  blockbreaker: BlockBreakerArt,
+  pacman: PacManArt,
+  memory: MemoryGameArt,
+  tictacgo: TicTacGoArt,
+  colortiles: ColorTilesArt,
+  gardengnomes: GardenGnomesArt,
+  dinorun: DinoRunArt,
+  spaceinvaders: SpaceInvadersArt,
+  connectfour: ConnectFourArt,
+  puzzle15: Puzzle15Art,
+  simon: SimonArt,
+};
 
 const INK = "#1f2937";
 const PAPER = "#ffffff";
@@ -861,7 +891,7 @@ function art(id: string, mode = 0): ReactNode {
       );
     }
     default:
-      return null;
+      return ART_FILES[id]?.() ?? null;
   }
 }
 

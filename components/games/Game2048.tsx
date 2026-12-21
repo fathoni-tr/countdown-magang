@@ -59,7 +59,10 @@ function cellPos(r: number, c: number): React.CSSProperties {
 }
 
 export default function Game2048() {
-  const [tiles, setTiles] = useState<Tile[]>(freshTiles);
+  // Papan lahir kosong lalu diisi satu kali setelah mount: freshTiles() memakai
+  // acak, jadi kalau dipanggil saat SSR hasilnya berbeda dengan klien dan React
+  // membuang seluruh HTML server (hydration mismatch).
+  const [tiles, setTiles] = useState<Tile[]>([]);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
   const [over, setOver] = useState(false);
@@ -74,6 +77,8 @@ export default function Game2048() {
     const b = Number(store.get(BEST_KEY)) || 0;
     setBest(b);
     target.current = b;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setTiles(freshTiles());
   }, []);
 
   useEffect(() => {

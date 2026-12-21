@@ -47,11 +47,37 @@ const FlappyRupiah = dynamic(() => import("./FlappyRupiah"), { ssr: false });
 const Ishihara = dynamic(() => import("./Ishihara"), { ssr: false });
 const WarnaBeda = dynamic(() => import("./WarnaBeda"), { ssr: false });
 const Cryptarithm = dynamic(() => import("./Cryptarithm"), { ssr: false });
+const Tetris = dynamic(() => import("./Tetris"), { ssr: false });
+const Snake = dynamic(() => import("./Snake"), { ssr: false });
+const BlockBreaker = dynamic(() => import("./BlockBreaker"), { ssr: false });
+const PacMan = dynamic(() => import("./PacMan"), { ssr: false });
+const MemoryGame = dynamic(() => import("./MemoryGame"), { ssr: false });
+const TicTacGo = dynamic(() => import("./TicTacGo"), { ssr: false });
+const ColorTiles = dynamic(() => import("./ColorTiles"), { ssr: false });
+const GardenGnomes = dynamic(() => import("./GardenGnomes"), { ssr: false });
+const DinoRun = dynamic(() => import("./DinoRun"), { ssr: false });
+const SpaceInvaders = dynamic(() => import("./SpaceInvaders"), { ssr: false });
+const ConnectFour = dynamic(() => import("./ConnectFour"), { ssr: false });
+const Puzzle15 = dynamic(() => import("./Puzzle15"), { ssr: false });
+const Simon = dynamic(() => import("./Simon"), { ssr: false });
 
 // Daftar, nama, dan urutan game ada di lib/game-list.ts; di sini cuma
 // pemetaan id -> komponen. Record<GameId, ...> memaksa setiap game baru di
 // daftar punya komponennya.
 const COMPONENTS: Record<GameId, ComponentType> = {
+  tetris: Tetris,
+  snake: Snake,
+  blockbreaker: BlockBreaker,
+  pacman: PacMan,
+  memory: MemoryGame,
+  tictacgo: TicTacGo,
+  colortiles: ColorTiles,
+  gardengnomes: GardenGnomes,
+  dinorun: DinoRun,
+  spaceinvaders: SpaceInvaders,
+  connectfour: ConnectFour,
+  puzzle15: Puzzle15,
+  simon: Simon,
   flappyrupiah: FlappyRupiah,
   ishihara: Ishihara,
   warnabeda: WarnaBeda,

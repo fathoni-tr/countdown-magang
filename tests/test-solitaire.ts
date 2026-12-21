@@ -8,13 +8,18 @@ import {
   canPlaceOnTableau,
   color,
   deal,
+  drawScore,
   drawStock,
+  findHint,
   foundationPile,
   getRun,
   isWon,
   moveCard,
+  moveScore,
   mulberry32,
+  timePenalty,
   top,
+  winBonus,
   type Card,
   type Game,
   type Loc,
@@ -313,6 +318,56 @@ assert.equal(replay.moves, solution.filter((m) => !("draw" in m)).length, "pengh
 
 // Gabungan semua fondasi memang 52 kartu.
 assert.equal(replay.foundations.reduce((n, p) => n + p.length, 0), 52);
+
+/* ---------- Skor standar Windows ---------- */
+
+const s1 = blank();
+s1.waste = [card("S", 1)];
+assert.equal(moveScore(s1, { zone: "waste" }, { zone: "foundation", pile: 0 }), 10, "waste -> fondasi +10");
+const s2 = blank();
+s2.waste = [card("S", 12)];
+s2.tableau[0] = [card("H", 13)];
+assert.equal(moveScore(s2, { zone: "waste" }, { zone: "tableau", pile: 0 }), 5, "waste -> tableau +5");
+const s3 = blank();
+s3.tableau[0] = [card("D", 9, false), card("H", 1)];
+assert.equal(moveScore(s3, { zone: "tableau", pile: 0, index: 1 }, { zone: "foundation", pile: 1 }), 15, "tableau -> fondasi +10, buka kartu +5");
+const s4 = blank();
+s4.tableau[0] = [card("S", 9), card("H", 8)];
+s4.tableau[1] = [card("C", 9)];
+assert.equal(moveScore(s4, { zone: "tableau", pile: 0, index: 1 }, { zone: "tableau", pile: 1 }), 0, "antar tableau tanpa membuka = 0");
+const s5 = blank();
+s5.foundations[1] = [card("H", 1), card("H", 2)];
+assert.equal(moveScore(s5, { zone: "foundation", pile: 1 }, { zone: "tableau", pile: 0 }), -15, "fondasi -> tableau -15");
+const s6 = blank();
+s6.waste = [card("S", 4)];
+assert.equal(drawScore(s6), -100, "daur ulang ambil-1");
+assert.equal(drawScore({ ...s6, draw: 3 }), -20, "daur ulang ambil-3");
+s6.stock = [card("S", 5, false)];
+assert.equal(drawScore(s6), 0, "menarik biasa gratis");
+assert.equal(timePenalty(9), 0);
+assert.equal(timePenalty(25), 4);
+assert.equal(winBonus(20), 0, "terlalu cepat: tanpa bonus");
+assert.equal(winBonus(100), 7000);
+
+/* ---------- Petunjuk ---------- */
+
+assert.equal(findHint(blank()), null, "papan kosong: tidak ada langkah");
+assert.deepEqual(findHint(s1), { from: { zone: "waste" }, to: { zone: "foundation", pile: 0 } }, "fondasi diutamakan");
+const h1 = blank();
+h1.tableau[0] = [card("D", 2, false), card("S", 9), card("H", 8)];
+h1.tableau[1] = [card("H", 10)];
+assert.deepEqual(findHint(h1), { from: { zone: "tableau", pile: 0, index: 1 }, to: { zone: "tableau", pile: 1 } }, "deretan yang membuka kartu");
+const h2 = blank();
+h2.tableau[0] = [card("S", 13)];
+h2.stock = [card("D", 4, false)];
+assert.deepEqual(findHint(h2), { draw: true }, "Raja di dasar tidak dipindah; tarik stok");
+// Setiap petunjuk pada deal acak harus berupa langkah yang sah.
+for (let sd = 1; sd <= 40; sd++) {
+  const dg = deal(sd, sd % 2 ? 1 : 3);
+  const h = findHint(dg);
+  assert.ok(h, "deal baru selalu punya langkah");
+  if (!("draw" in h)) assert.ok(moveCard(dg, h.from, h.to), `petunjuk seed ${sd} sah`);
+}
 
 console.log(`solusi seed 2: ${solution.length} langkah`);
 console.log("semua tes Solitaire lulus");

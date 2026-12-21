@@ -18,17 +18,31 @@ export type GameCard = {
   mode?: number;
 };
 
-export type GameCat = "word" | "geo" | "math" | "other";
+export type GameCat = "word" | "geo" | "math" | "arcade" | "other";
 export const CATS: { id: GameCat; label: string }[] = [
   { id: "word", label: "Game Kata" },
   { id: "geo", label: "Game Geografi" },
   { id: "math", label: "Matematika & Logika" },
+  { id: "arcade", label: "Arkade" },
   { id: "other", label: "Lainnya" },
 ];
 
 export const GAME_LIST = [
-  { id: "flappyrupiah", name: "Flappy Rupiah", desc: "Terbang mengikuti nilai tukar USD/IDR: naik-turun burung menggerakkan kurs, dan tiap gerbang menambah bonus.", color: "#d6ecd8", cat: "other" },
-  { id: "ishihara", name: "Tes Buta Warna", desc: "Temukan angka di antara titik-titik dua warna: sepuluh pelat bergaya Ishihara.", color: "#f3ddd0", cat: "other" },
+  { id: "tetris", name: "Tetris", desc: "Putar dan jatuhkan tujuh bentuk balok; baris penuh hilang, kecepatan naik tiap level.", color: "#d6defa", cat: "arcade" },
+  { id: "snake", name: "Snake", desc: "Arahkan ular memakan apel tanpa menabrak dinding atau ekornya sendiri.", color: "#d9eec8", cat: "arcade" },
+  { id: "pacman", name: "PAC-MAN", desc: "Makan semua titik di labirin sambil menghindari empat hantu.", color: "#f6e7a8", cat: "arcade" },
+  { id: "blockbreaker", name: "Block Breaker", desc: "Pantulkan bola, pecahkan semua balok, dan tangkap power-up yang jatuh.", color: "#e0d6f5", cat: "arcade" },
+  { id: "spaceinvaders", name: "Space Invaders", desc: "Tahan serbuan alien yang berbaris makin cepat dari balik bunker.", color: "#d3e4ee", cat: "arcade" },
+  { id: "dinorun", name: "Dino Run", desc: "Lompati kaktus dan merunduk dari burung; makin lama makin cepat.", color: "#e9e6df", cat: "arcade" },
+  { id: "gardengnomes", name: "Garden Gnomes", desc: "Lontarkan kurcaci taman dengan ketapel sejauh mungkin.", color: "#d8ecd0", cat: "arcade" },
+  { id: "memory", name: "Memory", desc: "Balik dua kartu sekali jalan dan temukan semua pasangannya.", color: "#f4dccb", cat: "math" },
+  { id: "tictacgo", name: "Tic-Tac-Go", desc: "Tic-tac-toe dengan tiga bidak: bidak tertua hilang saat menaruh yang keempat.", color: "#efe1c6", cat: "math" },
+  { id: "connectfour", name: "Connect Four", desc: "Jatuhkan keping dan susun empat sejajar sebelum komputer.", color: "#f6d3d3", cat: "math" },
+  { id: "colortiles", name: "Color Tiles", desc: "Klik petak kosong untuk menghapus petak berwarna sama di empat arahnya.", color: "#f5e0c0", cat: "math" },
+  { id: "puzzle15", name: "Puzzle 15", desc: "Geser ubin angka 1–15 sampai urut dengan langkah sesedikit mungkin.", color: "#dde3ea", cat: "math" },
+  { id: "simon", name: "Simon", desc: "Ulangi urutan warna dan nada yang terus bertambah panjang.", color: "#e4dcf3", cat: "other" },
+  { id: "flappyrupiah", name: "Flappy Rupiah", desc: "Terbang mengikuti nilai tukar USD/IDR: naik-turun burung menggerakkan kurs, dan tiap gerbang menambah bonus.", color: "#d6ecd8", cat: "arcade" },
+  { id: "ishihara", name: "Tes Buta Warna", desc: "Dua belas pelat Ishihara: temukan angkanya, lalu lihat perkiraan buta warna merah-hijau.", color: "#f3ddd0", cat: "other" },
   { id: "warnabeda", name: "Warna Beda", desc: "Pilih satu dari sembilan kotak yang warnanya berbeda; tiap level selisihnya makin tipis.", color: "#e7e0f2", cat: "other" },
   { id: "cryptarithm", name: "Cryptarithm", desc: "Ganti tiap huruf dengan satu angka sampai penjumlahan bersusunnya benar.", color: "#e2dcf5", cat: "math" },
   { id: "worldle", name: "Worldle", desc: "Tebak negara dari siluetnya dalam 6 kali, dibantu jarak dan arah.", color: "#cfe8d8", cat: "geo" },
@@ -38,10 +52,10 @@ export const GAME_LIST = [
   { id: "townle", name: "Townle", desc: "Tebak kota misteri dari jarak, arah, dan selisih populasinya.", color: "#f0dbe8", cat: "geo" },
   { id: "geoguesser", name: "GeoGuesser", desc: "Tandai lokasi foto, lalu lihat seberapa jauh tebakanmu dari tempat aslinya.", color: "#cfe6e2", cat: "geo" },
   { id: "numberle", name: "Numberle", desc: "Wordle versi matematika: tebak persamaan 8 karakter dalam enam kali.", color: "#d6e4f7", cat: "math" },
-  { id: "mothshot", name: "Mothshot", desc: "Tebak angka sebuah fakta; ngengat makin dekat ke lampu saat tebakanmu makin tepat.", color: "#f3e3b5", cat: "word" },
+  { id: "mothshot", name: "Mothshot", desc: "Tebak angka sebuah fakta; makin tepat, makin tinggi ngengat terbang — dari taman sampai Bulan.", color: "#f3e3b5", cat: "word" },
   { id: "solitaire", name: "Solitaire", desc: "Klondike klasik: pindahkan semua kartu ke empat fondasi, satu jenis per tumpukan.", color: "#dfe8d8", cat: "other" },
-  { id: "snowrider", name: "Snow Rider", desc: "Bawa kereta menuruni lereng: hindari pinus, batu, dan manusia salju, kumpulkan kado.", color: "#dfeefb", cat: "other" },
-  { id: "driftboss", name: "Drift Boss", desc: "Satu tombol: tahan dan lepas untuk berbelok di jalan isometrik; kumpulkan koin.", color: "#f2e0c2", cat: "other" },
+  { id: "snowrider", name: "Snow Rider", desc: "Bawa kereta menuruni lereng: hindari pinus, batu, dan manusia salju, kumpulkan kado.", color: "#dfeefb", cat: "arcade" },
+  { id: "driftboss", name: "Drift Boss", desc: "Satu tombol: tahan dan lepas untuk berbelok di jalan isometrik; kumpulkan koin.", color: "#f2e0c2", cat: "arcade" },
   { id: "wordsearch", name: "Word Search", desc: "Cari kata bertema yang tersembunyi mendatar, menurun, atau diagonal.", color: "#d4ecf7", cat: "word" },
   { id: "unwordle", name: "Unwordle", desc: "Wordle terbalik: jawaban sudah terlihat, cari kata yang cocok dengan tiap pola warna.", color: "#e3dcc4", cat: "word" },
   { id: "krillion", name: "Krillion", desc: "Sebut jawaban yang jarang dipikir orang. Makin langka, makin besar poin.", color: "#bfe3f5", cat: "word" },
@@ -64,7 +78,7 @@ export const GAME_LIST = [
   { id: "game2048", name: "2048", desc: "Geser dan gabungkan ubin angka sampai mencapai 2048.", color: "#f6e3b8", cat: "math" },
   { id: "bluepuzzle", name: "Blue Puzzle", desc: "Balik warna kotak sampai semuanya biru.", color: "#cfe0fb", cat: "math" },
   { id: "blockblast", name: "Block Blast", desc: "Taruh keping balok dan hapus baris atau kolom yang penuh.", color: "#f3d3ee", cat: "other" },
-  { id: "minesweeper", name: "Minesweeper", desc: "Buka kotak aman dan tandai semua ranjau.", color: "#d8e6d0", cat: "math" },
+  { id: "minesweeper", name: "Minesweeper", desc: "Gaya Google: buka kotak aman dan tandai semua ranjau; klik pertama selalu aman.", color: "#d8e6d0", cat: "math" },
 ] as const satisfies readonly GameCard[];
 
 export type GameId = (typeof GAME_LIST)[number]["id"];
