@@ -10,11 +10,16 @@ import {
   bbRotate,
   type Piece,
 } from "@/lib/games";
+import { ticketPool } from "@/lib/arcaderun";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "blockblast-best";
+
+/** Tiket ronde: diambil di awal main (dan disiapkan lagi untuk ronde berikutnya). */
+const pool = ticketPool("blockblast");
 
 /** Durasi animasi ledakan, ikut combo. Dipasang juga sebagai --bb-clear-dur di
     globals.css supaya CSS dan timeout pembersih tidak bisa berbeda. */
@@ -24,10 +29,12 @@ const clearMs = (combo: number) => clearDur(combo) + 20;
 
 /** Slot kosong = keping sudah dipakai, menunggu giliran berikutnya. */
 type Slot = Piece | null;
+/** Satu peletakan yang direkam untuk verifier: slot, posisi, dan jumlah putaran. */
+type Move = { i: number; r: number; c: number; rot: number };
 
 export default function BlockBlast() {
   const [board, setBoard] = useState<number[][]>(() => bbEmpty());
-  const [hand, setHand] = useState<Slot[]>(() => [bbPiece(), bbPiece(), bbPiece()]);
+  const [hand, setHand] = useState<Slot[]>(() => [null, null, null]);
   const [sel, setSel] = useState(0);
   const [score, setScore] = useState(0);
   const [best, setBest] = useState(0);
@@ -49,10 +56,47 @@ export default function BlockBlast() {
   // Penjaga: timeout pembersih dari ledakan lama tidak boleh menghapus efek
   // yang baru saja dipasang.
   const fxId = useRef(0);
+  // Ronde terverifikasi: seed dari tiket menentukan urutan keping, moves = rekaman
+  // peletakan, dan ronde dikirim sekali saat papan buntu.
+  const ticket = useRef<RunTicket | null>(null);
+  const rand = useRef<() => number>(Math.random);
+  const moves = useRef<Move[]>([]);
+  const rots = useRef([0, 0, 0]);
+  const sent = useRef<RunTicket | null>(null);
+
+  /** Ronde baru dari tiket: keping pertama langsung dibuat dari seed tiket. */
+  const beginRound = useCallback((t: RunTicket) => {
+    const r = rng(t.seed);
+    ticket.current = t;
+    rand.current = r;
+    moves.current = [];
+    rots.current = [0, 0, 0];
+    sent.current = null;
+    setBoard(bbEmpty());
+    setHand([bbPiece(r), bbPiece(r), bbPiece(r)]);
+    setScore(0);
+    setSel(0);
+    setOver(false);
+    setCleared(new Map());
+    setCombo(0);
+    setBoom(0);
+    cheered.current = false;
+    fxId.current = 0;
+  }, []);
 
   useEffect(() => {
+    /* eslint-disable react-hooks/set-state-in-effect -- baca localStorage sekali setelah mount */
     setBest(Number(store.get(BEST_KEY)) || 0);
-  }, []);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    pool.warm();
+    let live = true;
+    void pool.take().then((t) => {
+      if (live) beginRound(t);
+    });
+    return () => {
+      live = false;
+    };
+  }, [beginRound]);
 
   /**
    * Sel di bawah titik layar. Dihitung dari geometri papan, BUKAN
@@ -72,7 +116,7 @@ export default function BlockBlast() {
 
   /** Giliran baru: isi keping yang sudah terpakai, lalu cek game over. */
   const refill = useCallback((b: number[][], h: Slot[]) => {
-    const nh = h.map((p) => p ?? bbPiece());
+    const nh = h.map((p) => p ?? bbPiece(rand.current));
     setHand(nh);
     setOver(!nh.some((p) => p && bbCanPlace(b, p.cells)));
   }, []);
@@ -84,6 +128,8 @@ export default function BlockBlast() {
       if (!p) return;
       const res = bbPlace(board, p.cells, r, c, p.color);
       if (!res) return;
+      // Rekaman untuk verifier. Putaran sudah diterapkan ke p.cells; server mengulanginya.
+      moves.current.push({ i, r, c, rot: rots.current[i]! });
 
       // Efek ledakan. Warna diambil dari papan SEBELUM bbPlace mengosongkannya.
       const nc = res.lines > 0 ? combo + 1 : 0;
@@ -100,13 +146,13 @@ export default function BlockBlast() {
       }
 
       const nh = hand.map((q, k) => (k === i ? null : q));
+      rots.current[i] = 0;
       setBoard(res.board);
       setScore((s) => {
         const total = s + res.gained;
         setBest((b) => {
           if (total > b) {
             store.set(BEST_KEY, String(total));
-            reportScore("blockblast", total);
             return total;
           }
           return b;
@@ -131,23 +177,30 @@ export default function BlockBlast() {
   const rotate = useCallback(() => {
     const p = hand[sel];
     if (!p) return;
+    rots.current[sel] = (rots.current[sel]! + 1) % 4;
     setHand((h) =>
       h.map((q, i) => (i === sel && q ? { ...q, cells: bbRotate(q.cells) } : q)),
     );
   }, [hand, sel]);
 
   const restart = useCallback(() => {
+    // Ronde baru butuh tiket baru; papan lama dibersihkan dulu supaya klik tidak tercatat.
     setBoard(bbEmpty());
-    setHand([bbPiece(), bbPiece(), bbPiece()]);
-    setScore(0);
-    setSel(0);
+    setHand([null, null, null]);
     setOver(false);
-    setCleared(new Map());
-    setCombo(0);
-    setBoom(0);
-    cheered.current = false;
-    fxId.current = 0;
-  }, []);
+    setSel(0);
+    pool.warm();
+    void pool.take().then(beginRound);
+  }, [beginRound]);
+
+  // Akhir ronde: kirim rekaman peletakan. Server menghitung ulang skornya sendiri.
+  useEffect(() => {
+    if (!over) return;
+    const t = ticket.current;
+    if (!t || sent.current === t) return;
+    sent.current = t;
+    void submitRun(t, { moves: moves.current });
+  }, [over]);
 
   /* -------------------------------------------------------- seret & lepas */
 

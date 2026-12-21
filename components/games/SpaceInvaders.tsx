@@ -8,16 +8,22 @@
 // image-rendering: pixelated, jadi tiap piksel sprite tetap kotak tajam.
 // Warna dibaca dari variabel tema setiap frame, jadi ganti tema langsung ikut.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ticketPool } from "@/lib/arcaderun";
+import { InputLog } from "@/lib/inputlog";
 import {
   BOOM,
   BUNKER_H,
   BUNKER_W,
   COLS,
-  EXTRA_LIFE_AT,
+  DIR_LEFT,
+  DIR_NONE,
+  DIR_RIGHT,
+  GROUND_Y,
   H,
-  INVADE_Y,
-  KIND_POINTS,
   KIND_SPRITES,
+  LIVES,
+  LOG_SPEC,
+  MAX_STEPS,
   PLAYER,
   PLAYER_BOOM,
   PLAYER_Y,
@@ -27,37 +33,24 @@ import {
   CRAB,
   OCTO,
   SQUID,
+  STEP,
+  SHOT_H,
   UFO,
+  UFO_Y,
   W,
-  aliveBounds,
-  aliveCount,
   alienRect,
-  bottomAlien,
-  bunkerHit,
-  erode,
-  hitAlien,
-  newBunkers,
-  newFormation,
-  scrape,
-  stepFormation,
-  stepInterval,
-  ufoPoints,
-  type Bunker,
-  type Formation,
+  createGame,
+  step,
+  type Ev,
+  type Game,
   type Sprite,
 } from "@/lib/spaceinvaders";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "spaceinvaders-best";
-const LIVES = 3;
-const GROUND_Y = 240;
-const UFO_Y = 24;
-const PLAYER_SPEED = 76;
-const SHOT_SPEED = 250;
-const SHOT_H = 4;
-const BUFFER = 0.25; // tombol tembak ditahan di buffer selama ini (detik)
+const tickets = ticketPool("spaceinvaders");
 const DIGITS = [
   "###,#.#,#.#,#.#,###",
   ".#.,##.,.#.,.#.,###",
@@ -73,295 +66,19 @@ const DIGITS = [
 
 type Phase = "start" | "playing" | "paused" | "over";
 
-type AlienShot = { x: number; y: number; kind: number; t: number };
-type Pop = { x: number; y: number; t: number; kind: "shot" | "ground" };
-
-type Game = {
-  f: Formation;
-  wave: number;
-  bunkers: Bunker[];
-  px: number; // kiri meriam
-  shot: { x: number; y: number } | null;
-  ashots: AlienShot[];
-  stepT: number;
-  fireT: number;
-  shotsFired: number;
-  score: number;
-  lives: number;
-  extra: boolean;
-  ufo: { x: number; dir: 1 | -1 } | null;
-  ufoT: number;
-  ufoPop: { x: number; t: number; pts: number } | null;
-  boom: { x: number; y: number; t: number } | null;
-  pops: Pop[];
-  dying: number;
-  clearT: number;
-  left: boolean;
-  right: boolean;
-  /** Sisa waktu buffer tombol tembak. */
-  fireBuf: number;
-  invaded: boolean;
-};
+/** Rekaman ronde untuk papan peringkat: langkah tetap + arah/tembak per langkah. */
+type Run = { ticket: RunTicket; log: InputLog; left: boolean; right: boolean; fire: boolean; steps: number; acc: number };
+const newRun = (ticket: RunTicket): Run => ({
+  ticket,
+  log: new InputLog(LOG_SPEC.fields),
+  left: false,
+  right: false,
+  fire: false,
+  steps: 0,
+  acc: 0,
+});
 
 type Hud = { score: number; lives: number; wave: number };
-
-function newGame(): Game {
-  return {
-    f: newFormation(1),
-    wave: 1,
-    bunkers: newBunkers(),
-    px: 24,
-    shot: null,
-    ashots: [],
-    stepT: 0,
-    fireT: 1.2,
-    shotsFired: 0,
-    score: 0,
-    lives: LIVES,
-    extra: false,
-    ufo: null,
-    ufoT: 18,
-    ufoPop: null,
-    boom: null,
-    pops: [],
-    dying: 0,
-    clearT: 0,
-    left: false,
-    right: false,
-    fireBuf: 0,
-    invaded: false,
-  };
-}
-
-function nextWave(g: Game) {
-  g.wave += 1;
-  g.f = newFormation(g.wave);
-  g.bunkers = newBunkers();
-  g.shot = null;
-  g.ashots = [];
-  g.stepT = 0;
-  g.fireT = 1.2;
-  g.ufo = null;
-  g.ufoT = 18;
-  g.boom = null;
-  g.px = 24;
-}
-
-const overlap = (ax: number, ay: number, aw: number, ah: number, bx: number, by: number, bw: number, bh: number) =>
-  ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
-
-type Ev = "none" | "over" | "hud";
-
-function step(g: Game, dt: number): Ev {
-  let ev: Ev = "none";
-  const addScore = (n: number) => {
-    g.score += n;
-    if (!g.extra && g.score >= EXTRA_LIFE_AT) {
-      g.extra = true;
-      g.lives += 1;
-    }
-    ev = "hud";
-  };
-
-  for (let i = g.pops.length - 1; i >= 0; i--) {
-    g.pops[i].t -= dt;
-    if (g.pops[i].t <= 0) g.pops.splice(i, 1);
-  }
-  if (g.ufoPop) {
-    g.ufoPop.t -= dt;
-    if (g.ufoPop.t <= 0) g.ufoPop = null;
-  }
-  g.fireBuf = Math.max(0, g.fireBuf - dt);
-
-  // Meriam meledak: semua berhenti sampai animasi selesai.
-  if (g.dying > 0) {
-    g.dying -= dt;
-    if (g.dying <= 0) {
-      if (g.lives <= 0 || g.invaded) return "over";
-      g.px = 24;
-      g.fireT = 1;
-    }
-    return ev;
-  }
-
-  // Gelombang habis: jeda sebentar lalu formasi baru, lebih rendah.
-  if (g.clearT > 0) {
-    g.clearT -= dt;
-    if (g.clearT <= 0) {
-      nextWave(g);
-      return "hud";
-    }
-  }
-
-  // Meriam.
-  if (g.left !== g.right) g.px += (g.right ? 1 : -1) * PLAYER_SPEED * dt;
-  g.px = Math.max(8, Math.min(W - 8 - PLAYER.w, g.px));
-  if (g.fireBuf > 0 && !g.shot && g.clearT <= 0) {
-    g.fireBuf = 0;
-    g.shot = { x: Math.round(g.px) + (PLAYER.w >> 1), y: PLAYER_Y - SHOT_H };
-    g.shotsFired += 1;
-  }
-
-  // Formasi berhenti sebentar saat alien meledak (seperti aslinya).
-  if (g.boom) {
-    g.boom.t -= dt;
-    if (g.boom.t <= 0) g.boom = null;
-  }
-  const alive = aliveCount(g.f);
-  if (!g.boom && alive > 0) {
-    g.stepT += dt;
-    const iv = stepInterval(alive);
-    if (g.stepT >= iv) {
-      g.stepT = Math.min(g.stepT - iv, iv);
-      stepFormation(g.f);
-      // Alien menggerus bunker yang dilewatinya.
-      for (let r = 0; r < ROWS; r++)
-        for (let c = 0; c < COLS; c++) {
-          if (!g.f.alive[r * COLS + c]) continue;
-          const a = alienRect(g.f, r, c);
-          if (a.y + a.h < g.bunkers[0].y) continue;
-          for (const b of g.bunkers) scrape(b, a.x, a.y, a.w, a.h);
-        }
-      const bd = aliveBounds(g.f);
-      if (bd && bd.bottom >= INVADE_Y) {
-        g.invaded = true;
-        g.lives = 0;
-        g.dying = 1.4;
-        g.shot = null;
-        g.ashots = [];
-        return "hud";
-      }
-    }
-  }
-
-  // Peluru meriam: kotak sapuan dari posisi lama ke baru, jadi tidak ada yang terlewat.
-  if (g.shot) {
-    const s = g.shot;
-    const oldY = s.y;
-    s.y -= SHOT_SPEED * dt;
-    const sy = Math.floor(s.y);
-    const sh = Math.ceil(oldY) + SHOT_H - sy;
-    let done = false;
-
-    // Tabrakan dengan peluru alien.
-    for (let i = 0; i < g.ashots.length && !done; i++) {
-      const a = g.ashots[i];
-      if (overlap(s.x - 1, sy, 3, sh, a.x, a.y, 3, 7)) {
-        g.ashots.splice(i, 1);
-        g.pops.push({ x: s.x, y: a.y + 3, t: 0.2, kind: "shot" });
-        done = true;
-      }
-    }
-    // Bunker dari bawah.
-    for (const b of g.bunkers) {
-      if (done) break;
-      const h = bunkerHit(b, s.x, sy, 1, sh, true);
-      if (h) {
-        erode(b, h.x, h.y);
-        done = true;
-      }
-    }
-    // Alien.
-    if (!done) {
-      const i = hitAlien(g.f, s.x, sy, 1, sh);
-      if (i >= 0) {
-        g.f.alive[i] = false;
-        const r = Math.floor(i / COLS);
-        const a = alienRect(g.f, r, i % COLS);
-        g.boom = { x: a.x + (a.w >> 1) - (BOOM.w >> 1), y: a.y, t: 0.27 };
-        addScore(KIND_POINTS[ROW_KIND[r]]);
-        if (aliveCount(g.f) === 0) {
-          g.clearT = 1.6;
-          g.ashots = [];
-        }
-        done = true;
-      }
-    }
-    // UFO.
-    if (!done && g.ufo && overlap(s.x, sy, 1, sh, g.ufo.x, UFO_Y, UFO.w, UFO.h)) {
-      const pts = ufoPoints(g.shotsFired);
-      g.ufoPop = { x: g.ufo.x, t: 1.2, pts };
-      g.ufo = null;
-      addScore(pts);
-      done = true;
-    }
-    if (!done && sy < 16) {
-      g.pops.push({ x: s.x, y: 16, t: 0.25, kind: "shot" });
-      done = true;
-    }
-    if (done) g.shot = null;
-  }
-
-  // UFO.
-  if (g.ufo) {
-    g.ufo.x += g.ufo.dir * 38 * dt;
-    if (g.ufo.x < -UFO.w - 2 || g.ufo.x > W + 2) g.ufo = null;
-  } else if (g.clearT <= 0) {
-    g.ufoT -= dt;
-    if (g.ufoT <= 0) {
-      g.ufoT = 20 + Math.random() * 8;
-      if (aliveCount(g.f) >= 8) {
-        const dir: 1 | -1 = g.shotsFired % 2 === 0 ? 1 : -1;
-        g.ufo = { x: dir === 1 ? -UFO.w : W, dir };
-      }
-    }
-  }
-
-  // Tembakan alien: dari alien terbawah di kolom, sering dari atas meriam.
-  if (g.clearT <= 0 && alive > 0) {
-    g.fireT -= dt;
-    const maxShots = alive > 8 ? 3 : 2;
-    if (g.fireT <= 0 && g.ashots.length < maxShots) {
-      g.fireT = Math.max(0.35, 1.1 - g.wave * 0.08) * (0.6 + Math.random() * 0.8);
-      const cols: number[] = [];
-      for (let c = 0; c < COLS; c++) if (bottomAlien(g.f, c) !== null) cols.push(c);
-      const pcx = g.px + PLAYER.w / 2;
-      let col = cols[(Math.random() * cols.length) | 0];
-      if (Math.random() < 0.4) {
-        col = cols.reduce((best, c) =>
-          Math.abs(alienRect(g.f, 0, c).x + 6 - pcx) < Math.abs(alienRect(g.f, 0, best).x + 6 - pcx) ? c : best,
-        );
-      }
-      const r = bottomAlien(g.f, col)!;
-      const a = alienRect(g.f, r, col);
-      g.ashots.push({ x: a.x + (a.w >> 1) - 1, y: a.y + a.h, kind: (Math.random() * SHOTS.length) | 0, t: 0 });
-    }
-  }
-
-  const aSpeed = (alive <= 8 ? 100 : 78) + Math.min(g.wave - 1, 5) * 4;
-  for (let i = g.ashots.length - 1; i >= 0; i--) {
-    const a = g.ashots[i];
-    const oldY = a.y;
-    a.y += aSpeed * dt;
-    a.t += dt;
-    const ay = Math.floor(oldY);
-    const ah = Math.ceil(a.y) + 7 - ay;
-    let gone = false;
-    for (const b of g.bunkers) {
-      const h = bunkerHit(b, a.x, ay, 3, ah, false);
-      if (h) {
-        erode(b, h.x, h.y);
-        gone = true;
-        break;
-      }
-    }
-    if (!gone && overlap(a.x, ay, 3, ah, Math.round(g.px), PLAYER_Y, PLAYER.w, PLAYER.h)) {
-      gone = true;
-      g.lives -= 1;
-      g.dying = 1.3;
-      g.shot = null;
-      g.ashots = [];
-      ev = "hud";
-      break;
-    }
-    if (!gone && a.y + 7 >= GROUND_Y) {
-      g.pops.push({ x: a.x + 1, y: GROUND_Y - 4, t: 0.25, kind: "ground" });
-      gone = true;
-    }
-    if (gone) g.ashots.splice(i, 1);
-  }
-  return ev;
-}
 
 // ------------------------------------------------------------------ gambar
 function blit(ctx: CanvasRenderingContext2D, s: Sprite, x: number, y: number) {
@@ -505,6 +222,8 @@ export default function SpaceInvaders() {
   const gameRef = useRef<Game | null>(null);
   const phaseRef = useRef<Phase>("start");
   const bestRef = useRef(0);
+  const runRef = useRef<Run | null>(null);
+  const startingRef = useRef(false);
 
   const [phase, setPhaseState] = useState<Phase>("start");
   const [hud, setHud] = useState<Hud>({ score: 0, lives: LIVES, wave: 1 });
@@ -525,18 +244,28 @@ export default function SpaceInvaders() {
     );
   }, []);
 
-  const start = useCallback(() => {
-    gameRef.current = newGame();
+  // Ronde baru memakai seed tiket server (keacakan UFO dan tembakan alien).
+  const start = useCallback(async () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    const t = await tickets.take();
+    startingRef.current = false;
+    gameRef.current = createGame(t.seed);
+    runRef.current = newRun(t);
     setNewBest(false);
     setInvaded(false);
-    syncHud();
+    setHud({ score: 0, lives: LIVES, wave: 1 });
     setPhase("playing");
     boxRef.current?.focus();
-  }, [setPhase, syncHud]);
+  }, [setPhase]);
 
   const finish = useCallback(() => {
     const g = gameRef.current;
     if (!g) return;
+    // Kirim ronde: langkah tetap + rekaman input; server yang menghitung skornya.
+    const r = runRef.current;
+    if (r && g.score > 0 && r.steps <= MAX_STEPS) void submitRun(r.ticket, { steps: r.steps, log: r.log.toString() });
+    runRef.current = null;
     setInvaded(g.invaded);
     syncHud();
     setPhase("over");
@@ -545,15 +274,14 @@ export default function SpaceInvaders() {
       setBest(g.score);
       setNewBest(true);
       store.set(BEST_KEY, String(g.score));
-      reportScore("spaceinvaders", g.score);
       void fire(false, () => {});
     }
   }, [setPhase, syncHud]);
 
   const pause = useCallback(() => {
     if (phaseRef.current !== "playing") return;
-    const g = gameRef.current;
-    if (g) g.left = g.right = false;
+    const r = runRef.current;
+    if (r) r.left = r.right = r.fire = false;
     setPhase("paused");
   }, [setPhase]);
 
@@ -568,7 +296,9 @@ export default function SpaceInvaders() {
     bestRef.current = b;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBest(b);
-    gameRef.current = newGame();
+    // Layar judul: satu formasi diam untuk dipandang.
+    gameRef.current = createGame(1);
+    tickets.warm();
   }, []);
 
   useEffect(() => {
@@ -585,9 +315,25 @@ export default function SpaceInvaders() {
       const g = gameRef.current;
       if (!g) return;
       if (phaseRef.current === "playing" && !document.hidden) {
-        const ev = step(g, dt);
-        if (ev === "over") finish();
-        else if (ev === "hud") syncHud();
+        const r = runRef.current;
+        if (r) {
+          // Simulasi maju dalam langkah tetap (sama persis dengan pemutaran ulang server).
+          let ev: Ev = "none";
+          r.acc += dt;
+          while (r.acc >= STEP) {
+            r.acc -= STEP;
+            const f = r.fire;
+            r.fire = false;
+            const dir = r.left === r.right ? DIR_NONE : r.right ? DIR_RIGHT : DIR_LEFT;
+            r.log.push(r.steps, [dir, f ? 1 : 0]);
+            const e = step(g, STEP, dir, f);
+            r.steps++;
+            if (e !== "none") ev = e;
+            if (e === "over") break;
+          }
+          if (ev === "over") finish();
+          else if (ev === "hud") syncHud();
+        }
       }
       draw(ctx, g, now);
     };
@@ -624,18 +370,20 @@ export default function SpaceInvaders() {
         return;
       }
       if (ph !== "playing") return;
-      if (isLeft(e.key)) g.left = true;
-      else if (isRight(e.key)) g.right = true;
+      const r = runRef.current;
+      if (!r) return;
+      if (isLeft(e.key)) r.left = true;
+      else if (isRight(e.key)) r.right = true;
       else if (isFire(e)) {
-        if (!e.repeat) g.fireBuf = BUFFER;
+        if (!e.repeat) r.fire = true;
       } else return;
       e.preventDefault();
     };
     const up = (e: KeyboardEvent) => {
-      const g = gameRef.current;
-      if (!g) return;
-      if (isLeft(e.key)) g.left = false;
-      if (isRight(e.key)) g.right = false;
+      const r = runRef.current;
+      if (!r) return;
+      if (isLeft(e.key)) r.left = false;
+      if (isRight(e.key)) r.right = false;
     };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
@@ -647,18 +395,18 @@ export default function SpaceInvaders() {
 
   // Tombol layar sentuh.
   const hold = (dir: "left" | "right", on: boolean, e: React.PointerEvent) => {
-    const g = gameRef.current;
-    if (!g) return;
+    const r = runRef.current;
+    if (!r) return;
     if (on) {
       e.preventDefault();
       (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     }
-    g[dir] = on && phaseRef.current === "playing";
+    r[dir] = on && phaseRef.current === "playing";
   };
   const shoot = (e: React.PointerEvent) => {
     e.preventDefault();
-    const g = gameRef.current;
-    if (g && phaseRef.current === "playing") g.fireBuf = BUFFER;
+    const r = runRef.current;
+    if (r && phaseRef.current === "playing") r.fire = true;
   };
 
   const btn =

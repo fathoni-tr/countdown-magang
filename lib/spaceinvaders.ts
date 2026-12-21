@@ -2,6 +2,13 @@
 // bunker piksel yang terkikis, dan tabel skor. Semua koordinat dalam piksel
 // layar logis 224 × 256 (resolusi mesin aslinya); komponen menskalakan kanvas
 // dengan image-rendering: pixelated supaya tiap piksel tetap tajam.
+//
+// Papan peringkat: createGame(seed) membuat ronde dari seed tiket, simulasi maju dalam
+// langkah tetap STEP (step(g, STEP, dir, fire)), input pemain direkam per langkah
+// (lib/inputlog.ts), dan server memutar ulang dengan replay() di bawah. Semua keacakan
+// (jadwal UFO, tembakan alien) memakai rng(seed), jadi ronde bisa diulang persis.
+import { readLog } from "./inputlog";
+import { rng } from "./rng";
 
 export const W = 224;
 export const H = 256;
@@ -374,3 +381,360 @@ const UFO_TABLE = [100, 50, 50, 100, 150, 100, 100, 50, 300, 100, 100, 100, 50, 
 export const ufoPoints = (shots: number) => UFO_TABLE[shots % UFO_TABLE.length];
 
 export const EXTRA_LIFE_AT = 1500;
+
+// --------------------------------------------------------------- ronde murni
+
+export const LIVES = 3;
+export const GROUND_Y = 240;
+export const UFO_Y = 24;
+export const PLAYER_SPEED = 76;
+export const SHOT_SPEED = 250;
+export const SHOT_H = 4;
+/** Tombol tembak ditahan di buffer selama ini (detik). */
+export const BUFFER = 0.25;
+
+/** Arah meriam per langkah: 0 diam, 1 kiri, 2 kanan. */
+export const DIR_NONE = 0;
+export const DIR_LEFT = 1;
+export const DIR_RIGHT = 2;
+export type MoveDir = 0 | 1 | 2;
+
+export type AlienShot = { x: number; y: number; kind: number; t: number };
+export type Pop = { x: number; y: number; t: number; kind: "shot" | "ground" };
+
+export type Game = {
+  f: Formation;
+  wave: number;
+  bunkers: Bunker[];
+  px: number; // kiri meriam
+  shot: { x: number; y: number } | null;
+  ashots: AlienShot[];
+  stepT: number;
+  fireT: number;
+  shotsFired: number;
+  score: number;
+  lives: number;
+  extra: boolean;
+  ufo: { x: number; dir: 1 | -1 } | null;
+  ufoT: number;
+  ufoPop: { x: number; t: number; pts: number } | null;
+  boom: { x: number; y: number; t: number } | null;
+  pops: Pop[];
+  dying: number;
+  clearT: number;
+  /** Ronde sudah tamat (tidak ada langkah lagi yang sah setelah ini). */
+  over: boolean;
+  /** Sisa waktu buffer tombol tembak. */
+  fireBuf: number;
+  invaded: boolean;
+  /** Sumber keacakan ronde: hanya dari seed tiket. */
+  rand: () => number;
+};
+
+export type Ev = "none" | "over" | "hud";
+
+export function createGame(seed: number): Game {
+  return {
+    f: newFormation(1),
+    wave: 1,
+    bunkers: newBunkers(),
+    px: 24,
+    shot: null,
+    ashots: [],
+    stepT: 0,
+    fireT: 1.2,
+    shotsFired: 0,
+    score: 0,
+    lives: LIVES,
+    extra: false,
+    ufo: null,
+    ufoT: 18,
+    ufoPop: null,
+    boom: null,
+    pops: [],
+    dying: 0,
+    clearT: 0,
+    over: false,
+    fireBuf: 0,
+    invaded: false,
+    rand: rng(seed),
+  };
+}
+
+export function nextWave(g: Game) {
+  g.wave += 1;
+  g.f = newFormation(g.wave);
+  g.bunkers = newBunkers();
+  g.shot = null;
+  g.ashots = [];
+  g.stepT = 0;
+  g.fireT = 1.2;
+  g.ufo = null;
+  g.ufoT = 18;
+  g.boom = null;
+  g.px = 24;
+}
+
+const overlap = (ax: number, ay: number, aw: number, ah: number, bx: number, by: number, bw: number, bh: number) =>
+  ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+
+/**
+ * Satu langkah simulasi tetap. `dir` = arah meriam yang ditahan langkah ini, `fire` = tombol
+ * tembak ditekan langkah ini. Mengembalikan peristiwa untuk suara/HUD di komponen.
+ */
+export function step(g: Game, dt: number, dir: MoveDir = DIR_NONE, fire = false): Ev {
+  let ev: Ev = "none";
+  if (g.over) return "over";
+  if (fire) g.fireBuf = BUFFER;
+  const addScore = (n: number) => {
+    g.score += n;
+    if (!g.extra && g.score >= EXTRA_LIFE_AT) {
+      g.extra = true;
+      g.lives += 1;
+    }
+    ev = "hud";
+  };
+
+  for (let i = g.pops.length - 1; i >= 0; i--) {
+    g.pops[i]!.t -= dt;
+    if (g.pops[i]!.t <= 0) g.pops.splice(i, 1);
+  }
+  if (g.ufoPop) {
+    g.ufoPop.t -= dt;
+    if (g.ufoPop.t <= 0) g.ufoPop = null;
+  }
+  g.fireBuf = Math.max(0, g.fireBuf - dt);
+
+  // Meriam meledak: semua berhenti sampai animasi selesai.
+  if (g.dying > 0) {
+    g.dying -= dt;
+    if (g.dying <= 0) {
+      if (g.lives <= 0 || g.invaded) {
+        g.over = true;
+        return "over";
+      }
+      g.px = 24;
+      g.fireT = 1;
+    }
+    return ev;
+  }
+
+  // Gelombang habis: jeda sebentar lalu formasi baru, lebih rendah.
+  if (g.clearT > 0) {
+    g.clearT -= dt;
+    if (g.clearT <= 0) {
+      nextWave(g);
+      return "hud";
+    }
+  }
+
+  // Meriam.
+  if (dir !== DIR_NONE) g.px += (dir === DIR_RIGHT ? 1 : -1) * PLAYER_SPEED * dt;
+  g.px = Math.max(8, Math.min(W - 8 - PLAYER.w, g.px));
+  if (g.fireBuf > 0 && !g.shot && g.clearT <= 0) {
+    g.fireBuf = 0;
+    g.shot = { x: Math.round(g.px) + (PLAYER.w >> 1), y: PLAYER_Y - SHOT_H };
+    g.shotsFired += 1;
+  }
+
+  // Formasi berhenti sebentar saat alien meledak (seperti aslinya).
+  if (g.boom) {
+    g.boom.t -= dt;
+    if (g.boom.t <= 0) g.boom = null;
+  }
+  const alive = aliveCount(g.f);
+  if (!g.boom && alive > 0) {
+    g.stepT += dt;
+    const iv = stepInterval(alive);
+    if (g.stepT >= iv) {
+      g.stepT = Math.min(g.stepT - iv, iv);
+      stepFormation(g.f);
+      // Alien menggerus bunker yang dilewatinya.
+      for (let r = 0; r < ROWS; r++)
+        for (let c = 0; c < COLS; c++) {
+          if (!g.f.alive[r * COLS + c]) continue;
+          const a = alienRect(g.f, r, c);
+          if (a.y + a.h < g.bunkers[0]!.y) continue;
+          for (const b of g.bunkers) scrape(b, a.x, a.y, a.w, a.h);
+        }
+      const bd = aliveBounds(g.f);
+      if (bd && bd.bottom >= INVADE_Y) {
+        g.invaded = true;
+        g.lives = 0;
+        g.dying = 1.4;
+        g.shot = null;
+        g.ashots = [];
+        return "hud";
+      }
+    }
+  }
+
+  // Peluru meriam: kotak sapuan dari posisi lama ke baru, jadi tidak ada yang terlewat.
+  if (g.shot) {
+    const s = g.shot;
+    const oldY = s.y;
+    s.y -= SHOT_SPEED * dt;
+    const sy = Math.floor(s.y);
+    const sh = Math.ceil(oldY) + SHOT_H - sy;
+    let done = false;
+
+    // Tabrakan dengan peluru alien.
+    for (let i = 0; i < g.ashots.length && !done; i++) {
+      const a = g.ashots[i]!;
+      if (overlap(s.x - 1, sy, 3, sh, a.x, a.y, 3, 7)) {
+        g.ashots.splice(i, 1);
+        g.pops.push({ x: s.x, y: a.y + 3, t: 0.2, kind: "shot" });
+        done = true;
+      }
+    }
+    // Bunker dari bawah.
+    for (const b of g.bunkers) {
+      if (done) break;
+      const h = bunkerHit(b, s.x, sy, 1, sh, true);
+      if (h) {
+        erode(b, h.x, h.y);
+        done = true;
+      }
+    }
+    // Alien.
+    if (!done) {
+      const i = hitAlien(g.f, s.x, sy, 1, sh);
+      if (i >= 0) {
+        g.f.alive[i] = false;
+        const r = Math.floor(i / COLS);
+        const a = alienRect(g.f, r, i % COLS);
+        g.boom = { x: a.x + (a.w >> 1) - (BOOM.w >> 1), y: a.y, t: 0.27 };
+        addScore(KIND_POINTS[ROW_KIND[r]!]!);
+        if (aliveCount(g.f) === 0) {
+          g.clearT = 1.6;
+          g.ashots = [];
+        }
+        done = true;
+      }
+    }
+    // UFO.
+    if (!done && g.ufo && overlap(s.x, sy, 1, sh, g.ufo.x, UFO_Y, UFO.w, UFO.h)) {
+      const pts = ufoPoints(g.shotsFired)!;
+      g.ufoPop = { x: g.ufo.x, t: 1.2, pts };
+      g.ufo = null;
+      addScore(pts);
+      done = true;
+    }
+    if (!done && sy < 16) {
+      g.pops.push({ x: s.x, y: 16, t: 0.25, kind: "shot" });
+      done = true;
+    }
+    if (done) g.shot = null;
+  }
+
+  // UFO.
+  if (g.ufo) {
+    g.ufo.x += g.ufo.dir * 38 * dt;
+    if (g.ufo.x < -UFO.w - 2 || g.ufo.x > W + 2) g.ufo = null;
+  } else if (g.clearT <= 0) {
+    g.ufoT -= dt;
+    if (g.ufoT <= 0) {
+      g.ufoT = 20 + g.rand() * 8;
+      if (aliveCount(g.f) >= 8) {
+        const ufoDir: 1 | -1 = g.shotsFired % 2 === 0 ? 1 : -1;
+        g.ufo = { x: ufoDir === 1 ? -UFO.w : W, dir: ufoDir };
+      }
+    }
+  }
+
+  // Tembakan alien: dari alien terbawah di kolom, sering dari atas meriam.
+  if (g.clearT <= 0 && alive > 0) {
+    g.fireT -= dt;
+    const maxShots = alive > 8 ? 3 : 2;
+    if (g.fireT <= 0 && g.ashots.length < maxShots) {
+      g.fireT = Math.max(0.35, 1.1 - g.wave * 0.08) * (0.6 + g.rand() * 0.8);
+      const cols: number[] = [];
+      for (let c = 0; c < COLS; c++) if (bottomAlien(g.f, c) !== null) cols.push(c);
+      const pcx = g.px + PLAYER.w / 2;
+      let col = cols[(g.rand() * cols.length) | 0]!;
+      if (g.rand() < 0.4) {
+        col = cols.reduce((best, c) =>
+          Math.abs(alienRect(g.f, 0, c).x + 6 - pcx) < Math.abs(alienRect(g.f, 0, best).x + 6 - pcx) ? c : best,
+        );
+      }
+      const r = bottomAlien(g.f, col)!;
+      const a = alienRect(g.f, r, col);
+      g.ashots.push({ x: a.x + (a.w >> 1) - 1, y: a.y + a.h, kind: (g.rand() * SHOTS.length) | 0, t: 0 });
+    }
+  }
+
+  const aSpeed = (alive <= 8 ? 100 : 78) + Math.min(g.wave - 1, 5) * 4;
+  for (let i = g.ashots.length - 1; i >= 0; i--) {
+    const a = g.ashots[i]!;
+    const oldY = a.y;
+    a.y += aSpeed * dt;
+    a.t += dt;
+    const ay = Math.floor(oldY);
+    const ah = Math.ceil(a.y) + 7 - ay;
+    let gone = false;
+    for (const b of g.bunkers) {
+      const h = bunkerHit(b, a.x, ay, 3, ah, false);
+      if (h) {
+        erode(b, h.x, h.y);
+        gone = true;
+        break;
+      }
+    }
+    if (!gone && overlap(a.x, ay, 3, ah, Math.round(g.px), PLAYER_Y, PLAYER.w, PLAYER.h)) {
+      gone = true;
+      g.lives -= 1;
+      g.dying = 1.3;
+      g.shot = null;
+      g.ashots = [];
+      ev = "hud";
+      break;
+    }
+    if (!gone && a.y + 7 >= GROUND_Y) {
+      g.pops.push({ x: a.x + 1, y: GROUND_Y - 4, t: 0.25, kind: "ground" });
+      gone = true;
+    }
+    if (gone) g.ashots.splice(i, 1);
+  }
+  return ev;
+}
+
+/* ------------------------------------------------- rekaman & pemutaran ulang */
+
+/** Satu langkah simulasi tetap (detik). Klien dan server sama-sama memanggil step(g, STEP). */
+export const STEP = 1 / 120;
+export const STEP_MS = 1000 / 120;
+/** Plafon langkah satu ronde (30 menit permainan nyata). */
+export const MAX_STEPS = 120 * 60 * 30;
+/** Plafon panjang rekaman (karakter). */
+export const MAX_LOG = 120_000;
+/**
+ * Rekaman input: medan 0 = arah meriam yang ditahan (0 diam, 1 kiri, 2 kanan), medan 1 = tombol
+ * tembak ditekan pada langkah itu. Hanya perubahan yang ditulis; medan 1 kembali 0 langkah berikutnya.
+ */
+export const LOG_SPEC = { fields: 2, min: [0, 0], max: [2, 1] } as const;
+
+/**
+ * Putar ulang satu ronde dari seed tiket + rekaman. Setiap langkah: pakai input di langkah itu
+ * (kalau ada) lalu step(g, STEP) -- persis urutan di komponen. Hasil: game yang TAMAT tepat di
+ * langkah terakhir, atau null kalau rekaman rusak / ronde belum (atau sudah lebih awal) berakhir.
+ */
+export function replay(seed: number, steps: number, log: unknown): Game | null {
+  if (!Number.isInteger(steps) || steps < 1 || steps > MAX_STEPS) return null;
+  const changes = readLog(log, LOG_SPEC, steps, MAX_LOG);
+  if (!changes) return null;
+  const g = createGame(seed);
+  let k = 0;
+  let dir: MoveDir = DIR_NONE;
+  let fire = false;
+  for (let s = 0; s < steps; s++) {
+    if (g.over) return null;
+    const c = changes[k];
+    if (c && c.step === s) {
+      dir = c.vals[0] as MoveDir;
+      fire = c.vals[1] === 1;
+      k++;
+    }
+    step(g, STEP, dir, fire);
+  }
+  return g.over ? g : null;
+}

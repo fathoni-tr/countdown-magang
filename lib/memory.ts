@@ -73,8 +73,9 @@ export const RANKED_SIZE: MemSize = SIZES[1];
 export const MAX_TAPS = 600;
 
 /**
- * Putar ulang ketukan kartu (index, urut) dari pembagian seed tiket. Penutupan otomatis pasangan
- * salah tidak perlu direkam: flip() menutupnya sendiri sebelum membuka kartu berikutnya.
+ * Putar ulang ketukan kartu (index, urut) dari pembagian seed tiket. Aturannya persis flip() di
+ * komponen -- termasuk menutup pasangan salah lebih dulu -- jadi yang direkam hanya ketukan yang
+ * benar-benar mengubah papan.
  * Sah = tiap ketukan mengubah papan dan semua pasangan cocok tepat di ketukan terakhir.
  * Hasil: jumlah langkah (pasang dibuka), atau null.
  */
@@ -84,9 +85,8 @@ export function replayTaps(size: MemSize, taps: unknown, rand: () => number): nu
   for (let k = 0; k < taps.length; k++) {
     const t = taps[k];
     if (typeof t !== "number" || !Number.isInteger(t) || t < 0 || t >= s.cards.length) return null;
-    const base = closeOpen(s);
-    const n = flip(base, t);
-    if (n === base) return null;
+    const n = flip(s, t);
+    if (n === s) return null;
     s = n;
     if (isWon(s) !== (k === taps.length - 1)) return null;
   }

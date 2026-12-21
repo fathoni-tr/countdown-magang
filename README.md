@@ -83,7 +83,7 @@ Without the Supabase pair, leaderboards and Krillion answers live in server memo
 
 1. In the Supabase SQL editor, run `supabase/verified-runs.sql` (verified leaderboard) and `supabase/krillion.sql` (Krillion answers). Both are safe to run repeatedly.
 2. Add both variables to the deployment environment and redeploy.
-3. Upgrading from the old leaderboard: after deploying, run `supabase/purge-cheats.sql`. It removes the known fake scores and drops the old `submit_score` function that accepted raw scores. The old `leaderboard` table is kept as an archive; the file has an optional, commented-out import.
+3. Upgrading from the old leaderboard: after deploying, run `supabase/import-old-scores.sql`. It copies every old score into the new board (nothing is deleted; the old `leaderboard` table stays as an archive), skips only the known fake `Lab AP` rows, and drops the old `submit_score` function that accepted raw scores.
 
 No table seed is needed for Krillion: the server inserts the built-in answers from `lib/krillion.ts` lazily on first use.
 
@@ -173,7 +173,7 @@ scripts/
   krillion-sim.ts      Checks which typed answers Krillion does not know
 supabase/
   verified-runs.sql    Verified leaderboard tables and submit_run RPC
-  purge-cheats.sql     One-off cleanup when upgrading from the old leaderboard
+  import-old-scores.sql  One-off copy of the old leaderboard into the verified one
   schema.sql, leaderboard-best.sql  Old (unverified) leaderboard, kept for reference
   krillion.sql         Krillion answers table and RPC
 tests/                 31 self-checks run by npm test

@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 import {
   BUZZ_FREQ,
@@ -20,6 +21,8 @@ import {
 const BEST_KEY = "simon-best";
 const MUTE_KEY = "simon-mute";
 const STRICT_KEY = "simon-strict";
+/** Tiket yang disiapkan lebih tua dari ini diminta ulang (tiket server kedaluwarsa 4 jam). */
+const TICKET_FRESH_MS = 10 * 60_000;
 
 /* ----------------------------------------------------------------- audio */
 
@@ -135,6 +138,11 @@ export default function Simon() {
   const timeoutRef = useRef<number | null>(null);
   // Nilai terbaru untuk callback penjadwal (setTimeout menangkap closure lama).
   const live = useRef({ phase: "idle" as Phase, seq: [] as Pad[], pos: 0, completed: 0, chances: CHANCES, strict: false, muted: false, best: 0 });
+  // Tiket ronde (seed server) dan rekaman tekanan pemain untuk /api/run.
+  const ticketRef = useRef<{ t: RunTicket; at: number } | null>(null);
+  const roundRef = useRef<{ ticket: RunTicket; rand: () => number; attempts: Pad[][][]; cur: Pad[] } | null>(null);
+  // Naik tiap "Mulai" supaya await tiket yang telat tidak memulai ronde ganda.
+  const startSeq = useRef(0);
 
   useEffect(() => {
     const b = Number(store.get(BEST_KEY)) || 0;
@@ -148,6 +156,13 @@ export default function Simon() {
     setMuted(m);
     setStrict(s);
     /* eslint-enable react-hooks/set-state-in-effect */
+  }, []);
+
+  // Tiket sudah diminta sebelum pemain menekan "Mulai" supaya klik tetap seketika.
+  useEffect(() => {
+    void getTicket("simon").then((t) => {
+      ticketRef.current ??= { t, at: Date.now() };
+    });
   }, []);
 
   const clearTimers = useCallback(() => {
@@ -166,6 +181,14 @@ export default function Simon() {
   const go = useCallback((p: Phase) => {
     live.current.phase = p;
     setPhase(p);
+  }, []);
+
+  /** Simpan tekanan yang terkumpul sebagai satu percobaan di level yang sedang dimainkan. */
+  const commitAttempt = useCallback(() => {
+    const r = roundRef.current;
+    if (!r || r.cur.length === 0) return;
+    r.attempts[r.attempts.length - 1]!.push(r.cur);
+    r.cur = [];
   }, []);
 
   const flash = useCallback(
@@ -207,7 +230,17 @@ export default function Simon() {
   const finish = useCallback(() => {
     const done = live.current.completed;
     go("over");
-    if (done > 0) reportScore("simon", Math.min(done, MAX_LEVEL));
+    const r = roundRef.current;
+    if (r) {
+      commitAttempt();
+      roundRef.current = null;
+      // Tanpa token (offline / tiket lokal) submitRun tidak mengirim apa pun.
+      void submitRun(r.ticket, { levels: r.attempts });
+    }
+    // Siapkan tiket ronde berikutnya sambil pemain melihat hasil.
+    void getTicket("simon").then((t) => {
+      ticketRef.current ??= { t, at: Date.now() };
+    });
     if (done > live.current.best) {
       live.current.best = done;
       setBest(done);
@@ -215,12 +248,13 @@ export default function Simon() {
       if (done >= 5) void fire(false, () => {});
     }
     setMessage(done > 0 ? `Selesai di level ${done}. Tekan Mulai untuk main lagi.` : "Belum ada level yang lolos. Coba lagi.");
-  }, [go]);
+  }, [commitAttempt, go]);
 
   useEffect(() => {
     failRef.current = (reason, pressed) => {
       if (live.current.phase !== "input") return;
       clearTimers();
+      commitAttempt(); // percobaan gagal (tekanan salah / waktu habis) ikut direkam
       go("fail");
       const s = live.current.seq;
       const want = s[live.current.pos]!;
@@ -246,12 +280,20 @@ export default function Simon() {
           playback(s, 500);
         });
     };
-  }, [clearTimers, go, later, finish, playback]);
+  }, [clearTimers, commitAttempt, go, later, finish, playback]);
 
-  const start = useCallback(() => {
+  const start = useCallback(async () => {
     ctx(); // buka kunci audio di dalam gestur pengguna
+    const mine = ++startSeq.current;
     clearTimers();
-    const first = extend([]);
+    // Tiket ronde: seed server dipakai untuk seluruh urutan. Offline -> tiket lokal (tidak dikirim).
+    const cached = ticketRef.current;
+    ticketRef.current = null;
+    const ticket = (cached && Date.now() - cached.at < TICKET_FRESH_MS ? cached.t : null) ?? (await getTicket("simon"));
+    if (mine !== startSeq.current) return; // "Mulai" lain sudah menggantikan ronde ini
+    const rand = rng(ticket.seed);
+    roundRef.current = { ticket, rand, attempts: [[]], cur: [] };
+    const first = extend([], rand);
     live.current = { ...live.current, seq: first, pos: 0, completed: 0, chances: live.current.strict ? 1 : CHANCES };
     setSeq(first);
     setCompleted(0);
@@ -263,6 +305,7 @@ export default function Simon() {
   const press = useCallback(
     (p: Pad) => {
       if (live.current.phase !== "input") return;
+      roundRef.current?.cur.push(p);
       const s = live.current.seq;
       const verdict = check(s, live.current.pos, p);
       if (verdict === "wrong") {
@@ -288,6 +331,11 @@ export default function Simon() {
         setBest(s.length);
         store.set(BEST_KEY, String(s.length));
       }
+      const r = roundRef.current;
+      if (r) {
+        commitAttempt();
+        if (s.length < MAX_LEVEL) r.attempts.push([]); // level berikutnya
+      }
       if (s.length >= MAX_LEVEL) {
         go("fail");
         later(400, finish);
@@ -295,12 +343,12 @@ export default function Simon() {
       }
       go("fail");
       setMessage(`Level ${s.length} lolos.`);
-      const nxt = extend(s);
+      const nxt = extend(s, r?.rand ?? Math.random);
       live.current.seq = nxt;
       setSeq(nxt);
       later(800, () => playback(nxt, 0));
     },
-    [flash, armTimeout, go, later, finish, playback],
+    [flash, armTimeout, commitAttempt, go, later, finish, playback],
   );
 
   // Keyboard: Q W A S, 1–4, panah. Enter/Spasi = mulai saat tidak bermain.

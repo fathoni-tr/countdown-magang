@@ -5,6 +5,9 @@
 // - Level naik tiap 10 baris, gravitasi mengikuti kurva guideline.
 // Komponen (components/games/Tetris.tsx) hanya mengurus input & gambar.
 
+import { readLog } from "./inputlog";
+import { rng } from "./rng";
+
 export type PieceType = "I" | "O" | "T" | "S" | "Z" | "J" | "L";
 export type Cell = PieceType | null;
 export type Rot = 0 | 1 | 2 | 3;
@@ -94,10 +97,21 @@ export function lineScore(lines: number, level: number): number {
   return (LINE_POINTS[lines as 0 | 1 | 2 | 3 | 4] ?? 0) * level;
 }
 
-/** Detik per baris menurut guideline: (0.8 - (L-1) * 0.007)^(L-1). */
+/**
+ * Detik per baris menurut guideline: (0.8 - (L-1) * 0.007)^(L-1).
+ * Dibekukan sebagai tabel: Math.pow tidak dijamin sama antar mesin JS, padahal gravitasi
+ * menentukan skor hasil pemutaran ulang server.
+ */
+const GRAVITY = [
+  1, 0.793, 0.617796, 0.472729139, 0.355196928256, 0.262003549978, 0.189677245333,
+  0.134734730816, 0.0938822489042, 0.0641515849599, 0.042976258297, 0.0282176778012,
+  0.0181533285435, 0.0114393423468, 0.00705861622093, 0.00426355695444, 0.00252008396951,
+  0.00145713873284, 0.000823906895566, 0.000455397712108,
+] as const;
+
 export function gravityFor(level: number): number {
   const l = Math.min(Math.max(level, 1), 20);
-  return Math.pow(0.8 - (l - 1) * 0.007, l - 1);
+  return GRAVITY[l - 1]!;
 }
 
 export function emptyBoard(): Cell[][] {
@@ -359,4 +373,65 @@ export class TetrisGame {
     }
     this.spawn();
   }
+}
+
+/* ------------------------------------------------- rekaman & pemutaran ulang */
+
+/** Satu langkah simulasi tetap (detik). Klien dan server sama-sama memanggil step(). */
+export const STEP = 1 / 120;
+export const STEP_MS = 1000 / 120;
+/** Plafon langkah satu ronde (30 menit permainan nyata). */
+export const MAX_STEPS = 120 * 60 * 30;
+/** Plafon panjang rekaman (karakter). Satu aksi = 3-4 karakter; ronde 30 menit tetap masuk. */
+export const MAX_LOG = 400_000;
+
+/**
+ * Rekaman input per langkah. Satu catatan = daftar aksi langkah itu dalam urutan tetap:
+ * kiri, kanan, putar kiri, putar kanan, turun pelan (per sel), jatuhkan, simpan,
+ * tombol turun ditahan. Jumlah aksi dibatasi supaya tidak bisa menumpuk gerakan mustahil.
+ */
+export const LOG_SPEC = {
+  fields: 8,
+  min: [0, 0, 0, 0, 0, 0, 0, 0],
+  max: [4, 4, 2, 2, 4, 1, 1, 1],
+} as const;
+
+/** Terapkan aksi satu langkah dalam urutan tetap. */
+export function applyInput(g: TetrisGame, vals: readonly number[]): void {
+  for (let i = 0, n = vals[0] ?? 0; i < n; i++) g.move(-1);
+  for (let i = 0, n = vals[1] ?? 0; i < n; i++) g.move(1);
+  for (let i = 0, n = vals[2] ?? 0; i < n; i++) g.rotate(-1);
+  for (let i = 0, n = vals[3] ?? 0; i < n; i++) g.rotate(1);
+  for (let i = 0, n = vals[4] ?? 0; i < n; i++) g.softStep();
+  if (vals[5]) g.hardDrop();
+  if (vals[6]) g.holdPiece();
+}
+
+/** Majukan satu langkah tetap: aksi pemain langkah ini, lalu gravitasi/lock. */
+export function step(g: TetrisGame, vals: readonly number[]): void {
+  applyInput(g, vals);
+  g.tick(STEP, vals[7] === 1);
+}
+
+/**
+ * Putar ulang satu ronde dari seed tiket + rekaman. Hasil: game yang TAMAT tepat di langkah
+ * terakhir, atau null kalau rekaman rusak / ronde belum (atau sudah lebih awal) berakhir.
+ */
+export function replay(seed: number, steps: number, log: unknown): TetrisGame | null {
+  if (!Number.isInteger(steps) || steps < 1 || steps > MAX_STEPS) return null;
+  const changes = readLog(log, LOG_SPEC, steps, MAX_LOG);
+  if (!changes) return null;
+  const g = new TetrisGame(rng(seed));
+  let k = 0;
+  let cur: readonly number[] = LOG_SPEC.min;
+  for (let s = 0; s < steps; s++) {
+    if (g.over) return null;
+    const c = changes[k];
+    if (c && c.step === s) {
+      cur = c.vals;
+      k++;
+    }
+    step(g, cur);
+  }
+  return g.over && k === changes.length ? g : null;
 }

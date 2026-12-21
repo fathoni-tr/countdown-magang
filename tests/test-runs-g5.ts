@@ -21,7 +21,7 @@ import {
   type MineCell,
 } from "../lib/minesweeper";
 import { RANKED_SIZE as P15, isSolved as p15Solved, shuffle as p15Shuffle, slideAt, type Board } from "../lib/puzzle15";
-import { RANKED_SIZE as MEM, closeOpen, deal as memDeal, flip, isWon as memWon, type MemState } from "../lib/memory";
+import { RANKED_SIZE as MEM, deal as memDeal, flip, isWon as memWon, type MemState } from "../lib/memory";
 import {
   allFaceUp,
   autoFinish,
@@ -333,9 +333,8 @@ function solve15(start: Board, n: number): number[] {
 
 /** Jalur tap() di MemoryGame.tsx: tutup pasangan salah, abaikan ketukan tanpa efek, rekam sisanya. */
 function memTap(st: MemState, i: number, taps: number[]): MemState {
-  const base = closeOpen(st);
-  const n = flip(base, i);
-  if (n === base) return base;
+  const n = flip(st, i);
+  if (n === st) return st;
   taps.push(i);
   return n;
 }

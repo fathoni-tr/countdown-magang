@@ -94,14 +94,10 @@ export default function MemoryGame() {
 
   const tap = (i: number) => {
     if (won) return;
-    // Pasangan salah yang masih terbuka ditutup dulu (seperti flip); ketukan yang tidak membuka apa
-    // pun hanya menutupnya dan tidak direkam -- sama dengan pemutaran ulang di server.
-    const base = closeOpen(st);
-    const n = flip(base, i);
-    if (n === base) {
-      if (base !== st) setSt(base);
-      return;
-    }
+    // flip() menutup pasangan salah yang masih terbuka lebih dulu; ketukan yang tidak mengubah papan
+    // diabaikan dan tidak direkam -- sama dengan pemutaran ulang di server (replayTaps).
+    const n = flip(st, i);
+    if (n === st) return;
     run.current.taps.push(i);
     setSt(n);
     if (!running) setRunning(true);
