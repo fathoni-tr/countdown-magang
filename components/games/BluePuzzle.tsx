@@ -46,7 +46,12 @@ function scramble(n: number, level = 1): boolean[][] {
 
 export default function BluePuzzle() {
   const [level, setLevel] = useState(1);
-  const [grid, setGrid] = useState<boolean[][]>(() => scramble(gridSize(1), 1));
+  // Papan awal = kotak kosong yang pasti (tanpa acak), supaya HTML server sama
+  // dengan klien; scramble-nya baru dijalankan setelah mount di efek bawah.
+  const [grid, setGrid] = useState<boolean[][]>(() => {
+    const n = gridSize(1);
+    return Array.from({ length: n }, () => Array<boolean>(n).fill(false));
+  });
   const [clicks, setClicks] = useState(0);
   const [best, setBest] = useState(0);
   const cheered = useRef(false);
@@ -56,7 +61,10 @@ export default function BluePuzzle() {
     // Level tersimpan tidak boleh melompati level yang belum dibuka.
     const lv = Math.min(clampLevel(store.get(LEVEL_KEY)), bst + 1);
     setBest(bst);
-    if (lv !== 1) { setLevel(lv); setGrid(scramble(gridSize(lv), lv)); }
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLevel(lv);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setGrid(scramble(gridSize(lv), lv));
   }, []);
 
   const won = useMemo(() => grid.flat().every(Boolean), [grid]);
