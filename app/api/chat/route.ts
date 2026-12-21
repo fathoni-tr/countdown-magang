@@ -1,4 +1,4 @@
-import { clientIp, MAX_BODY_BYTES, publish, rateLimit, subscribe } from "@/lib/chat/bus";
+import { clientIp, crossSite, MAX_BODY_BYTES, publish, rateLimit, subscribe } from "@/lib/chat/bus";
 import { validate } from "@/lib/chat/moderation";
 import type { ChatError } from "@/lib/chat/protocol";
 
@@ -83,17 +83,7 @@ async function readCapped(req: Request, max: number): Promise<string | null> {
 }
 
 export async function POST(req: Request) {
-  // Tolak lintas situs: halaman lain tidak boleh memakai pengunjungnya untuk
-  // menembak endpoint ini. Browser selalu mengirim Origin pada POST fetch;
-  // klien non-browser tanpa Origin tetap kena rate limit di bawah.
-  const origin = req.headers.get("origin");
-  if (origin) {
-    let host = "";
-    try {
-      host = new URL(origin).host;
-    } catch {}
-    if (host !== req.headers.get("host")) return reject(403, "origin");
-  }
+  if (crossSite(req.headers)) return reject(403, "origin");
 
   if (!req.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
     return reject(415, "content-type");
