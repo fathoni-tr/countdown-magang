@@ -10,6 +10,12 @@
 // sama di titik sudutnya -- itulah yang membuat sambungannya rapat tanpa celah
 // (lihat tests/test-driftboss.ts). Panjang busur belok R = SPEED / TURN_RATE dibuat
 // lebih kecil dari W supaya busur 90° tetap muat di dalam siku jalan.
+//
+// Papan peringkat: lintasan dari seed tiket; klien menjalankan stepLogged() dengan langkah tetap
+// DT dan merekam tombol per langkah (lib/inputlog.ts); server memutar ulang rekaman yang sama lewat
+// replay(). Sinus/kosinus memakai lib/detmath.ts supaya posisi mobil identik di semua mesin JS.
+import { dcos, dsin } from "./detmath";
+import { readLog, type LogSpec } from "./inputlog";
 
 export type Vec = { x: number; z: number };
 export type Rect = { x0: number; x1: number; z0: number; z1: number };
@@ -130,8 +136,8 @@ export function stepCar(car: Car, held: boolean, dt: number): Car {
   // Setengah langkah supaya busurnya mendekati lingkaran sebenarnya.
   const mid = car.heading + (heading - car.heading) / 2;
   return {
-    x: car.x + Math.cos(mid) * SPEED * dt,
-    z: car.z + Math.sin(mid) * SPEED * dt,
+    x: car.x + dcos(mid) * SPEED * dt,
+    z: car.z + dsin(mid) * SPEED * dt,
     heading,
   };
 }
@@ -142,7 +148,9 @@ export function coinsHit(coins: readonly Coin[], taken: ReadonlySet<number>, p: 
   for (let i = 0; i < coins.length; i++) {
     if (taken.has(i)) continue;
     const c = coins[i];
-    if (Math.hypot(c.x - p.x, c.z - p.z) <= r) hits.push(i);
+    const dx = c.x - p.x;
+    const dz = c.z - p.z;
+    if (dx * dx + dz * dz <= r * r) hits.push(i);
   }
   return hits;
 }
@@ -175,4 +183,60 @@ export function tilesOf(track: Track): Tile[] {
   }
   out.sort((a, b) => a.i + a.j - (b.i + b.j) || a.i - b.i);
   return out;
+}
+
+/* ------------------------------------------------------------ satu ronde */
+
+export type DriftRun = { track: Track; car: Car; distance: number; coins: number; taken: Set<number> };
+
+export const createRun = (seed: number): DriftRun => ({
+  track: makeTrack(seed),
+  car: { ...START_CAR },
+  distance: 0,
+  coins: 0,
+  taken: new Set(),
+});
+
+/** Satu langkah. Mengembalikan true kalau mobil keluar dari jalan (jatuh). */
+export function stepRun(run: DriftRun, held: boolean, dt: number): boolean {
+  run.car = stepCar(run.car, held, dt);
+  run.distance += SPEED * dt;
+  if (!onPlatform(run.track, run.car)) return true;
+  for (const i of coinsHit(run.track.coins, run.taken, run.car, COIN_R)) {
+    run.taken.add(i);
+    run.coins += 1;
+  }
+  return false;
+}
+
+/* ------------------------------------------------- rekaman & putar ulang */
+
+/** Langkah tetap simulasi (detik) = satu langkah rekaman. */
+export const DT = 1 / 60;
+export const STEP_MS = 1000 / 60;
+/** Ronde terpanjang yang diterima papan peringkat: 20 menit (lintasan 120 segmen habis jauh sebelumnya). */
+export const MAX_STEPS = 60 * 60 * 20;
+export const LOG_MAX_CHARS = 200_000;
+/** Input per langkah: [tombol ditahan 0/1]. */
+export const LOG_SPEC: LogSpec = { fields: 1, min: [0], max: [1] };
+
+export const stepLogged = (run: DriftRun, v: readonly number[]): boolean => stepRun(run, v[0] === 1, DT);
+
+/**
+ * Putar ulang satu ronde (data TIDAK tepercaya). Skor kalau mobil jatuh tepat di langkah terakhir
+ * rekaman; null kalau rekaman rusak, terlalu panjang, atau ronde belum/sudah berakhir.
+ */
+export function replay(d: { steps?: unknown; log?: unknown }, seed: number): number | null {
+  const steps = d.steps;
+  if (typeof steps !== "number" || !Number.isInteger(steps) || steps < 1 || steps > MAX_STEPS) return null;
+  const changes = readLog(d.log, LOG_SPEC, steps, LOG_MAX_CHARS);
+  if (!changes) return null;
+  const run = createRun(seed);
+  let v: readonly number[] = [0];
+  let k = 0;
+  for (let i = 0; i < steps; i++) {
+    if (changes[k]?.step === i) v = changes[k++]!.vals;
+    if (stepLogged(run, v)) return i === steps - 1 ? scoreOf(run.distance, run.coins) : null;
+  }
+  return null;
 }

@@ -1,32 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { fire } from "@/lib/confetti";
 import { MARK_RANK, scoreGuess, type Mark } from "@/lib/games";
-import { reportScore } from "@/lib/player";
+import { LEN, MODES, isWord, pickAnswers } from "@/lib/multidle";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
-import { ANSWERS, WORDS } from "@/lib/words";
 
-// Dordle / Quordle / Octordle / Sedecordle: satu tebakan dinilai di banyak papan sekaligus.
-const MODES = [
-  { name: "Dordle", boards: 2, rows: 7 },
-  { name: "Quordle", boards: 4, rows: 9 },
-  { name: "Octordle", boards: 8, rows: 13 },
-  { name: "Sedecordle", boards: 16, rows: 21 },
-] as const;
-const LEN = 5;
+// Dordle / Quordle / Octordle / Sedecordle: satu tebakan dinilai di banyak papan sekaligus (lib/multidle.ts).
 const MODE_KEY = "multidle-mode";
 const winKey = (b: number) => `multidle-wins-${b}`;
 
-const dict = new Set<string>(WORDS[LEN]);
-
-function pickAnswers(n: number): string[] {
-  const pool = ANSWERS[LEN];
-  const out = new Set<string>();
-  // Batasi percobaan: kalau daftar jawaban < n (tidak mungkin), jangan loop selamanya.
-  for (let k = 0; out.size < n && k < 1000; k++) out.add(pool[Math.floor(Math.random() * pool.length)]);
-  return [...out];
-}
+/** Ronde aktif: jawaban dibuat dari seed tiket supaya server bisa membuatnya ulang. */
+type Round = { mode: number; ticket: RunTicket; answers: string[] };
 
 const CLASS: Record<Mark, string> = {
   hit: "bg-[var(--accent)] text-[var(--bg)]",
@@ -52,16 +39,19 @@ const LAYOUT: Record<number, { width: string; cols: string; strip: string; slim:
 
 export default function Multidle() {
   const [mode, setMode] = useState(0);
-  const [answers, setAnswers] = useState<string[]>(() => pickAnswers(MODES[0].boards));
+  const [round, setRound] = useState<Round | null>(null);
   const [guesses, setGuesses] = useState<string[]>([]);
   const [cur, setCur] = useState("");
   const [msg, setMsg] = useState("");
   const [wins, setWins] = useState(0);
   const [gaveUp, setGaveUp] = useState(false);
   const [panel, setPanel] = useState<"" | "stats" | "info">("");
+  const req = useRef(0);
 
   const { boards, rows, name } = MODES[mode];
   const L = LAYOUT[boards];
+  // Selama tiket belum datang (biasanya sekejap) papan tampil kosong dengan jawaban "".
+  const answers = round?.answers ?? Array<string>(boards).fill("");
   // Papan selesai di tebakan ke-berapa (-1 = belum).
   const solvedAt = answers.map((a) => guesses.indexOf(a));
   const allSolved = solvedAt.every((s) => s >= 0);
@@ -69,14 +59,18 @@ export default function Multidle() {
   const done = allSolved || lost;
 
   const start = useCallback((m: number) => {
+    const id = ++req.current;
     setMode(m);
-    setAnswers(pickAnswers(MODES[m].boards));
+    setRound(null);
     setGuesses([]);
     setCur("");
     setMsg("");
     setGaveUp(false);
     setWins(Number(store.get(winKey(MODES[m].boards))) || 0);
     store.set(MODE_KEY, String(m));
+    void getTicket("multidle").then((ticket) => {
+      if (id === req.current) setRound({ mode: m, ticket, answers: pickAnswers(MODES[m].boards, rng(ticket.seed)) });
+    });
   }, []);
 
   useEffect(() => {
@@ -90,19 +84,19 @@ export default function Multidle() {
   const submit = () => {
     if (done) return;
     if (cur.length < LEN) return setMsg("Kurang huruf");
-    if (!dict.has(cur)) return setMsg("Tidak ada di daftar kata");
+    if (!isWord(cur)) return setMsg("Tidak ada di daftar kata");
     if (guesses.includes(cur)) return setMsg("Sudah pernah ditebak");
+    if (!round) return setMsg("Memuat soal…");
     const next = [...guesses, cur];
     setGuesses(next);
     setCur("");
     setMsg("");
-    if (answers.every((a) => next.includes(a))) {
+    if (round.answers.every((a) => next.includes(a))) {
       void fire(false, () => {});
+      // Papan peringkat: server memutar ulang tebakan; skor = menang, seri = tebakan ekstra.
+      void submitRun(round.ticket, { mode: round.mode, guesses: next });
       const w = (Number(store.get(winKey(boards))) || 0) + 1;
       store.set(winKey(boards), String(w));
-      // Peringkat = total menang semua mode; seri = tebakan ekstra di atas jumlah papan.
-      const total = MODES.reduce((s, m) => s + (Number(store.get(winKey(m.boards))) || 0), 0);
-      reportScore("multidle", total, Math.max(0, next.length - boards));
       setWins(w);
     }
   };
@@ -254,7 +248,7 @@ export default function Multidle() {
           const remaining = rows - shown.length - (showInput ? 1 : 0);
           return (
             <div
-              key={a}
+              key={`${b}-${a}`}
               aria-label={`Papan ${b + 1}${solved ? ", selesai" : ""}`}
               className={"flex flex-col gap-[3px] transition-opacity " + (solved && !done ? "opacity-60" : "")}
             >

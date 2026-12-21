@@ -1,60 +1,49 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { clampLevel, flip, gridSize, MAX_LEVEL, scramble, solved } from "@/lib/bluepuzzle";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const LEVEL_KEY = "bluepuzzle-level";
 const BEST_KEY = "bluepuzzle-best";
 
-// Level N → (N+2)×(N+2) grid, tapi dibatasi 10×10: di atas itu sel < 25px dan
-// susah ditekan di ponsel (bug "kotak tidak bisa dipencet" di level 9+).
-// Level lebih tinggi tetap makin sulit lewat jumlah acakan yang bertambah.
-const MAX_GRID = 10;
-const MAX_LEVEL = 99;
-const gridSize = (level: number) => Math.min(level + 2, MAX_GRID);
-const clampLevel = (v: unknown) => {
-  const n = Math.floor(Number(v));
-  return Number.isFinite(n) ? Math.min(MAX_LEVEL, Math.max(1, n)) : 1;
-};
-
-const ADJ: [number, number][] = [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]];
-
-function flip(grid: boolean[][], r: number, c: number): boolean[][] {
-  const n = grid.length;
-  const next = grid.map((row) => [...row]);
-  for (const [dr, dc] of ADJ) {
-    const nr = r + dr, nc = c + dc;
-    if (nr >= 0 && nr < n && nc >= 0 && nc < n) next[nr][nc] = !next[nr][nc];
-  }
-  return next;
-}
-
-function scramble(n: number, level = 1): boolean[][] {
-  // Mulai dari semua biru (sudah menang), lalu klik acak → selalu bisa diselesaikan.
-  let g: boolean[][] = Array.from({ length: n }, () => Array(n).fill(true));
-  const extra = Math.max(0, level + 2 - MAX_GRID) * 2;
-  const moves = Math.floor(n * n * 0.45) + Math.floor(Math.random() * n * 2) + 1 + extra;
-  for (let i = 0; i < moves; i++) {
-    g = flip(g, Math.floor(Math.random() * n), Math.floor(Math.random() * n));
-  }
-  // Pastikan belum menang di awal.
-  if (g.flat().every(Boolean)) g = flip(g, 0, 0);
-  return g;
-}
+/** Papan oranye polos: tampil sebentar selagi tiket (seed papan) diambil. */
+const blank = (n: number) => Array.from({ length: n }, () => Array<boolean>(n).fill(false));
 
 export default function BluePuzzle() {
   const [level, setLevel] = useState(1);
   // Papan awal = kotak kosong yang pasti (tanpa acak), supaya HTML server sama
   // dengan klien; scramble-nya baru dijalankan setelah mount di efek bawah.
-  const [grid, setGrid] = useState<boolean[][]>(() => {
-    const n = gridSize(1);
-    return Array.from({ length: n }, () => Array<boolean>(n).fill(false));
-  });
+  const [grid, setGrid] = useState<boolean[][]>(() => blank(gridSize(1)));
+  const [ready, setReady] = useState(false);
   const [clicks, setClicks] = useState(0);
   const [best, setBest] = useState(0);
   const cheered = useRef(false);
+  // Tiket papan peringkat untuk papan yang sedang dimainkan + rekaman klik (indeks sel).
+  const ticket = useRef<RunTicket | null>(null);
+  const log = useRef<number[]>([]);
+  const gen = useRef(0);
+
+  /** Papan baru untuk level lv, diacak dari seed tiket begitu tiket tiba. */
+  const newBoard = useCallback((lv: number) => {
+    const my = ++gen.current;
+    const n = gridSize(lv);
+    setReady(false);
+    setGrid(blank(n));
+    setClicks(0);
+    cheered.current = false;
+    ticket.current = null;
+    log.current = [];
+    void getTicket("bluepuzzle").then((t) => {
+      if (gen.current !== my) return;
+      ticket.current = t;
+      setGrid(scramble(n, lv, rng(t.seed)));
+      setReady(true);
+    });
+  }, []);
 
   useEffect(() => {
     const bst = Math.min(MAX_LEVEL, Math.max(0, Math.floor(Number(store.get(BEST_KEY))) || 0));
@@ -63,30 +52,27 @@ export default function BluePuzzle() {
     setBest(bst);
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setLevel(lv);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setGrid(scramble(gridSize(lv), lv));
-  }, []);
+    newBoard(lv);
+  }, [newBoard]);
 
-  const won = useMemo(() => grid.flat().every(Boolean), [grid]);
+  const won = useMemo(() => ready && solved(grid), [ready, grid]);
 
   useEffect(() => {
     if (!won || cheered.current) return;
     cheered.current = true;
     void fire(false, () => {});
-    if (level > best) { setBest(level); store.set(BEST_KEY, String(level)); reportScore("bluepuzzle", level); }
+    if (ticket.current) void submitRun(ticket.current, { level, clicks: log.current.slice() });
+    if (level > best) { setBest(level); store.set(BEST_KEY, String(level)); }
   }, [won, level, best]);
 
   const handleClick = useCallback((r: number, c: number) => {
-    if (won) return;
+    if (won || !ready) return;
+    log.current.push(r * grid.length + c);
     setGrid((g) => flip(g, r, c));
     setClicks((k) => k + 1);
-  }, [won]);
+  }, [won, ready, grid.length]);
 
-  const restart = () => {
-    setGrid(scramble(gridSize(level), level));
-    setClicks(0);
-    cheered.current = false;
-  };
+  const restart = () => newBoard(level);
 
   // Level yang boleh dimainkan: semua yang sudah selesai + satu level berikutnya.
   const maxLevel = Math.min(MAX_LEVEL, Math.max(best + 1, level));
@@ -94,9 +80,7 @@ export default function BluePuzzle() {
   const goTo = (lv: number) => {
     if (lv < 1 || lv > maxLevel) return;
     setLevel(lv);
-    setGrid(scramble(gridSize(lv), lv));
-    setClicks(0);
-    cheered.current = false;
+    newBoard(lv);
     store.set(LEVEL_KEY, String(lv));
   };
 

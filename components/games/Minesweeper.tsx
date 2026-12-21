@@ -15,6 +15,7 @@ import {
   MINE_COLORS,
   NUM_COLORS,
   bestKey,
+  encodeMove,
   flagAll,
   flagCount,
   generate,
@@ -27,11 +28,12 @@ import {
   msFlag,
   msReveal,
   msWon,
+  rng,
   type Level,
   type MineCell,
 } from "@/lib/minesweeper";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const LEVEL_KEY = "mines-level";
@@ -75,8 +77,13 @@ export default function Minesweeper() {
   const [width, setWidth] = useState(480);
   const [cursor, setCursor] = useState<[number, number]>([0, 0]);
   const [kbd, setKbd] = useState(false);
+  // Klik pertama menunggu tiket sebentar: ranjau dipasang dari seed tiket + sel itu.
+  const [pending, setPending] = useState(false);
 
   const wrap = useRef<HTMLDivElement>(null);
+  // Rekaman ronde untuk papan peringkat: tiket + aksi yang mengubah papan (lib/minesweeper.ts encodeMove).
+  // `round` naik tiap ronde baru supaya tiket yang datang terlambat untuk ronde lama diabaikan.
+  const run = useRef<{ round: number; ticket: RunTicket | null; moves: number[] }>({ round: 0, ticket: null, moves: [] });
   // Timer: total ms yang sudah lewat + titik mulai segmen berjalan (null = jeda).
   const clock = useRef<Clock>({ acc: 0, since: null });
   const press = useRef<{ t: ReturnType<typeof setTimeout> | null; x: number; y: number; done: boolean; touch: boolean }>({
@@ -140,6 +147,8 @@ export default function Minesweeper() {
   }, [status, shown, order.length]);
 
   const reset = useCallback((lv: Level) => {
+    run.current = { round: run.current.round + 1, ticket: null, moves: [] };
+    setPending(false);
     setGrid(null);
     setStatus("idle");
     setOrder([]);
@@ -183,23 +192,35 @@ export default function Minesweeper() {
     }
     const wins = (Number(store.get(WINS_KEY)) || 0) + 1;
     store.set(WINS_KEY, String(wins));
-    reportScore("minesweeper", wins, level.id === "sulit" ? Math.max(1, t) : undefined);
+    // Server memutar ulang rekaman; waktu papan peringkat = jam server sejak klik pertama.
+    if (run.current.ticket) void submitRun(run.current.ticket, { level: level.id, moves: run.current.moves });
+    run.current.ticket = null;
     void fire(false, () => {});
   };
 
   const dig = (r: number, c: number) => {
-    if (status === "won" || status === "lost") return;
-    let res: { grid: MineCell[][]; dead: boolean };
+    if (status === "won" || status === "lost" || pending) return;
     if (!grid) {
-      res = msReveal(generate(level, r, c), r, c);
-      clock.current = { acc: 0, since: Date.now() };
-      setStatus("play");
-    } else {
-      const cell = grid[r][c];
-      if (cell.flagged) return;
-      res = cell.revealed ? msChord(grid, r, c) : msReveal(grid, r, c);
-      if (res.grid === grid) return;
+      const my = run.current.round;
+      setPending(true);
+      void getTicket("minesweeper", 2500).then((t) => {
+        if (run.current.round !== my) return;
+        setPending(false);
+        run.current.ticket = t;
+        run.current.moves = [encodeMove(level, r, c, false)];
+        const first = msReveal(generate(level, r, c, rng(t.seed)), r, c);
+        clock.current = { acc: 0, since: Date.now() };
+        setStatus("play");
+        if (msWon(first.grid)) return win(first.grid);
+        setGrid(first.grid);
+      });
+      return;
     }
+    const cell = grid[r][c];
+    if (cell.flagged) return;
+    const res = cell.revealed ? msChord(grid, r, c) : msReveal(grid, r, c);
+    if (res.grid === grid) return;
+    run.current.moves.push(encodeMove(level, r, c, false));
     if (res.dead) return lose(res.grid);
     if (msWon(res.grid)) return win(res.grid);
     setGrid(res.grid);
@@ -209,6 +230,7 @@ export default function Minesweeper() {
     if (!grid || status !== "play") return;
     if (grid[r][c].revealed) return dig(r, c); // tandai di angka = chord
     navigator.vibrate?.(12);
+    run.current.moves.push(encodeMove(level, r, c, true));
     setGrid(msFlag(grid, r, c));
   };
 
@@ -457,7 +479,8 @@ export default function Minesweeper() {
               onContextMenu={onContextMenu}
               onKeyDown={onKeyDown}
               onBlur={() => setKbd(false)}
-              className="grid cursor-pointer outline-none [-webkit-touch-callout:none] [touch-action:manipulation]"
+              aria-busy={pending}
+              className={"grid outline-none [-webkit-touch-callout:none] [touch-action:manipulation] " + (pending ? "cursor-wait" : "cursor-pointer")}
               style={{
                 width: boardW,
                 gridTemplateColumns: `repeat(${cols}, ${cell}px)`,

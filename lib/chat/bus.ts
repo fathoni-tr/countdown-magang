@@ -9,6 +9,7 @@
 // saling lihat, ganti publish/subscribe di file ini dengan Pusher/Ably;
 // route handler dan UI tidak perlu ikut berubah.
 
+import { limiter } from "../http";
 import type { ChatMessage } from "./protocol";
 
 export const RATE_MS = 3000;
@@ -18,15 +19,18 @@ export const MAX_BODY_BYTES = 2048;
 /** Pesan per detik untuk SEMUA pengirim digabung. Tiap pesan dikirim ke setiap
     stream yang terbuka, jadi tanpa plafon ini banjir dari banyak IP berlipat
     ganda jadi beban siaran. */
-export const GLOBAL_PER_SEC = 10;
-/** Plafon stream SSE per instance dan per IP. Per-IP dibuat longgar karena
-    satu kantor biasanya keluar lewat satu IP publik (NAT) -- semua anak magang
-    di kantor yang sama tidak boleh saling mengunci. */
+export const GLOBAL_PER_SEC = 5;
+/** Plafon stream SSE per instance dan per IP. Per-IP tetap agak longgar karena
+    satu kantor biasanya keluar lewat satu IP publik (NAT); klien menutup stream
+    saat tab disembunyikan, jadi yang terbuka hanya tab yang sedang dilihat. */
 export const MAX_STREAMS = 1000;
-export const MAX_STREAMS_PER_IP = 50;
-/** Plafon entri rate limit. Melewati ini = sedang dibanjiri banyak IP; tolak
-    sampai jendela lama kedaluwarsa daripada membiarkan memori tumbuh. */
+export const MAX_STREAMS_PER_IP = 25;
+/** Plafon entri rate limit. Melewati ini = sedang dibanjiri banyak IP; entri
+    tertua dibuang (lihat lib/http.ts) supaya memori tidak tumbuh. */
 export const MAX_TRACKED_IPS = 10_000;
+/** Buka stream baru per IP: 30 per menit. Menahan pola buka-tutup cepat yang
+    menghabiskan slot dan durasi fungsi; kantor ramai tetap cukup. */
+export const allowStreamOpen = limiter(60_000, 30, MAX_TRACKED_IPS);
 
 /* ---------------------------------------------------------------- pub/sub */
 
@@ -103,27 +107,19 @@ export function crossSite(h: Headers): boolean {
 
 /* ------------------------------------------------------------ rate limit */
 
-const lastHit = new Map<string, number>();
+const perIp = limiter(RATE_MS, 1, MAX_TRACKED_IPS);
 let winStart = 0;
 let winCount = 0;
 
 /** false = terlalu cepat (per IP atau total semua pengirim), tolak. */
 export function rateLimit(ip: string, now = Date.now()): boolean {
-  const prev = lastHit.get(ip);
-  if (prev !== undefined && now - prev < RATE_MS) return false;
-
   if (now - winStart >= 1000) {
     winStart = now;
     winCount = 0;
   }
+  // Plafon global dicek dulu supaya kiriman yang ditolak global tidak ikut memakan jatah IP-nya.
   if (winCount >= GLOBAL_PER_SEC) return false;
-
-  // Buang entri yang sudah lewat jendela supaya Map tidak tumbuh terus.
-  if (lastHit.size > 500)
-    for (const [k, t] of lastHit) if (now - t >= RATE_MS) lastHit.delete(k);
-  if (lastHit.size >= MAX_TRACKED_IPS) return false;
-
+  if (!perIp(ip, now)) return false;
   winCount++;
-  lastHit.set(ip, now);
   return true;
 }

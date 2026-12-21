@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import { COLORS, MAX_MISTAKES, PUZZLES, allWords, judge, pickPuzzle, shuffle, type Color, type Puzzle } from "@/lib/connect";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const USED_KEY = "connect-used";
@@ -43,12 +43,25 @@ export default function Connect() {
   const [wins, setWins] = useState(0);
   const [hints, setHints] = useState<Color[]>([]);
   const [panel, setPanel] = useState<"help" | "stats" | null>(null);
+  // Papan peringkat: tiket diambil di latar saat ronde mulai (soal tidak menunggu tiket);
+  // tiap kiriman 4 kata dicatat untuk diputar ulang server (lib/runs/games/connect.ts).
+  const ticket = useRef<Promise<RunTicket> | null>(null);
+  const moves = useRef<string[][]>([]);
+
+  const sendRun = (puzzle: number) => {
+    const t = ticket.current;
+    const data = { puzzle, moves: moves.current };
+    ticket.current = null;
+    if (t) void t.then((tk) => submitRun(tk, data));
+  };
 
   // Ronde baru: pilih teka-teki yang belum pernah keluar, catat ke localStorage.
   const start = useCallback(() => {
     const { index, used } = pickPuzzle(readUsed());
     store.set(USED_KEY, JSON.stringify(used));
     const p = PUZZLES[index];
+    ticket.current = getTicket("connect");
+    moves.current = [];
     setPuzzle(p);
     setNo(index + 1);
     setTiles(shuffle(allWords(p)));
@@ -78,6 +91,7 @@ export default function Connect() {
 
   const submit = () => {
     if (!puzzle || done || sel.length !== 4) return;
+    moves.current = [...moves.current, [...sel]];
     const v = judge(puzzle, sel, solved);
     if (v.kind === "correct") {
       const next = [...solved, v.group.color];
@@ -89,7 +103,7 @@ export default function Connect() {
         const n = wins + 1;
         setWins(n);
         store.set(WINS_KEY, String(n));
-        reportScore("connect", n, mistakes);
+        sendRun(no - 1);
         void fire(false, () => {});
       }
       return;
@@ -99,6 +113,8 @@ export default function Connect() {
     setMsg(v.kind === "oneaway" ? "Tinggal satu lagi!" : "Belum tepat");
     if (m >= MAX_MISTAKES) {
       // Kalah: semua grup ditampilkan (lihat `shown`) supaya pemain tahu jawabannya.
+      // Tetap dikirim: soal ini sudah "terpakai" untuk pemain ini di papan peringkat.
+      sendRun(no - 1);
       setSel([]);
       setMsg("");
     }

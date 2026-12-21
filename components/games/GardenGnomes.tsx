@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { NextTicket } from "@/lib/nextticket";
+import { submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 import {
   DT,
@@ -27,9 +28,13 @@ import {
   type Prop,
   type StopReason,
   type Surface,
+  type ThrowInput,
 } from "@/lib/gardengnomes";
 
 const BEST_KEY = "gardengnomes-best";
+
+/** Tiket papan peringkat diambil lebih awal; taman sesi dibuat dari seed-nya. */
+const tickets = new NextTicket("gardengnomes");
 
 /* ------------------------------------------------------------------ warna */
 
@@ -734,6 +739,12 @@ type Sim = {
   still: boolean;
   /** Wajah kurcaci kembali tegak setelah berhenti. */
   upright: number;
+  /** Tiket papan peringkat sesi ini (null = taman lokal, sesi tidak dikirim). */
+  ticket: RunTicket | null;
+  /** Lemparan sesi ini persis seperti yang dikirim: [sudut bulat, tenaga persen bulat]. */
+  log: ThrowInput[];
+  /** Nomor sesi, supaya tiket yang datang terlambat tidak dipakai sesi lain. */
+  session: number;
 };
 
 const freshSim = (): Sim => ({
@@ -759,7 +770,34 @@ const freshSim = (): Sim => ({
   paused: false,
   still: false,
   upright: 0,
+  ticket: null,
+  log: [],
+  session: 0,
 });
+
+/** Kirim sesi yang punya tiket dan minimal satu lemparan (sekali saja). */
+function submitSession(S: Sim) {
+  const t = S.ticket;
+  S.ticket = null;
+  if (t && S.log.length > 0 && Math.round(Math.max(...S.marks)) >= 1) void submitRun(t, { throws: S.log });
+}
+
+/**
+ * Sesi baru: taman lokal dulu supaya langsung tampil, lalu diganti taman dari seed tiket begitu
+ * tiket datang -- asalkan belum ada lemparan (biasanya tiket sudah siap lebih dulu).
+ */
+function newSession(S: Sim) {
+  const id = ++S.session;
+  S.course = createCourse((Math.random() * 2 ** 31) | 0);
+  S.ticket = null;
+  S.log = [];
+  void tickets.take().then((t) => {
+    if (S.session !== id || S.log.length > 0 || S.phase !== "aim") return;
+    S.ticket = t;
+    S.course = createCourse(t.seed);
+    S.hits.clear();
+  });
+}
 
 const reasonText = (t: Throw) =>
   t.reason === "pond"
@@ -786,9 +824,11 @@ export default function GardenGnomes() {
 
   useEffect(() => {
     const S = simRef.current;
-    S.course = createCourse((Math.random() * 2 ** 31) | 0);
+    newSession(S);
     S.best = Number(store.get(BEST_KEY)) || 0;
     setAllBest(S.best);
+    // Sesi yang ditinggal (pindah halaman) tetap dikirim kalau sudah ada lemparan.
+    return () => submitSession(S);
   }, []);
 
   const syncAim = useCallback(() => {
@@ -799,6 +839,12 @@ export default function GardenGnomes() {
   const throwNow = useCallback(() => {
     const S = simRef.current;
     if (S.phase !== "aim" || S.paused) return;
+    // Sudut derajat bulat dan tenaga persen bulat: persis nilai yang diputar ulang server.
+    S.angle = Math.round(clampAngle(S.angle));
+    const pct = Math.round(clampPower(S.power) * 100);
+    S.power = pct / 100;
+    S.log.push([S.angle, pct]);
+    setAim({ angle: S.angle, power: S.power });
     S.phase = "flying";
     S.swing = 0;
     S.charge = null;
@@ -830,8 +876,9 @@ export default function GardenGnomes() {
 
   const restart = useCallback(() => {
     const S = simRef.current;
-    S.course = createCourse((Math.random() * 2 ** 31) | 0);
+    submitSession(S);
     S.phase = "aim";
+    newSession(S);
     S.gnome = null;
     S.swing = null;
     S.bits = [];
@@ -875,6 +922,7 @@ export default function GardenGnomes() {
       const d = distanceOf(g);
       const t: Throw = { d, reason: g.reason ?? "rest", surface: surfaceAt(S.course, g.x), bounces: g.bounces };
       S.marks.push(d);
+      if (S.marks.length >= THROWS) submitSession(S);
       setThrows((prev) => [...prev, t]);
       setLive(d);
       S.phase = "result";
@@ -884,8 +932,6 @@ export default function GardenGnomes() {
         setAllBest(d);
         setRecord(true);
         store.set(BEST_KEY, d.toFixed(2));
-        const score = Math.round(d);
-        if (score >= 1) reportScore("gardengnomes", score);
         void fire(false, () => {});
       }
     };

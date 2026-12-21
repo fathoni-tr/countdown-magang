@@ -15,7 +15,9 @@ import {
   pickCity,
   popHint,
   searchCities,
+  townleAnswer,
 } from "../lib/townle";
+import { rng } from "../lib/rng";
 
 // ---------- bank kota ----------
 assert.ok(CITIES.length >= 150, `jumlah kota ${CITIES.length}`);
@@ -126,6 +128,8 @@ assert.equal(hintOpen(["Bandung", "Jakarta"], "Jakarta"), false, "tebakan benar 
 // ---------- soal acak & state tersimpan ----------
 for (let i = 0; i < 50; i++) assert.notEqual(pickCity("Jakarta").name, "Jakarta");
 assert.ok(findCity(pickCity(null).name));
+assert.equal(pickCity(null, rng(5)).name, pickCity(null, rng(5)).name, "seed sama -> kota sama");
+assert.equal(townleAnswer(5), pickCity(null, rng(5)).name);
 
 assert.deepEqual(parseSaved(JSON.stringify({ name: "Jakarta", guesses: ["Bandung"] })), { name: "Jakarta", guesses: ["Bandung"] });
 assert.equal(parseSaved(null), null);

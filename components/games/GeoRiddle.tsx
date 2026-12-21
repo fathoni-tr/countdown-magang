@@ -1,10 +1,12 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CountryInput from "./CountryInput";
 import { fire } from "@/lib/confetti";
 import { byCode, type Country } from "@/lib/geo/countries";
-import { reportScore } from "@/lib/player";
+import { savedTicket } from "@/lib/geo/run";
+import { getTicket, localTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 import {
   CELLS,
@@ -13,8 +15,11 @@ import {
   labelOf,
   newGeoRiddle,
   parseGeoSaved,
+  playMoves,
+  readMoves,
   solveRiddle,
   validAnswer,
+  type Move,
   type Riddle,
 } from "@/lib/georiddle";
 
@@ -22,6 +27,7 @@ const WINS_KEY = "georiddle-wins";
 const BEST_KEY = "georiddle-best";
 const GAME_KEY = "georiddle-game";
 const GREEN = "#22a55a";
+const GAME = "georiddle";
 
 const emptyGrid = () => Array<string | null>(CELLS).fill(null);
 
@@ -29,8 +35,28 @@ const emptyGrid = () => Array<string | null>(CELLS).fill(null);
 const rowOf = (cell: number) => Math.floor(cell / 3);
 const colOf = (cell: number) => cell % 3;
 
-const save = (riddle: Riddle, filled: (string | null)[], wrongs: number) =>
-  store.set(GAME_KEY, JSON.stringify({ rows: riddle.rows, cols: riddle.cols, filled, wrongs }));
+const save = (riddle: Riddle, filled: (string | null)[], wrongs: number, moves: Move[], ticket: RunTicket) =>
+  store.set(GAME_KEY, JSON.stringify({ rows: riddle.rows, cols: riddle.cols, filled, wrongs, moves, ticket }));
+
+const sameRiddle = (a: Riddle, b: Riddle) => a.rows.join() === b.rows.join() && a.cols.join() === b.cols.join();
+
+/**
+ * Rekaman tebakan + tiket dari state tersimpan. Hanya dipakai kalau soalnya memang dari seed tiket dan
+ * pemutaran ulang rekaman menghasilkan grid yang sama; kalau tidak, ronde ini tidak dikirim.
+ */
+function savedRun(raw: string | null, riddle: Riddle, filled: (string | null)[], wrongs: number): { moves: Move[]; ticket: RunTicket } {
+  const none = { moves: [], ticket: localTicket(GAME) };
+  try {
+    const t = savedTicket(raw, GAME);
+    const moves = readMoves((JSON.parse(raw ?? "") as { moves?: unknown }).moves);
+    if (!t || !moves || !sameRiddle(newGeoRiddle(rng(t.seed)), riddle)) return none;
+    const p = playMoves(riddle, moves);
+    if (!p || p.wrongs !== wrongs || p.filled.join() !== filled.join()) return none;
+    return { moves, ticket: t };
+  } catch {
+    return none;
+  }
+}
 
 export default function GeoRiddle() {
   const [riddle, setRiddle] = useState<Riddle | null>(null);
@@ -40,6 +66,10 @@ export default function GeoRiddle() {
   const [wins, setWins] = useState(0);
   const [best, setBest] = useState<number | null>(null);
   const [msg, setMsg] = useState("");
+  // Tiket ronde (soal = newGeoRiddle(rng(seed))) + rekaman [sel, negara] untuk diperiksa server.
+  const ticket = useRef<RunTicket>(localTicket(GAME));
+  const moves = useRef<Move[]>([]);
+  const req = useRef(0);
 
   const won = !!riddle && filled.every((c) => c !== null);
   const lost = !!riddle && !won && wrongs > SPARE;
@@ -47,13 +77,18 @@ export default function GeoRiddle() {
   const used = useMemo(() => new Set(filled.filter((c): c is string => c !== null)), [filled]);
   const solution = useMemo(() => (riddle && over ? solveRiddle(riddle) : null), [riddle, over]);
 
-  const start = useCallback(() => {
+  const start = useCallback(async () => {
+    const id = ++req.current;
     setWins(Number(store.get(WINS_KEY)) || 0);
     const rawBest = store.get(BEST_KEY);
     const parsedBest = rawBest === null ? NaN : Number(rawBest);
     setBest(Number.isFinite(parsedBest) && parsedBest >= 0 ? parsedBest : null);
-    const saved = parseGeoSaved(store.get(GAME_KEY));
+    const raw = store.get(GAME_KEY);
+    const saved = parseGeoSaved(raw);
     if (saved && saved.wrongs <= SPARE && saved.filled.some((c) => c === null)) {
+      const run = savedRun(raw, saved, saved.filled, saved.wrongs);
+      ticket.current = run.ticket;
+      moves.current = run.moves;
       setRiddle({ rows: saved.rows, cols: saved.cols });
       setFilled(saved.filled);
       setWrongs(saved.wrongs);
@@ -61,18 +96,24 @@ export default function GeoRiddle() {
       setMsg("");
       return;
     }
-    const next = newGeoRiddle();
-    setRiddle(next);
+    // Soal baru menunggu tiket server sebentar (offline/timeout -> tiket lokal, ronde tidak dikirim).
+    setRiddle(null);
     setFilled(emptyGrid());
     setWrongs(0);
     setSel(0);
     setMsg("");
-    save(next, emptyGrid(), 0);
+    const t = await getTicket(GAME);
+    if (id !== req.current) return;
+    const next = newGeoRiddle(rng(t.seed));
+    ticket.current = t;
+    moves.current = [];
+    setRiddle(next);
+    save(next, emptyGrid(), 0, [], t);
   }, []);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    start();
+    void start();
   }, [start]);
 
   const guess = (c: Country) => {
@@ -83,6 +124,7 @@ export default function GeoRiddle() {
 
     const ri = rowOf(cell);
     const ci = colOf(cell);
+    moves.current = [...moves.current, [cell, c.code]];
     if (!validAnswer(riddle, ri, ci, c.code)) {
       const rowOk = fitsCriterion(riddle.rows[ri], c.code);
       const colOk = fitsCriterion(riddle.cols[ci], c.code);
@@ -92,7 +134,7 @@ export default function GeoRiddle() {
         store.set(GAME_KEY, "");
         setMsg(`Kesempatan habis. ${c.name} tidak memenuhi kriteria sel ini.`);
       } else {
-        save(riddle, filled, nextWrongs);
+        save(riddle, filled, nextWrongs, moves.current, ticket.current);
         const why = !rowOk && !colOk ? "kedua kriteria sel" : !rowOk ? "kriteria barisnya" : "kriteria kolomnya";
         const sisa = SPARE - nextWrongs;
         setMsg(
@@ -117,13 +159,13 @@ export default function GeoRiddle() {
       store.set(WINS_KEY, String(w));
       store.set(BEST_KEY, String(b));
       store.set(GAME_KEY, "");
-      reportScore("georiddle", w, b);
+      void submitRun(ticket.current, { moves: moves.current });
       setMsg(wrongs === 0 ? "Selesai, sempurna tanpa salah!" : `Selesai dengan ${wrongs} tebakan salah.`);
       void fire(false, () => {});
     } else {
       setSel(nextSel);
       setMsg("");
-      save(riddle, next, wrongs);
+      save(riddle, next, wrongs, moves.current, ticket.current);
     }
   };
 
@@ -237,7 +279,7 @@ export default function GeoRiddle() {
           {lost && <div className="text-xs text-[var(--dim)]">Sel kosong menampilkan contoh jawaban yang benar.</div>}
           <button
             type="button"
-            onClick={start}
+            onClick={() => void start()}
             className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
           >
             Main lagi

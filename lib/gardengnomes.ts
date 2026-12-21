@@ -2,6 +2,12 @@
 // menggelinding, dan berinteraksi dengan benda di taman. Semua satuan meter,
 // detik, dan derajat (sudut lontaran). Langkah waktu tetap (DT) supaya hasil
 // lemparan identik di setiap perangkat dan bisa dites.
+//
+// Papan peringkat: taman dibuat dari seed tiket; klien mengirim sudut (derajat bulat) dan tenaga
+// (persen bulat) tiap lemparan, server mensimulasikan ulang dengan fungsi yang sama (replayThrows).
+// Sinus/kosinus memakai lib/detmath.ts dan laju memakai Math.sqrt supaya hasilnya identik di semua
+// mesin JS.
+import { dcos, dsin } from "./detmath";
 
 /* --------------------------------------------------------------- konstanta */
 
@@ -166,8 +172,8 @@ export function launch(angleDeg: number, power: number): Gnome {
   return {
     x: LAUNCH_X,
     y: LAUNCH_Y,
-    vx: s * Math.cos(a),
-    vy: s * Math.sin(a),
+    vx: s * dcos(a),
+    vy: s * dsin(a),
     angle: 0,
     spin: 3 + clampPower(power) * 6,
     t: 0,
@@ -235,7 +241,7 @@ export function step(g: Gnome, course: readonly Prop[], dt = DT): GnomeEvent[] {
   }
 
   if (g.mode === "air") {
-    const sp = Math.hypot(g.vx, g.vy);
+    const sp = Math.sqrt(g.vx * g.vx + g.vy * g.vy);
     const drag = Math.min(1, AIR_DRAG * sp * dt);
     g.vx -= g.vx * drag;
     g.vy -= g.vy * drag;
@@ -302,6 +308,33 @@ export function simulate(angleDeg: number, power: number, course: readonly Prop[
     steps++;
   }
   return { distance: distanceOf(g), reason: g.reason ?? "timeout", steps, bounces: g.bounces, events };
+}
+
+/** Satu lemparan yang direkam: [sudut derajat bulat, tenaga persen bulat 0..100]. */
+export type ThrowInput = [angle: number, powerPct: number];
+
+/**
+ * Simulasikan ulang lemparan satu sesi (data TIDAK tepercaya) di taman dari `seed`. Hasil: jarak
+ * terjauh dan jumlah langkah fisika total (untuk batas waktu nyata), atau null kalau datanya tidak sah.
+ * Paling banyak THROWS lemparan x ~10.800 langkah.
+ */
+export function replayThrows(throws: unknown, seed: number): { best: number; steps: number } | null {
+  if (!Array.isArray(throws) || throws.length < 1 || throws.length > THROWS) return null;
+  const course = createCourse(seed);
+  let best = 0;
+  let steps = 0;
+  for (const t of throws as unknown[]) {
+    if (!Array.isArray(t) || t.length !== 2) return null;
+    const [a, p] = t as unknown[];
+    if (!Number.isInteger(a) || !Number.isInteger(p)) return null;
+    const angle = a as number;
+    const pct = p as number;
+    if (angle < MIN_ANGLE || angle > MAX_ANGLE || pct < 0 || pct > 100) return null;
+    const r = simulate(angle, pct / 100, course);
+    best = Math.max(best, r.distance);
+    steps += r.steps;
+  }
+  return { best, steps };
 }
 
 /**

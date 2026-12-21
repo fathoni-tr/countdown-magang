@@ -1,4 +1,5 @@
-import { clientIp, crossSite, MAX_BODY_BYTES, publish, rateLimit, subscribe } from "@/lib/chat/bus";
+import { allowStreamOpen, clientIp, crossSite, MAX_BODY_BYTES, publish, rateLimit, subscribe } from "@/lib/chat/bus";
+import { readCapped } from "@/lib/http";
 import { validate } from "@/lib/chat/moderation";
 import type { ChatError } from "@/lib/chat/protocol";
 
@@ -28,9 +29,11 @@ export function GET(req: Request) {
     clearInterval(ping);
   }
 
+  const ip = clientIp(req.headers);
+  if (!allowStreamOpen(ip)) return reject(429, "rate", { "retry-after": "30" });
   // Daftar dulu SEBELUM membuat stream: kalau plafon penuh, tolak dengan 503
   // biasa supaya tidak ada stream setengah jadi yang menahan memori.
-  off = subscribe((m) => deliver?.(`data: ${JSON.stringify(m)}\n\n`), clientIp(req.headers));
+  off = subscribe((m) => deliver?.(`data: ${JSON.stringify(m)}\n\n`), ip);
   if (!off) return reject(503, "busy", { "retry-after": "30" });
 
   const stream = new ReadableStream({
@@ -62,33 +65,12 @@ export function GET(req: Request) {
   });
 }
 
-/** Body dibaca dengan plafon byte. Content-Length bisa dibohongi atau tidak ada
-    (chunked), jadi hitungan dilakukan sambil membaca, bukan dari header. */
-async function readCapped(req: Request, max: number): Promise<string | null> {
-  if (!req.body) return "";
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > max) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-
 export async function POST(req: Request) {
   if (crossSite(req.headers)) return reject(403, "origin");
 
   if (!req.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
     return reject(415, "content-type");
 
-  if (Number(req.headers.get("content-length")) > MAX_BODY_BYTES) return reject(413, "too-large");
   const raw = await readCapped(req, MAX_BODY_BYTES);
   if (raw === null) return reject(413, "too-large");
 

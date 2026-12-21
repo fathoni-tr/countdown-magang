@@ -70,10 +70,14 @@ export function UsernamePrompt({ forceOpen, onClose }: { forceOpen?: boolean; on
   );
 }
 
-/** Panel peringkat 10 teratas untuk satu game. */
+/** Panel peringkat 10 teratas untuk satu game; game bertingkat punya tab Total + per tingkat. */
 export function Leaderboard({ game, onRename }: { game: string; onRename: () => void }) {
   const me = usePlayerName();
-  const [state, setState] = useState<{ game: string; entries: Entry[] | "error" } | null>(null);
+  const [level, setLevel] = useState<string | null>(null);
+  const [state, setState] = useState<{ key: string; entries: Entry[] | "error" } | null>(null);
+  const levels = isGame(game) ? GAMES[game].levels : undefined;
+  const lv = level && levels && Object.hasOwn(levels, level) ? level : null;
+  const key = `${game}|${lv ?? ""}`;
 
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -85,18 +89,21 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
   useEffect(() => {
     if (!isGame(game)) return;
     let live = true;
-    fetch(`/api/leaderboard?game=${game}`, { cache: "no-store" })
+    // Setelah skor sendiri terkirim (tick > 0) lewati salinan CDN supaya skor baru langsung tampil.
+    const q = `game=${game}${lv ? `&level=${lv}` : ""}${tick ? `&fresh=${tick}` : ""}`;
+    fetch(`/api/leaderboard?${q}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d: { entries: Entry[] }) => live && setState({ game, entries: d.entries }))
-      .catch(() => live && setState({ game, entries: "error" }));
+      .then((d: { entries: Entry[] }) => live && setState({ key, entries: d.entries }))
+      .catch(() => live && setState({ key, entries: "error" }));
     return () => {
       live = false;
     };
-  }, [game, tick]);
+  }, [game, lv, key, tick]);
 
   if (!isGame(game)) return null;
-  const cur = state?.game === game ? state.entries : null;
+  const cur = state?.key === key ? state.entries : null;
   const spec = GAMES[game].best;
+  const tabs: [string | null, string][] = levels ? [[null, "Total"], ...Object.entries(levels)] : [];
 
   return (
     <div className="w-[min(94vw,420px)] rounded-xl border border-[var(--line)] p-3 text-left text-xs">
@@ -106,6 +113,25 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
           {me ?? "…"}
         </button>
       </div>
+      {tabs.length > 0 && (
+        <div role="radiogroup" aria-label="Papan tingkat" className="mb-2 flex w-fit rounded-full border border-[var(--line)] p-0.5">
+          {tabs.map(([id, label]) => (
+            <button
+              key={id ?? "total"}
+              type="button"
+              role="radio"
+              aria-checked={lv === id}
+              onClick={() => setLevel(id)}
+              className={
+                "rounded-full px-2.5 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] " +
+                (lv === id ? "bg-[var(--fg)] text-[var(--bg)]" : "text-[var(--dim)] hover:text-[var(--fg)]")
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       {cur === null ? (
         <p className="text-[var(--dim)]">Memuat…</p>
       ) : cur === "error" ? (

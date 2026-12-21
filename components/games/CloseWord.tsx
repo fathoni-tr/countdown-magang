@@ -1,34 +1,41 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { classify, hintWord, loadData, pickSecret, type Data } from "@/lib/closeword";
-import { reportScore } from "@/lib/player";
+import { HINT, MAX_DRAWS, MAX_HINTS, classify, hintWord, loadData, pickSecret, type Data } from "@/lib/closeword";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const WINS_KEY = "closeword-wins";
-const MAX_HINTS = 3;
 const SEEN_KEY = "closeword-seen";
 const SEEN_MAX = 20;
 
-/** Pilih kata yang tidak termasuk kata-kata terakhir yang sudah keluar. */
-function pickFresh(d: Data): string {
+/**
+ * Pilih kata yang tidak termasuk kata-kata terakhir yang sudah keluar, dengan mengundi ulang dari
+ * deretan acak tiket. `draws` (jumlah undian) ikut dikirim supaya server bisa membuat ulang rahasianya.
+ */
+function pickFresh(d: Data, rand: () => number): { secret: string; draws: number } {
   let seen: string[] = [];
   try {
     const v = JSON.parse(store.get(SEEN_KEY) ?? "[]");
     if (Array.isArray(v)) seen = v.filter((x) => typeof x === "string");
   } catch {}
-  let s = pickSecret(d);
-  for (let i = 0; i < 50 && seen.includes(s); i++) s = pickSecret(d);
+  let s = pickSecret(d, rand);
+  let draws = 1;
+  for (; draws < MAX_DRAWS && seen.includes(s); draws++) s = pickSecret(d, rand);
   store.set(SEEN_KEY, JSON.stringify([...seen.filter((x) => x !== s), s].slice(-SEEN_MAX)));
-  return s;
+  return { secret: s, draws };
 }
 
 type Guess = { word: string; rank: number; far: boolean; hint?: boolean };
+/** Tiket ronde + jumlah undian rahasianya (untuk dikirim ke /api/run). */
+type Run = { ticket: RunTicket; draws: number };
 
 export default function CloseWord() {
   const [data, setData] = useState<Data | null>(null);
   const [secret, setSecret] = useState("");
+  const [run, setRun] = useState<Run | null>(null);
   const [guesses, setGuesses] = useState<Guess[]>([]);
   const [last, setLast] = useState("");
   const [cur, setCur] = useState("");
@@ -37,15 +44,24 @@ export default function CloseWord() {
   const [over, setOver] = useState<"" | "win" | "give">("");
   const [wins, setWins] = useState(0);
   const [help, setHelp] = useState(true);
+  const req = useRef(0);
 
   const start = useCallback((d: Data) => {
-    setSecret(pickFresh(d));
+    const id = ++req.current;
+    setSecret("");
+    setRun(null);
     setGuesses([]);
     setLast("");
     setCur("");
     setMsg("");
     setHints(0);
     setOver("");
+    void getTicket("closeword").then((ticket) => {
+      if (id !== req.current) return;
+      const p = pickFresh(d, rng(ticket.seed));
+      setSecret(p.secret);
+      setRun({ ticket, draws: p.draws });
+    });
   }, []);
 
   useEffect(() => {
@@ -63,17 +79,19 @@ export default function CloseWord() {
     };
   }, [start]);
 
-  const win = useCallback((tries: number) => {
+  const win = useCallback((moves: string[]) => {
     const n = wins + 1;
     setWins(n);
     store.set(WINS_KEY, String(n));
-    reportScore("closeword", n, tries);
+    // Server memutar ulang tebakan & petunjuk; skor = menang, seri = jumlah tebakan.
+    if (run) void submitRun(run.ticket, { draws: run.draws, moves });
     setOver("win");
     void fire(false, () => {});
-  }, [wins]);
+  }, [run, wins]);
 
   const submit = useCallback(() => {
     if (!data || over) return;
+    if (!secret) return setMsg("Memuat soal…");
     const w = cur.trim().toLowerCase();
     setCur("");
     if (!w) return;
@@ -83,11 +101,11 @@ export default function CloseWord() {
     setMsg("");
     setLast(w);
     setGuesses((g) => [...g, { word: w, rank: v.rank, far: v.kind === "far" }]);
-    if (v.kind === "rank" && v.rank === 1) win(guesses.length + 1);
+    if (v.kind === "rank" && v.rank === 1) win([...guesses.map((g) => (g.hint ? HINT : g.word)), w]);
   }, [cur, data, guesses, over, secret, win]);
 
   const hint = () => {
-    if (!data || over || hints >= MAX_HINTS) return;
+    if (!data || !secret || over || hints >= MAX_HINTS) return;
     const list = data.lists[secret];
     const best = guesses.reduce((m, g) => Math.min(m, g.rank), list.length + 2);
     const h = hintWord(list, best, new Set(guesses.map((g) => g.word)), secret);

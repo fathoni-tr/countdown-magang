@@ -1,6 +1,7 @@
 // Logika Flagle: bendera negara misteri tertutup 6 ubin (2x3); tiap tebakan
 // salah membuka satu ubin. 6 tebakan.
 import { COUNTRIES, byCode } from "./geo/countries";
+import { rng } from "./rng";
 
 export const MAX_GUESSES = 6;
 export const TILES = 6;
@@ -23,6 +24,9 @@ export function newFlagle(prev: string | null = null, rand = Math.random): Flagl
   const c = pool[Math.floor(rand() * pool.length)];
   return { code: c.code, order: shuffle([0, 1, 2, 3, 4, 5], rand), guesses: [] };
 }
+
+/** Soal ronde dari seed tiket (klien & server): negara + urutan ubin. */
+export const flagleFromSeed = (seed: number): FlagleState => newFlagle(null, rng(seed));
 
 export const isWon = (s: FlagleState) => s.guesses.includes(s.code);
 export const isOver = (s: FlagleState) => isWon(s) || s.guesses.length >= MAX_GUESSES;

@@ -197,6 +197,43 @@ export function newGeoRiddle(rand = Math.random): Riddle {
   return FALLBACKS.find(isRiddleValid) ?? FALLBACKS[0];
 }
 
+/** Satu tebakan pemain: [indeks sel 0..8, kode negara], urut kronologis. */
+export type Move = [number, string];
+/** Tebakan terbanyak dalam satu ronde: 9 benar + (SPARE + 1) salah. */
+export const MAX_MOVES = CELLS + SPARE + 1;
+
+export type Played = { filled: (string | null)[]; wrongs: number; won: boolean; lost: boolean };
+
+/**
+ * Putar ulang tebakan dengan aturan yang sama dengan komponen: sel harus masih kosong, negara yang
+ * sudah ada di grid tidak bisa ditebak lagi, salah menambah `wrongs`, ronde berhenti saat menang
+ * (9 sel terisi) atau kalah (wrongs > SPARE). null = rekaman mustahil (mis. tebakan setelah selesai).
+ */
+export function playMoves(r: Riddle, moves: readonly Move[]): Played | null {
+  const filled: (string | null)[] = Array(CELLS).fill(null);
+  const used = new Set<string>();
+  let wrongs = 0;
+  for (const [cell, code] of moves) {
+    if (used.size === CELLS || wrongs > SPARE) return null;
+    if (!Number.isInteger(cell) || cell < 0 || cell >= CELLS || filled[cell] !== null) return null;
+    if (!byCode.has(code) || used.has(code)) return null;
+    if (validAnswer(r, Math.floor(cell / 3), cell % 3, code)) {
+      filled[cell] = code;
+      used.add(code);
+    } else wrongs++;
+  }
+  return { filled, wrongs, won: used.size === CELLS, lost: wrongs > SPARE };
+}
+
+/** Rekaman tebakan dari data tak tepercaya; null bila bentuknya salah. */
+export function readMoves(raw: unknown): Move[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_MOVES) return null;
+  for (const m of raw) {
+    if (!Array.isArray(m) || m.length !== 2 || typeof m[0] !== "number" || typeof m[1] !== "string" || m[1].length > 8) return null;
+  }
+  return raw as Move[];
+}
+
 export type GeoSaved = Riddle & { filled: (string | null)[]; wrongs: number };
 
 const readRiddle = (raw: unknown): Riddle | null => {

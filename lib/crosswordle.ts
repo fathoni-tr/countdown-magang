@@ -104,6 +104,12 @@ export function startHints(rnd: () => number = Math.random, n = START_HINTS): So
   return s;
 }
 
+/** Ronde baru dari satu deretan acak: kotak dulu, lalu petunjuk awal (urutan sama di klien & verifier). */
+export function makeRound(rnd: () => number = Math.random): { sq: Square; solved: Solved } {
+  const sq = generateSquare(rnd);
+  return { sq, solved: startHints(rnd) };
+}
+
 export type Guess = { line: number; word: string; marks: Mark[] };
 
 /** Nilai tebakan pada satu garis, lalu tulis huruf hijau ke kotak bersama. */

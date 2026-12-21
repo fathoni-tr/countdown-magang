@@ -2,11 +2,12 @@
 // env-nya ada; kalau tidak, Map di memori supaya dev lokal tetap jalan.
 //
 // Env: SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (hanya server, jangan NEXT_PUBLIC).
-// Skema: supabase/schema.sql.
+// Skema: supabase/verified-runs.sql (tabel scores + score_runs).
 //
-// ponytail: tidak ada akun -- identitas = nama yang diketik pemain, jadi skor
-// tidak bisa dipercaya penuh. Plafon skor per game + rate limit membatasi
-// kerusakannya; jangan dipakai untuk hadiah.
+// Skor TIDAK PERNAH diterima dari klien. Satu-satunya jalan masuk adalah recordRun(), dipanggil
+// /api/run setelah verifier game (lib/runs/games/<id>.ts) memeriksa / memutar ulang rondenya.
+// Sisa risiko: tidak ada akun (identitas = nama yang diketik) dan bot yang benar-benar memainkan
+// ronde yang sah tetap bisa; plafon harian + rate limit membatasinya. Jangan dipakai untuk hadiah.
 
 // Ukuran peringkat ("score" selalu makin besar makin baik):
 //   - game menang-kalah: score = jumlah menang; seri diputus oleh `best` (makin kecil makin baik),
@@ -14,16 +15,22 @@
 //   - game poin / kata / level: score = poin tertinggi, tanpa `best`.
 type BestSpec = { unit: string; word: string; max: number };
 const guess = (unit: string, max = 999): BestSpec => ({ unit, word: "terbaik", max });
+// Game bertingkat: selain papan total, tiap tingkat punya papan sendiri (id `${game}-${tingkat}`).
+const LV = { mudah: "Mudah", sedang: "Sedang", sulit: "Sulit" };
 
-export const GAMES: Record<string, { label: string; unit: string; max: number; best?: BestSpec }> = {
+// max: plafon kewarasan untuk skor satu ronde (mode "max") / total (mode "add").
+export const GAMES: Record<
+  string,
+  { label: string; unit: string; max: number; best?: BestSpec; levels?: Record<string, string> }
+> = {
   flappyrupiah: { label: "Flappy Rupiah (USD/IDR)", unit: "rupiah", max: 1_000_000 },
   ishihara: { label: "Tes Buta Warna", unit: "benar", max: 10_000 },
   warnabeda: { label: "Warna Beda", unit: "level", max: 200 },
   cryptarithm: { label: "Cryptarithm", unit: "teka-teki", max: 5000 },
-  furdle: { label: "Furdle", unit: "beruntun", max: 500 },
+  furdle: { label: "Furdle", unit: "menang", max: 5000, best: guess("tebakan", 6) },
   multidle: { label: "Dordle/Quordle/Octordle", unit: "menang", max: 5000, best: guess("tebakan ekstra") },
   spellbee: { label: "SpellBee", unit: "kata", max: 200 },
-  sudoku: { label: "Sudoku", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat (sulit)", max: 86400 } },
+  sudoku: { label: "Sudoku", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat (sulit)", max: 86400 }, levels: LV },
   bluepuzzle: { label: "Blue Puzzle", unit: "level", max: 99 },
   game2048: { label: "2048", unit: "poin", max: 4_000_000 },
   blockblast: { label: "Block Blast", unit: "poin", max: 1_000_000 },
@@ -37,9 +44,15 @@ export const GAMES: Record<string, { label: string; unit: string; max: number; b
   krillion: { label: "Krillion", unit: "poin", max: 700 },
   closeword: { label: "CloseWord", unit: "menang", max: 5000, best: guess("tebakan") },
   crosswordle: { label: "Crosswordle", unit: "menang", max: 5000, best: guess("tebakan") },
-  wordsearch: { label: "Word Search", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat (sulit)", max: 86400 } },
+  wordsearch: {
+    label: "Word Search",
+    unit: "menang",
+    max: 5000,
+    best: { unit: "detik", word: "tercepat (sulit)", max: 86400 },
+    levels: { mudah: "Mudah", normal: "Normal", sulit: "Sulit" },
+  },
   unwordle: { label: "Unwordle", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat", max: 86400 } },
-  mothshot: { label: "Mothshot", unit: "poin", max: 1_000_000 },
+  mothshot: { label: "Mothshot", unit: "poin", max: 1000 },
   numberle: { label: "Numberle", unit: "menang", max: 5000, best: guess("tebakan", 6) },
   worldle: { label: "Worldle", unit: "menang", max: 5000, best: guess("tebakan") },
   globle: { label: "Globle", unit: "menang", max: 5000, best: guess("tebakan") },
@@ -50,24 +63,28 @@ export const GAMES: Record<string, { label: string; unit: string; max: number; b
   solitaire: { label: "Solitaire", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat", max: 86400 } },
   snowrider: { label: "Snow Rider", unit: "poin", max: 1_000_000 },
   driftboss: { label: "Drift Boss", unit: "poin", max: 1_000_000 },
-  minesweeper: { label: "Minesweeper", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat (sulit)", max: 86400 } },
+  minesweeper: { label: "Minesweeper", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat (sulit)", max: 86400 }, levels: LV },
   tetris: { label: "Tetris", unit: "poin", max: 10_000_000 },
-  snake: { label: "Snake", unit: "apel", max: 1000 },
+  snake: { label: "Snake", unit: "apel", max: 500 },
   blockbreaker: { label: "Block Breaker", unit: "poin", max: 1_000_000 },
   pacman: { label: "PAC-MAN", unit: "poin", max: 1_000_000 },
   memory: { label: "Memory", unit: "menang", max: 5000, best: guess("langkah") },
-  tictacgo: { label: "Tic-Tac-Go", unit: "menang", max: 5000 },
+  tictacgo: { label: "Tic-Tac-Go", unit: "menang", max: 5000, levels: LV },
   colortiles: { label: "Color Tiles", unit: "poin", max: 100_000 },
   gardengnomes: { label: "Garden Gnomes", unit: "meter", max: 1000 },
   dinorun: { label: "Dino Run", unit: "poin", max: 1_000_000 },
   spaceinvaders: { label: "Space Invaders", unit: "poin", max: 1_000_000 },
-  connectfour: { label: "Connect Four", unit: "menang", max: 5000 },
+  connectfour: { label: "Connect Four", unit: "menang", max: 5000, levels: LV },
   puzzle15: { label: "Puzzle 15", unit: "menang", max: 5000, best: { unit: "langkah", word: "paling sedikit", max: 99_999 } },
   simon: { label: "Simon", unit: "level", max: 500 },
 };
 
 export type GameId = string;
 export const isGame = (g: unknown): g is GameId => typeof g === "string" && Object.hasOwn(GAMES, g);
+export const isLevel = (g: GameId, l: unknown): l is string =>
+  typeof l === "string" && Object.hasOwn(GAMES[g]!.levels ?? {}, l);
+/** Id papan di penyimpanan: game itu sendiri (total) atau `${game}-${tingkat}`. */
+export const boardId = (g: GameId, level?: string | null) => (level ? `${g}-${level}` : g);
 
 /** best = null kalau game tidak punya ukuran kedua atau pemain belum pernah mengirimnya. */
 export type Entry = { name: string; score: number; best?: number | null };
@@ -98,55 +115,95 @@ async function sb(path: string, init?: RequestInit): Promise<Response> {
   return res;
 }
 
-const mem = new Map<GameId, Map<string, Entry>>();
+/** Hasil penyimpanan satu ronde terverifikasi. */
+export type RunStatus = "ok" | "used" | "capped";
 
-/** Urutan peringkat: score besar dulu, seri -> best kecil dulu (kosong paling bawah). */
-const rank = (a: Entry, b: Entry) =>
-  b.score - a.score || (a.best ?? Infinity) - (b.best ?? Infinity);
+type Row = Entry & { at: number };
+const mem = new Map<GameId, Map<string, Row>>();
+const memRuns = new Map<string, { nonce: string; at: number }>();
+const memNonceRound = new Set<string>();
+
+/** Cache GET /api/leaderboard per papan; /api/run menghapus papan yang baru diisi. */
+export const topCache = new Map<GameId, { at: number; entries: Entry[] }>();
+
+/** Urutan peringkat: score besar dulu, seri -> best kecil dulu (kosong paling bawah), lalu yang duluan. */
+const rank = (a: Row, b: Row) =>
+  b.score - a.score || (a.best ?? Infinity) - (b.best ?? Infinity) || a.at - b.at;
 
 /**
- * Simpan skor kalau lebih tinggi dari yang sudah ada, dan best kalau lebih kecil
- * (GREATEST/LEAST ada di fungsi SQL; supabase/leaderboard-best.sql).
+ * Simpan SATU ronde yang sudah diverifikasi server (lihat supabase/verified-runs.sql, fungsi submit_run).
+ * mode "max" = simpan tertinggi, "add" = jumlahkan. Satu (game, pemain, round) dan satu (nonce, round)
+ * hanya dihitung sekali; maksimal `cap` ronde per pemain per 24 jam. Dengan `level`, skor juga masuk
+ * ke papan tingkat `boardId(game, level)` (ronde & plafon tetap dihitung sekali, di game-nya).
  */
-export async function submit(game: GameId, name: string, score: number, best?: number): Promise<void> {
+export async function recordRun(r: {
+  game: GameId;
+  name: string;
+  round: string;
+  nonce: string;
+  mode: "max" | "add";
+  score: number;
+  best?: number;
+  cap: number;
+  level?: string;
+}): Promise<RunStatus> {
   if (persistent) {
-    try {
-      await sb("rpc/submit_score", {
-        method: "POST",
-        // Tanpa best, p_best tidak dikirim supaya cocok juga dengan fungsi SQL lama (3 parameter).
-        body: JSON.stringify(best === undefined ? { p_game: game, p_name: name, p_score: score } : { p_game: game, p_name: name, p_score: score, p_best: best }),
-      });
-    } catch (e) {
-      // Migrasi leaderboard-best.sql belum dijalankan: simpan skor saja pakai fungsi lama.
-      if (best === undefined) throw e;
-      await sb("rpc/submit_score", {
-        method: "POST",
-        body: JSON.stringify({ p_game: game, p_name: name, p_score: score }),
+    const res = await sb("rpc/submit_run", {
+      method: "POST",
+      body: JSON.stringify({
+        p_game: r.game,
+        p_name: r.name,
+        p_round: r.round,
+        p_nonce: r.nonce,
+        p_mode: r.mode,
+        p_score: r.score,
+        p_best: r.best ?? null,
+        p_cap: r.cap,
+        p_level: r.level ?? null,
+      }),
+    });
+    const s = (await res.json()) as unknown;
+    if (s === "ok" || s === "used" || s === "capped") return s;
+    throw new Error(`submit_run: ${String(s)}`);
+  }
+  // Cermin semantik SQL untuk dev lokal / tes.
+  const now = Date.now();
+  const k = r.name.toLowerCase();
+  const prefix = `${r.game}\u0000${k}\u0000`;
+  let recent = 0;
+  for (const [key, v] of memRuns) if (key.startsWith(prefix) && now - v.at < 86_400_000) recent++;
+  if (recent >= r.cap) return "capped";
+  const key = prefix + r.round;
+  const nr = `${r.nonce}\u0000${r.round}`;
+  if (memRuns.has(key) || memNonceRound.has(nr)) return "used";
+  memRuns.set(key, { nonce: r.nonce, at: now });
+  memNonceRound.add(nr);
+  if (r.score > 0) {
+    for (const board of r.level ? [r.game, boardId(r.game, r.level)] : [r.game]) {
+      const g = mem.get(board) ?? mem.set(board, new Map()).get(board)!;
+      const cur = g.get(k);
+      const best = cur?.best == null ? (r.best ?? null) : r.best === undefined ? cur.best : Math.min(cur.best, r.best);
+      g.set(k, {
+        name: r.name,
+        score: !cur ? r.score : r.mode === "add" ? cur.score + r.score : Math.max(cur.score, r.score),
+        best,
+        at: cur && r.mode === "max" && r.score <= cur.score && best === cur.best ? cur.at : now,
       });
     }
-    return;
   }
-  const g = mem.get(game) ?? mem.set(game, new Map()).get(game)!;
-  const cur = g.get(name);
-  g.set(name, {
-    name,
-    score: Math.max(cur?.score ?? 0, score),
-    best: cur?.best == null ? (best ?? null) : best === undefined ? cur.best : Math.min(cur.best, best),
-  });
+  return "ok";
 }
 
-export async function top(game: GameId): Promise<Entry[]> {
+/** 10 teratas satu papan; `board` = boardId(game, level?) yang sudah divalidasi pemanggil. */
+export async function top(board: string): Promise<Entry[]> {
   if (persistent) {
-    const q = `leaderboard?game=eq.${game}&limit=${TOP}`;
-    try {
-      const res = await sb(`${q}&select=name,score,best&order=score.desc,best.asc.nullslast,updated_at.asc`);
-      return (await res.json()) as Entry[];
-    } catch (e) {
-      // Kolom best belum ada (migrasi belum dijalankan): pakai query lama untuk semua game.
-      void e;
-      const res = await sb(`${q}&select=name,score&order=score.desc,updated_at.asc`);
-      return (await res.json()) as Entry[];
-    }
+    const res = await sb(
+      `scores?game=eq.${encodeURIComponent(board)}&limit=${TOP}&select=name,score,best&order=score.desc,best.asc.nullslast,updated_at.asc`,
+    );
+    return (await res.json()) as Entry[];
   }
-  return [...(mem.get(game)?.values() ?? [])].sort(rank).slice(0, TOP);
+  return [...(mem.get(board)?.values() ?? [])]
+    .sort(rank)
+    .slice(0, TOP)
+    .map(({ name, score, best }) => ({ name, score, best }));
 }

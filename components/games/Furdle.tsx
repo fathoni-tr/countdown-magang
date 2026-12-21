@@ -1,25 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
+import { isWord, pickAnswer } from "@/lib/furdle";
 import { MARK_RANK, MAX_HINTS, ROWS, nextHint, scoreGuess, type Mark } from "@/lib/games";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
-import { ANSWERS, LENGTHS, WORDS, type Len } from "@/lib/words";
+import { LENGTHS, type Len } from "@/lib/words";
 
 const LEN_KEY = "furdle-len";
 const streakKey = (n: Len) => `furdle-streak-${n}`;
 const bestKey = (n: Len) => `furdle-best-${n}`;
 
-// Set dibangun sekali per panjang kata, saat tebakan pertama divalidasi.
-const dicts = new Map<Len, Set<string>>();
-function isWord(n: Len, w: string) {
-  let d = dicts.get(n);
-  if (!d) dicts.set(n, (d = new Set(WORDS[n])));
-  return d.has(w);
-}
-
-const pickAnswer = (n: Len) => ANSWERS[n][Math.floor(Math.random() * ANSWERS[n].length)];
+/** Ronde aktif: jawaban dibuat dari seed tiket supaya server bisa membuatnya ulang. */
+type Round = { len: Len; ticket: RunTicket; answer: string };
 
 const MARK_CLASS: Record<Mark, string> = {
   hit: "border-transparent bg-[var(--accent)] text-[var(--bg)]",
@@ -37,7 +32,7 @@ const Bulb = () => (
 
 export default function Furdle() {
   const [len, setLen] = useState<Len>(5);
-  const [answer, setAnswer] = useState(() => pickAnswer(5));
+  const [round, setRound] = useState<Round | null>(null);
   const [rows, setRows] = useState<string[]>([]);
   const [cur, setCur] = useState("");
   const [msg, setMsg] = useState("");
@@ -45,27 +40,38 @@ export default function Furdle() {
   const [revealed, setRevealed] = useState<number[]>([]);
   const [streak, setStreak] = useState(0);
   const [best, setBest] = useState(0);
+  const req = useRef(0);
 
+  // Kosong selama tiket belum datang (biasanya sekejap); pemain sudah boleh mengetik.
+  const answer = round?.answer ?? "";
   const won = rows.length > 0 && rows[rows.length - 1] === answer;
   const done = won || rows.length >= ROWS;
 
   const start = useCallback((n: Len) => {
+    const id = ++req.current;
     setLen(n);
-    setAnswer(pickAnswer(n));
+    setRound(null);
     setRows([]);
     setCur("");
     setMsg("");
     setRevealed([]);
     store.set(LEN_KEY, String(n));
+    void getTicket("furdle").then((ticket) => {
+      // Hanya ronde yang terakhir diminta; klik ganti panjang yang cepat tidak saling timpa.
+      if (id === req.current) setRound({ len: n, ticket, answer: pickAnswer(n, rng(ticket.seed)) });
+    });
   }, []);
 
   // Panjang kata yang terakhir dipakai diingat antar kunjungan.
   useEffect(() => {
     const saved = Number(store.get(LEN_KEY)) as Len;
-    if (LENGTHS.includes(saved) && saved !== 5) start(saved);
+    // localStorage baru boleh dibaca setelah mount (hindari hydration mismatch).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    start(LENGTHS.includes(saved) ? saved : 5);
   }, [start]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setStreak(Number(store.get(streakKey(len))) || 0);
     setBest(Number(store.get(bestKey(len))) || 0);
   }, [len]);
@@ -79,27 +85,29 @@ export default function Furdle() {
     if (done) return;
     if (cur.length < len) return reject("Kurang huruf");
     if (!isWord(len, cur)) return reject("Tidak ada di daftar kata");
+    if (!round) return setMsg("Memuat soal…");
 
     const next = [...rows, cur];
     setRows(next);
     setCur("");
     setMsg("");
 
-    if (cur === answer) {
+    if (cur === round.answer) {
       void fire(false, () => {});
+      // Papan peringkat menghitung menang yang diperiksa server; beruntun tetap statistik lokal.
+      void submitRun(round.ticket, { len: round.len, guesses: next });
       const s = streak + 1;
       setStreak(s);
       store.set(streakKey(len), String(s));
       if (s > best) {
         setBest(s);
         store.set(bestKey(len), String(s));
-        reportScore("furdle", s);
       }
     } else if (next.length >= ROWS) {
       setStreak(0);
       store.set(streakKey(len), "0");
     }
-  }, [answer, best, cur, done, len, reject, rows, streak]);
+  }, [best, cur, done, len, reject, round, rows, streak]);
 
   const type = useCallback(
     (ch: string) => {
@@ -116,7 +124,7 @@ export default function Furdle() {
   }, []);
 
   const hint = () => {
-    if (done || revealed.length >= MAX_HINTS) return;
+    if (done || !round || revealed.length >= MAX_HINTS) return;
     const i = nextHint(answer, rows, revealed);
     if (i === null) return reject("Semua huruf sudah ketahuan");
     setRevealed([...revealed, i]);
@@ -191,7 +199,7 @@ export default function Furdle() {
         <button
           type="button"
           onClick={hint}
-          disabled={done || hintsLeft === 0}
+          disabled={done || !round || hintsLeft === 0}
           className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] px-3 py-1 text-xs text-[var(--fg)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
         >
           <Bulb />

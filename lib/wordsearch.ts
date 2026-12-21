@@ -8,6 +8,9 @@ export const SIZE = 10;
 
 export type Difficulty = "mudah" | "normal" | "sulit";
 
+/** Penalti waktu tiap petunjuk, detik. */
+export const HINT_PENALTY = 15;
+
 /** Arah [dRow, dCol]. */
 type Dir = readonly [number, number];
 const FORWARD: Dir[] = [[0, 1], [1, 0]];

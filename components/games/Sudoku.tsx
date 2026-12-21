@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 import {
   conflicts,
   isSolved,
-  makePuzzle,
+  MAX_HINTS,
+  seededPuzzle,
   type Board,
   type Difficulty,
 } from "@/lib/sudoku";
@@ -27,19 +28,29 @@ export default function Sudoku() {
   const [pencil, setPencil] = useState(false);
   const [wins, setWins] = useState(0);
   const [hints, setHints] = useState(0);
-  const startedAt = useRef(Date.now());
+  // Tiket ronde: soal dibuat dari seed-nya supaya server bisa membuat ulang soal yang sama.
+  const ticket = useRef<RunTicket | null>(null);
+  // Nomor ronde: tiket yang datang terlambat untuk ronde lama diabaikan.
+  const round = useRef(0);
 
   const start = useCallback((d: Difficulty) => {
-    const g = makePuzzle(d);
+    const my = ++round.current;
     setLevel(d);
-    setGame(g);
-    setBoard([...g.puzzle]);
+    setGame(null);
+    setBoard(Array(81).fill(0));
     setNotes(Array(81).fill(0));
     setSel(null);
     setHints(0);
-    startedAt.current = Date.now();
+    ticket.current = null;
     store.set(LEVEL_KEY, d);
     setWins(Number(store.get(wonKey(d))) || 0);
+    void getTicket("sudoku").then((t) => {
+      if (round.current !== my) return;
+      const g = seededPuzzle(d, t.seed);
+      ticket.current = t;
+      setGame(g);
+      setBoard([...g.puzzle]);
+    });
   }, []);
 
   useEffect(() => {
@@ -55,10 +66,12 @@ export default function Sudoku() {
     void fire(false, () => {});
     const w = (Number(store.get(wonKey(level))) || 0) + 1;
     store.set(wonKey(level), String(w));
-    // Peringkat = total menang semua tingkat; waktu tercepat hanya dihitung di tingkat sulit.
-    const total = LEVELS.reduce((s, l) => s + (Number(store.get(wonKey(l))) || 0), 0);
-    reportScore("sudoku", total, level === "sulit" ? Math.max(1, Math.round((Date.now() - startedAt.current) / 1000)) : undefined);
+    // Server membuat ulang soal dari seed tiket dan mencocokkan papan akhir; waktu (tingkat sulit)
+    // dihitung server sejak tiket dibuat.
+    if (ticket.current) void submitRun(ticket.current, { level, board });
+    ticket.current = null;
     setWins(w);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [won, level]);
 
   const given = (i: number) => !!game && game.puzzle[i] !== 0;
@@ -79,7 +92,7 @@ export default function Sudoku() {
   );
 
   const hint = () => {
-    if (!game || won || hints >= 3) return;
+    if (!game || won || hints >= MAX_HINTS) return;
     // Isi sel kosong atau salah pertama (yang bukan petunjuk bawaan).
     const targets = board.map((v, i) => i).filter((i) => !given(i) && board[i] !== game.solution[i]);
     if (!targets.length) return;
@@ -156,10 +169,10 @@ export default function Sudoku() {
           <button
             type="button"
             onClick={hint}
-            disabled={won || hints >= 3}
+            disabled={!game || won || hints >= MAX_HINTS}
             className="rounded-lg border border-[var(--line)] px-3 py-1 text-[var(--fg)] transition-colors hover:border-[var(--accent)] disabled:opacity-40"
           >
-            Bantuan · {3 - hints}
+            Bantuan · {MAX_HINTS - hints}
           </button>
         </div>
       </div>

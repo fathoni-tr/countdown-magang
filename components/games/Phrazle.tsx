@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import { MARK_RANK, type Mark } from "@/lib/games";
 import { MAX_HINTS, PHRASES, ROWS, lettersOnly, pickHintPos, pickPhrase, scorePhrase, wordLengths } from "@/lib/phrazle";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const WINS_KEY = "phrazle-wins";
@@ -49,10 +50,19 @@ export default function Phrazle() {
   const [shake, setShake] = useState(0);
   const [wins, setWins] = useState(0);
   const [help, setHelp] = useState(false);
+  // Frasa dipilih dari seed tiket papan peringkat (server membuat ulang frasa yang sama).
+  const ticket = useRef<RunTicket | null>(null);
+  const gen = useRef(0);
 
-  const start = useCallback(() => {
+  const start = useCallback(async () => {
+    const my = ++gen.current;
     setWins(Number(store.get(WINS_KEY)) || 0);
-    setIdx(pickPhrase());
+    setIdx(null);
+    const t = await getTicket("phrazle");
+    // Tombol "Frasa baru" ditekan lagi sebelum tiket datang: tiket lama dibuang.
+    if (my !== gen.current) return;
+    ticket.current = t;
+    setIdx(pickPhrase(rng(t.seed)));
     setRows([]);
     setCur("");
     setRevealed([]);
@@ -62,7 +72,7 @@ export default function Phrazle() {
   // Ronde & statistik localStorage baru dibaca setelah mount (SSR aman).
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    start();
+    void start();
   }, [start]);
 
   const phrase = idx === null ? null : PHRASES[idx];
@@ -84,12 +94,15 @@ export default function Phrazle() {
     setRows(next);
     setCur("");
     setMsg("");
+    if (cur === answer || next.length >= ROWS) {
+      // Ronde selesai (menang atau kalah): kirim semua baris, server menilai sendiri.
+      if (ticket.current) void submitRun(ticket.current, { rows: next });
+      ticket.current = null;
+    }
     if (cur === answer) {
       const n = wins + 1;
       setWins(n);
       store.set(WINS_KEY, String(n));
-      // "salah" di leaderboard = baris yang meleset sebelum frasa terpecahkan.
-      reportScore("phrazle", n, next.length - 1);
       void fire(false, () => {});
     }
   }, [answer, cur, done, phrase, reject, rows, wins]);

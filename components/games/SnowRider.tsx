@@ -2,27 +2,32 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { InputLog } from "@/lib/inputlog";
+import { NextTicket } from "@/lib/nextticket";
+import { submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 import {
+  LOG_SPEC,
   OBSTACLE_HEIGHT,
   ROAD_HALF,
   START_SPEED,
-  STEER_SPEED,
+  STEP_MS,
   clampSled,
-  collects,
-  collides,
-  createSpawner,
+  createRun,
+  quantizeTarget,
   scoreFor,
-  spawnAhead,
   speedAt,
+  stepLogged,
   type Gift,
   type Obstacle,
   type ObstacleKind,
-  type Spawner,
+  type Run,
 } from "@/lib/snowrider";
 
 const BEST_KEY = "snowrider-best";
+
+/** Tiket papan peringkat diambil lebih awal supaya ronde bisa langsung mulai dari seed server. */
+const tickets = new NextTicket("snowrider");
 
 /* ---------------------------------------------------------------- geometri */
 
@@ -532,68 +537,6 @@ function drawScene(
   }
 }
 
-/* ---------------------------------------------------------------- logika */
-
-type Run = {
-  spawner: Spawner;
-  /** Meter yang sudah ditempuh. */
-  travelled: number;
-  /** Posisi lateral kereta. */
-  x: number;
-  /** Kemiringan visual kereta (-1..1). */
-  lean: number;
-  /** Arah tombol yang sedang ditahan. */
-  steer: number;
-  /** Titik yang dikejar jari (mode sentuh); null = pakai tombol. */
-  targetX: number | null;
-  obstacles: Obstacle[];
-  gifts: Gift[];
-  giftsTaken: number;
-};
-
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-
-/** Satu langkah simulasi. `end` dipanggil sekali saat kereta menabrak. */
-function step(r: Run, dt: number, end: () => void) {
-  const from = r.travelled;
-  r.travelled += speedAt(r.travelled) * dt;
-
-  // Belok: tombol menambah kecepatan lateral, jari mengejar titik yang disentuh.
-  if (r.targetX !== null) {
-    const diff = r.targetX - r.x;
-    const max = STEER_SPEED * 1.8 * dt;
-    r.x += clamp(diff, -max, max);
-  } else {
-    r.x += r.steer * STEER_SPEED * dt;
-  }
-  r.x = clampSled(r.x);
-  const want = r.targetX !== null ? clamp(r.targetX - r.x, -0.8, 0.8) : r.steer;
-  r.lean += (want - r.lean) * Math.min(1, dt * 10);
-
-  // Rintangan baru masuk jendela pandang.
-  const spawned = spawnAhead(r.spawner, r.travelled);
-  if (spawned.obstacles.length) r.obstacles.push(...spawned.obstacles);
-  if (spawned.gifts.length) r.gifts.push(...spawned.gifts);
-
-  for (const o of r.obstacles) {
-    if (collides(r.x, from, r.travelled, o)) {
-      end();
-      return;
-    }
-  }
-  for (let i = r.gifts.length - 1; i >= 0; i--) {
-    const g = r.gifts[i]!;
-    if (collects(r.x, from, r.travelled, g)) {
-      r.giftsTaken += 1;
-      r.gifts.splice(i, 1);
-    }
-  }
-
-  const behind = r.travelled - 12;
-  r.obstacles = r.obstacles.filter((o) => o.dist > behind);
-  r.gifts = r.gifts.filter((g) => g.dist > behind);
-}
-
 /* -------------------------------------------------------------- komponen */
 
 type Phase = "ready" | "running" | "over";
@@ -616,6 +559,14 @@ export default function SnowRider() {
   const bestRef = useRef(0);
   const dragId = useRef<number | null>(null);
   const keys = useRef({ left: false, right: false });
+  /** Input belok saat ini: arah tombol, atau titik yang dikejar jari (null = pakai tombol). Direkam tiap langkah. */
+  const inp = useRef<{ steer: number; target: number | null }>({ steer: 0, target: null });
+  // Rekaman ronde untuk papan peringkat: tiket, input per langkah, dan jumlah langkah.
+  const ticketRef = useRef<RunTicket | null>(null);
+  const logRef = useRef(new InputLog(LOG_SPEC.fields));
+  const stepsRef = useRef(0);
+  const starting = useRef(false);
+  const [loading, setLoading] = useState(false);
 
   // localStorage hanya dibaca setelah mount (hidrasi harus identik di server).
   useEffect(() => {
@@ -623,25 +574,26 @@ export default function SnowRider() {
     bestRef.current = b;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBest(b);
+    tickets.warm();
   }, []);
 
   const start = useCallback(() => {
-    const spawner = createSpawner();
-    const first = spawnAhead(spawner, 0);
-    runRef.current = {
-      spawner,
-      travelled: 0,
-      x: 0,
-      lean: 0,
-      steer: (keys.current.right ? 1 : 0) - (keys.current.left ? 1 : 0),
-      targetX: null,
-      obstacles: first.obstacles,
-      gifts: first.gifts,
-      giftsTaken: 0,
-    };
-    setHud({ distance: 0, gifts: 0, speed: START_SPEED });
-    phaseRef.current = "running";
-    setPhase("running");
+    if (starting.current) return;
+    starting.current = true;
+    setLoading(true);
+    // Biasanya tiket sudah siap (diambil lebih awal); kalau belum, tunggu sebentar.
+    void tickets.take().then((t) => {
+      starting.current = false;
+      setLoading(false);
+      ticketRef.current = t;
+      runRef.current = createRun(t.seed);
+      inp.current = { steer: (keys.current.right ? 1 : 0) - (keys.current.left ? 1 : 0), target: null };
+      logRef.current = new InputLog(LOG_SPEC.fields);
+      stepsRef.current = 0;
+      setHud({ distance: 0, gifts: 0, speed: START_SPEED });
+      phaseRef.current = "running";
+      setPhase("running");
+    });
   }, []);
 
   // ---- kanvas: ukuran, loop animasi, dan pembersihan ----
@@ -712,11 +664,13 @@ export default function SnowRider() {
       setFinalScore(score);
       phaseRef.current = "over";
       setPhase("over");
+      const t = ticketRef.current;
+      ticketRef.current = null;
+      if (t && score > 0) void submitRun(t, { steps: stepsRef.current, log: logRef.current.toString() });
       if (score > bestRef.current) {
         bestRef.current = score;
         setBest(score);
         store.set(BEST_KEY, String(score));
-        reportScore("snowrider", score);
         if (score > 0) void fire(false, () => {});
       }
     };
@@ -724,6 +678,7 @@ export default function SnowRider() {
     let raf = 0;
     let last = 0;
     let hudClock = 0;
+    let acc = 0;
 
     const frame = (t: number) => {
       raf = requestAnimationFrame(frame);
@@ -731,7 +686,10 @@ export default function SnowRider() {
       last = t;
       // Tab disembunyikan: jangan integrasi sama sekali, jadi waktu main tidak
       // terus berjalan saat pemain pergi.
-      if (document.hidden) return;
+      if (document.hidden) {
+        acc = 0;
+        return;
+      }
 
       for (const f of flakes) {
         f.y += f.v * dt;
@@ -742,14 +700,23 @@ export default function SnowRider() {
 
       const r = runRef.current;
       if (phaseRef.current === "running" && r && dt > 0) {
-        step(r, dt, () => endRun(r));
+        // Langkah tetap 1/60 detik: fisika sama di semua layar dan bisa diputar ulang server.
+        acc += dt * 1000;
+        while (acc >= STEP_MS && phaseRef.current === "running") {
+          acc -= STEP_MS;
+          const tg = inp.current.target;
+          const v = [inp.current.steer, tg === null ? 0 : 1, tg === null ? 0 : quantizeTarget(tg)];
+          logRef.current.push(stepsRef.current++, v);
+          if (stepLogged(r, v)) endRun(r);
+        }
         hudClock += dt;
         if (hudClock >= 0.08) {
           hudClock = 0;
           setHud({ distance: Math.floor(r.travelled), gifts: r.giftsTaken, speed: speedAt(r.travelled) });
         }
-      } else if (phaseRef.current === "ready") {
-        idle += dt * 9;
+      } else {
+        acc = 0;
+        if (phaseRef.current === "ready") idle += dt * 9;
       }
       draw();
     };
@@ -764,8 +731,7 @@ export default function SnowRider() {
   // ---- papan tombol: panah / A D, Enter atau Spasi untuk mulai ----
   useEffect(() => {
     const sync = () => {
-      const r = runRef.current;
-      if (r) r.steer = (keys.current.right ? 1 : 0) - (keys.current.left ? 1 : 0);
+      inp.current.steer = (keys.current.right ? 1 : 0) - (keys.current.left ? 1 : 0);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -773,14 +739,12 @@ export default function SnowRider() {
       const k = e.key.toLowerCase();
       if (k === "arrowleft" || k === "a") {
         keys.current.left = true;
-        const r = runRef.current;
-        if (r) r.targetX = null;
+        inp.current.target = null;
         sync();
         e.preventDefault();
       } else if (k === "arrowright" || k === "d") {
         keys.current.right = true;
-        const r = runRef.current;
-        if (r) r.targetX = null;
+        inp.current.target = null;
         sync();
         e.preventDefault();
       } else if (k === "enter" || k === " ") {
@@ -826,29 +790,20 @@ export default function SnowRider() {
     if (phaseRef.current !== "running") return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragId.current = e.pointerId;
-    const r = runRef.current;
     const tx = targetFromEvent(e);
-    if (r && tx !== null) {
-      r.targetX = tx;
-      r.steer = 0;
-    }
+    if (tx !== null) inp.current = { steer: 0, target: tx };
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (dragId.current !== e.pointerId) return;
-    const r = runRef.current;
     const tx = targetFromEvent(e);
-    if (r && tx !== null) r.targetX = tx;
+    if (tx !== null) inp.current.target = tx;
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (dragId.current !== e.pointerId) return;
     dragId.current = null;
-    const r = runRef.current;
-    if (r) {
-      r.targetX = null;
-      r.steer = (keys.current.right ? 1 : 0) - (keys.current.left ? 1 : 0);
-    }
+    inp.current = { steer: (keys.current.right ? 1 : 0) - (keys.current.left ? 1 : 0), target: null };
   };
 
   const live = scoreFor(hud.distance, hud.gifts);
@@ -906,9 +861,10 @@ export default function SnowRider() {
             <button
               type="button"
               onClick={start}
+              disabled={loading}
               className="mx-auto mt-1 rounded-full bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
             >
-              Mulai
+              {loading ? "Menyiapkan…" : "Mulai"}
             </button>
           </div>
         )}
@@ -926,9 +882,10 @@ export default function SnowRider() {
             <button
               type="button"
               onClick={start}
+              disabled={loading}
               className="mx-auto mt-1 rounded-full bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
             >
-              Main lagi
+              {loading ? "Menyiapkan…" : "Main lagi"}
             </button>
           </div>
         )}

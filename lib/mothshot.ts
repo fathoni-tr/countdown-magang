@@ -126,17 +126,48 @@ export type Level = (typeof LEVELS)[number];
     Contoh: meleset paling banyak 3% -> Bulan, paling banyak 2 kali lipat -> Puncak. */
 export const STEPS = [10, 5, 3, 2, 1.5, 1.25, 1.1, 1.03] as const;
 
-/** Ketinggian kontinu 0..8 dari rasio meleset (skala log, simetris). */
+/**
+ * Logaritma natural dengan operasi dasar saja (+ - * /), supaya hasilnya identik bit-demi-bit di
+ * semua mesin JS (browser & server). Math.log tidak dijamin sama antar-mesin, padahal poin dihitung
+ * ulang di server. Untuk x > 0 dan berhingga.
+ */
+export function ln(x: number): number {
+  let k = 0;
+  // Skala pangkat dua itu eksak: x -> m * 2^k dengan m di [1/akar2, akar2].
+  while (x >= Math.SQRT2) {
+    x /= 2;
+    k++;
+  }
+  while (x < Math.SQRT1_2) {
+    x *= 2;
+    k--;
+  }
+  // ln(m) = 2 atanh(s), s = (m-1)/(m+1), |s| <= 0,172: 14 suku sudah jauh di bawah presisi double.
+  const s = (x - 1) / (x + 1);
+  const s2 = s * s;
+  let term = s;
+  let sum = 0;
+  for (let n = 1; n <= 27; n += 2) {
+    sum += term / n;
+    term *= s2;
+  }
+  return k * Math.LN2 + 2 * sum;
+}
+
+const LN10 = ln(10);
+
+/** Ketinggian kontinu 0..8 dari rasio meleset (skala log, simetris). Deterministik (lihat ln). */
 export function altitude(ratio: number): number {
   if (!(ratio >= 1)) return 0;
   const top = STEPS[STEPS.length - 1];
   if (ratio <= top) return LEVELS.length - 1;
   // Di bawah Atap: 10x -> 1, 100x atau lebih -> 0.
-  if (ratio > STEPS[0]) return Math.max(0, 1 - Math.log(ratio / STEPS[0]) / Math.log(10));
+  if (ratio >= STEPS[0] * 10) return 0;
+  if (ratio > STEPS[0]) return Math.max(0, 1 - ln(ratio / STEPS[0]) / LN10);
   let k = 1;
   while (ratio <= STEPS[k]) k++;
   // STEPS[k] < ratio <= STEPS[k-1]  ->  tingkat k, sisa pecahan dalam skala log.
-  return k + Math.log(STEPS[k - 1] / ratio) / Math.log(STEPS[k - 1] / STEPS[k]);
+  return k + ln(STEPS[k - 1] / ratio) / ln(STEPS[k - 1] / STEPS[k]);
 }
 
 export type Shot = {

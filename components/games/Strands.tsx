@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
-import { COLS, ROWS, isAdjacent, randomPuzzle, type Puzzle } from "@/lib/strands";
+import { COLS, ROWS, dailyPuzzle, isAdjacent, randomPuzzle, type Puzzle } from "@/lib/strands";
 import { ymd } from "@/lib/time";
 import { WORDS } from "@/lib/words";
 
@@ -28,20 +29,8 @@ const inDict = (w: string): boolean => {
   return dict[w.length].has(w);
 };
 
-/** RNG deterministik (mulberry32) dari string, untuk papan harian. */
-function seeded(s: string): () => number {
-  let a = 0;
-  for (const ch of s) a = (Math.imul(a, 31) + ch.charCodeAt(0)) | 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 export default function Strands() {
-  // null sampai efek pertama: membuat papan memakai Math.random.
+  // null sampai efek pertama / tiket datang (papan Bebas dibuat dari seed tiket).
   const [puzzle, setPuzzle] = useState<Puzzle | null>(null);
   const [mode, setMode] = useState<Mode>("free");
   const [found, setFound] = useState<string[]>([]);
@@ -55,6 +44,10 @@ export default function Strands() {
   const pathRef = useRef<number[]>([]);
   const drag = useRef({ active: false, moved: false, tapLast: false });
   const boardRef = useRef<HTMLDivElement>(null);
+  // Papan peringkat: tiket ronde, jalur tiap kata tema yang ketemu, dan tanggal papan Harian.
+  const ticket = useRef<Promise<RunTicket> | null>(null);
+  const run = useRef<{ paths: number[][]; day?: string }>({ paths: [] });
+  const gen = useRef(0);
 
   const setP = useCallback((p: number[]) => {
     pathRef.current = p;
@@ -62,10 +55,22 @@ export default function Strands() {
   }, []);
 
   const start = useCallback(
-    (m: Mode) => {
+    async (m: Mode) => {
+      const my = ++gen.current;
       const today = ymd(new Date());
-      const p = m === "daily" ? randomPuzzle(seeded(`strands-${today}`)) : randomPuzzle();
       const solved = m === "daily" && store.get(DAILY_KEY) === today;
+      const t = solved ? null : getTicket("strands");
+      ticket.current = t;
+      run.current = { paths: [], ...(m === "daily" ? { day: today } : {}) };
+      let p: Puzzle;
+      if (m === "daily") p = dailyPuzzle(today);
+      else {
+        setPuzzle(null);
+        const seed = (await t!).seed;
+        // Mode/game baru dipilih lagi sebelum tiket datang: buang yang lama.
+        if (my !== gen.current) return;
+        p = randomPuzzle(rng(seed));
+      }
       setMode(m);
       setWins(Number(store.get(WINS_KEY)) || 0);
       setPuzzle(p);
@@ -80,9 +85,9 @@ export default function Strands() {
   );
 
   useEffect(() => {
-    // Papan dibuat di klien (Math.random + localStorage), bukan saat render server.
+    // Papan dibuat di klien (tiket + localStorage), bukan saat render server.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    start("free");
+    void start("free");
   }, [start]);
 
   const total = puzzle?.words.length ?? 0;
@@ -100,13 +105,17 @@ export default function Strands() {
       if (found.includes(word)) return setMsg("Sudah ditemukan");
       const next = [...found, word];
       setFound(next);
+      run.current.paths.push(p);
       setHintCells((h) => (h.some((c) => hit.cells.includes(c)) ? [] : h));
       if (next.length === puzzle.words.length) {
         const w = wins + 1;
         setWins(w);
         store.set(WINS_KEY, String(w));
-        if (mode === "daily") store.set(DAILY_KEY, ymd(new Date()));
-        reportScore("strands", w, hintsUsed);
+        if (mode === "daily") store.set(DAILY_KEY, run.current.day ?? ymd(new Date()));
+        const t = ticket.current;
+        const data = { ...run.current, hints: hintsUsed };
+        ticket.current = null;
+        if (t) void t.then((tk) => submitRun(tk, data));
         setMsg("Semua kata ketemu!");
         void fire(false, () => {});
       } else setMsg(hit.spangram ? "Spangram! Membentang dari sisi ke sisi" : "Kata tema!");

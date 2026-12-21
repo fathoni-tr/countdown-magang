@@ -9,6 +9,12 @@
 //
 // Fungsi di sini murni dan bisa disimulasikan tanpa browser (lihat
 // tests/test-rupiah.ts, termasuk autopilot yang membuktikan gamenya bisa dimainkan).
+//
+// Papan peringkat: semua candle dibuat dari rng(seed tiket) -- tidak ada data kurs sungguhan.
+// Klien menjalankan stepLogged() dengan langkah tetap DT dan merekam jumlah kepakan per langkah
+// (lib/inputlog.ts); server memutar ulang rekaman yang sama lewat replay(). Hanya operasi dasar
+// (+ - * / min max) di keadaan yang menentukan skor supaya hasilnya identik di semua mesin JS.
+import { readLog, type LogSpec } from "./inputlog";
 import { rng } from "./rng";
 
 export const WORLD_W = 100;
@@ -64,6 +70,8 @@ export type Flappy = {
   notes: number;
   alive: boolean;
   rand: () => number;
+  /** Jumlah kepakan yang sudah diproses stepLogged (rekaman menyimpan jumlah kumulatif). */
+  flaps: number;
 };
 
 const MIN_GAP = 7 + GAP_H / 2;
@@ -102,6 +110,7 @@ export function makeFlappy(seed: number): Flappy {
     notes: 0,
     alive: true,
     rand,
+    flaps: 0,
   };
 }
 
@@ -127,11 +136,14 @@ export function pipeRects(p: Pipe): [Rect, Rect] {
 export function circleRect(cx: number, cy: number, r: number, rc: Rect): boolean {
   const nx = Math.max(rc.x, Math.min(cx, rc.x + rc.w));
   const ny = Math.max(rc.y, Math.min(cy, rc.y + rc.h));
-  return (cx - nx) ** 2 + (cy - ny) ** 2 <= r * r;
+  return (cx - nx) * (cx - nx) + (cy - ny) * (cy - ny) <= r * r;
 }
 
 const hitsPipe = (s: Flappy): boolean =>
   s.pipes.some((p) => pipeRects(p).some((r) => circleRect(BIRD_X, s.y, BIRD_R, r)));
+
+/** Jarak pusat burung ke pusat lembaran uang yang masih terambil. */
+const NOTE_REACH = BIRD_R + 2.4;
 
 /** Posisi lembaran uang di celah. */
 export const notePos = (p: Pipe): [number, number] => [p.x + PIPE_W / 2, p.gap];
@@ -182,7 +194,7 @@ export function step(s: Flappy, dt: number): Flappy {
     }
     if (p.note !== null && !p.noteTaken) {
       const [nx, ny] = notePos(p);
-      if (Math.hypot(nx - BIRD_X, ny - s.y) <= BIRD_R + 2.4) {
+      if ((nx - BIRD_X) * (nx - BIRD_X) + (ny - s.y) * (ny - s.y) <= NOTE_REACH * NOTE_REACH) {
         p.noteTaken = true;
         s.notes++;
         s.rate += p.note;
@@ -205,3 +217,43 @@ export function step(s: Flappy, dt: number): Flappy {
 
 /** Skor akhir = nilai tukar tertinggi (rupiah per dolar). */
 export const scoreOf = (s: Flappy): number => Math.round(s.peak);
+
+/* ------------------------------------------------- rekaman & putar ulang */
+
+/** Langkah tetap simulasi (detik) = satu langkah rekaman. */
+export const DT = 1 / 60;
+export const STEP_MS = 1000 / 60;
+/** Ronde terpanjang yang diterima papan peringkat: 30 menit main tanpa jeda (putar ulang < ~150 ms). */
+export const MAX_STEPS = 60 * 60 * 30;
+export const LOG_MAX_CHARS = 250_000;
+/** Input per langkah: [jumlah kepakan kumulatif]. */
+export const LOG_SPEC: LogSpec = { fields: 1, min: [0], max: [MAX_STEPS] };
+
+/** Satu langkah tetap dengan input rekaman. Mengembalikan true kalau burung mati. */
+export function stepLogged(s: Flappy, v: readonly number[]): boolean {
+  if (v[0]! > s.flaps) {
+    s.flaps = v[0]!;
+    flap(s);
+  }
+  step(s, DT);
+  return !s.alive;
+}
+
+/**
+ * Putar ulang satu ronde (data TIDAK tepercaya). Skor kalau burung mati tepat di langkah
+ * terakhir rekaman; null kalau rekaman rusak, terlalu panjang, atau ronde belum/sudah berakhir.
+ */
+export function replay(d: { steps?: unknown; log?: unknown }, seed: number): number | null {
+  const steps = d.steps;
+  if (typeof steps !== "number" || !Number.isInteger(steps) || steps < 1 || steps > MAX_STEPS) return null;
+  const changes = readLog(d.log, LOG_SPEC, steps, LOG_MAX_CHARS);
+  if (!changes) return null;
+  const s = makeFlappy(seed);
+  let v: readonly number[] = [0];
+  let k = 0;
+  for (let i = 0; i < steps; i++) {
+    if (changes[k]?.step === i) v = changes[k++]!.vals;
+    if (stepLogged(s, v)) return i === steps - 1 ? scoreOf(s) : null;
+  }
+  return null;
+}

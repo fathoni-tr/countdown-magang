@@ -341,6 +341,21 @@ export function generatePuzzle(theme: Theme, rng: Rng = Math.random, maxTries = 
   return fb;
 }
 
+/** RNG deterministik (mulberry32) dari string, untuk papan harian: `dailyRng("strands-YYYY-MM-DD")`. */
+export function dailyRng(s: string): Rng {
+  let a = 0;
+  for (const ch of s) a = (Math.imul(a, 31) + ch.charCodeAt(0)) | 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Papan harian (sama untuk semua pemain) untuk tanggal `day` (YYYY-MM-DD). */
+export const dailyPuzzle = (day: string): Puzzle => randomPuzzle(dailyRng(`strands-${day}`));
+
 /** Papan acak dari tema acak. */
 export function randomPuzzle(rng: Rng = Math.random): Puzzle {
   return generatePuzzle(THEMES[Math.floor(rng() * THEMES.length)], rng);

@@ -105,3 +105,30 @@ export function tileForDir(b: Board, n: number, dir: Dir): number {
 export function placed(b: Board): number {
   return b.reduce((k, v, i) => k + (v !== 0 && v === i + 1 ? 1 : 0), 0);
 }
+
+/* ---------- rekaman ronde (papan peringkat) ---------- */
+
+/** Ukuran yang masuk papan peringkat. */
+export const RANKED_SIZE = 4;
+/** Plafon ketukan per ronde. */
+export const MAX_TAPS = 5000;
+
+/**
+ * Putar ulang ketukan (index ubin yang digeser, urut) dari papan acak seed tiket. Sah = semua
+ * ketukan legal dan papan baru urut tepat di ketukan terakhir. Hasil: total ubin berpindah, atau null.
+ */
+export function replayTaps(n: number, taps: unknown, rand: () => number): number | null {
+  if (!Array.isArray(taps) || taps.length < 1 || taps.length > MAX_TAPS) return null;
+  let b = shuffle(n, rand);
+  let moves = 0;
+  for (let k = 0; k < taps.length; k++) {
+    const t = taps[k];
+    if (typeof t !== "number" || !Number.isInteger(t)) return null;
+    const r = slideAt(b, n, t);
+    if (!r) return null;
+    b = r.board;
+    moves += r.moved;
+    if (isSolved(b) !== (k === taps.length - 1)) return null;
+  }
+  return moves;
+}

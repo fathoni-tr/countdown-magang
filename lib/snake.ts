@@ -34,6 +34,75 @@ export const VEC: Record<Dir, Point> = {
 
 export const OPPOSITE: Record<Dir, Dir> = { up: "down", down: "up", left: "right", right: "left" };
 
+/** Urutan arah untuk rekaman ronde (indeks 0..3). */
+export const DIRS: Dir[] = ["up", "down", "left", "right"];
+
+/** Plafon langkah satu ronde yang diterima server (~3,6 jam di kecepatan cepat). */
+export const MAX_TICKS = 150_000;
+
+/** Apel terbanyak yang mungkin: papan terbesar penuh. */
+export const MAX_APPLES = Math.max(...Object.values(SIZES).map((s) => s.w * s.h)) - START_LENGTH;
+
+/** PRNG deterministik (mulberry32): hasil sama persis di browser dan server untuk seed yang sama. */
+export function seededRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Rekaman belokan: satu angka per belokan = (selisih langkah sejak belokan sebelumnya) * 4 + indeks DIRS.
+ * Belokan dicatat pada langkah yang memakainya (bukan saat tombol ditekan), jadi pemutaran ulang
+ * tidak perlu tahu waktu tombol.
+ */
+export function encodeTurn(tickIndex: number, lastTurnTick: number, d: Dir): number {
+  return (tickIndex - lastTurnTick) * 4 + DIRS.indexOf(d);
+}
+
+/**
+ * Putar ulang satu ronde dan kembalikan jumlah apelnya; null kalau rekamannya mustahil
+ * (belokan tidak sah, ronde berakhir lebih awal / belum berakhir, data rusak).
+ */
+export function replay(
+  run: { size?: unknown; wrap?: unknown; ticks?: unknown; turns?: unknown },
+  seed: number,
+): number | null {
+  const { size, wrap, ticks, turns } = run;
+  if (typeof size !== "string" || !Object.hasOwn(SIZES, size) || typeof wrap !== "boolean") return null;
+  if (typeof ticks !== "number" || !Number.isInteger(ticks) || ticks < 1 || ticks > MAX_TICKS) return null;
+  if (!Array.isArray(turns) || turns.length > ticks) return null;
+  const { w, h } = SIZES[size as SizeId];
+  const g = createGame(w, h, wrap);
+  const rnd = seededRandom(seed);
+  let k = 0;
+  let at = -1;
+  const nextAt = () => {
+    const v = turns[k];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 4) return NaN;
+    return at + Math.floor(v / 4);
+  };
+  let due = k < turns.length ? nextAt() : Infinity;
+  if (Number.isNaN(due)) return null;
+  for (let i = 0; i < ticks; i++) {
+    if (g.over) return null;
+    if (i === due) {
+      if (!enqueue(g, DIRS[(turns[k] as number) % 4]!)) return null;
+      at = i;
+      k++;
+      due = k < turns.length ? nextAt() : Infinity;
+      if (Number.isNaN(due)) return null;
+    }
+    tick(g, rnd);
+  }
+  if (k !== turns.length || !g.over) return null;
+  return g.apples;
+}
+
 export type Game = {
   w: number;
   h: number;

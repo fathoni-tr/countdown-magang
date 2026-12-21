@@ -8,16 +8,16 @@
 // komponen ini hanya mengurus level, skor, dan tampilan.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { CELLS, makeKotak, type Kotak } from "@/lib/kotakwarna";
-import { reportScore } from "@/lib/player";
+import { boardSeed, CELLS, makeKotak, type Kotak } from "@/lib/kotakwarna";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "warnabeda-best";
 const NEXT_DELAY = 380;
+/** Level tertinggi yang masih dikirim ke papan peringkat (plafon papan). */
+const MAX_RUN_LEVEL = 200;
 
 type Phase = "start" | "playing" | "over";
-
-const newSeed = () => ((Date.now() ^ Math.random() * 0x7fffffff) >>> 0);
 
 export default function WarnaBeda() {
   const [phase, setPhase] = useState<Phase>("start");
@@ -29,8 +29,13 @@ export default function WarnaBeda() {
   const [revealed, setRevealed] = useState(false);
   const [locked, setLocked] = useState(false);
 
+  const [starting, setStarting] = useState(false);
+
   const bestRef = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Tiket sesi: papan level L = makeKotak(boardSeed(seed, L), L). picks = kotak yang dipilih tiap level.
+  const ticket = useRef<RunTicket | null>(null);
+  const picks = useRef<number[]>([]);
 
   useEffect(() => {
     const b = Math.max(0, Math.floor(Number(store.get(BEST_KEY))) || 0);
@@ -42,9 +47,14 @@ export default function WarnaBeda() {
     };
   }, []);
 
-  const startGame = useCallback(() => {
+  const startGame = useCallback(async () => {
     if (timer.current) clearTimeout(timer.current);
-    setBoard(makeKotak(newSeed(), 1));
+    setStarting(true);
+    const t = await getTicket("warnabeda");
+    setStarting(false);
+    ticket.current = t;
+    picks.current = [];
+    setBoard(makeKotak(boardSeed(t.seed, 1), 1));
     setLevel(1);
     setPicked(null);
     setRevealed(false);
@@ -61,13 +71,15 @@ export default function WarnaBeda() {
       setBest(lv);
       setNewBest(true);
       store.set(BEST_KEY, String(lv));
-      reportScore("warnabeda", lv);
       void fire(false, () => {});
     }
+    const t = ticket.current;
+    if (t && lv <= MAX_RUN_LEVEL) void submitRun(t, { picks: picks.current.slice() });
   }, []);
 
   const pick = (i: number) => {
     if (phase !== "playing" || locked) return;
+    picks.current.push(i);
     setPicked(i);
     if (i !== board.odd) {
       setLocked(true);
@@ -79,7 +91,7 @@ export default function WarnaBeda() {
     const nextLevel = level + 1;
     timer.current = setTimeout(() => {
       setLevel(nextLevel);
-      setBoard(makeKotak(newSeed(), nextLevel));
+      setBoard(makeKotak(boardSeed(ticket.current?.seed ?? 0, nextLevel), nextLevel));
       setPicked(null);
       setLocked(false);
     }, NEXT_DELAY);
@@ -139,6 +151,7 @@ export default function WarnaBeda() {
             <button
               type="button"
               onClick={startGame}
+              disabled={starting}
               className="justify-self-center rounded-full bg-[var(--accent)] px-6 py-2 text-sm font-semibold text-[var(--bg)] transition-opacity hover:opacity-90"
             >
               Mulai
@@ -159,6 +172,7 @@ export default function WarnaBeda() {
           <button
             type="button"
             onClick={startGame}
+              disabled={starting}
             className="mt-1 rounded-full bg-[var(--accent)] px-6 py-2 text-sm font-semibold text-[var(--bg)] transition-opacity hover:opacity-90"
           >
             Main lagi
@@ -181,6 +195,7 @@ export default function WarnaBeda() {
         <button
           type="button"
           onClick={startGame}
+              disabled={starting}
           className="underline underline-offset-4 hover:text-[var(--fg)]"
         >
           Ulang dari level 1

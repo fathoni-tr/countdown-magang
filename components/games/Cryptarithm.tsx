@@ -5,7 +5,7 @@
 // hanya boleh satu angka dan angka 0 tidak boleh di depan.
 //
 // Solusi dihitung oleh lib/cryptarithm.ts; tombol petunjuk membuka satu huruf.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import {
   PUZZLES,
@@ -15,7 +15,7 @@ import {
   type Assignment,
   type Puzzle,
 } from "@/lib/cryptarithm";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const SOLVED_KEY = "cryptarithm-solved";
@@ -39,6 +39,8 @@ export default function Cryptarithm() {
   const [msg, setMsg] = useState("");
   const [shake, setShake] = useState(0);
   const [help, setHelp] = useState(false);
+  // Papan peringkat: satu tiket per soal, diambil di latar saat soal tampil (soal tidak menunggu).
+  const ticket = useRef<Promise<RunTicket> | null>(null);
 
   const shuffle = useCallback(() => {
     const idx = [...PUZZLES.keys()];
@@ -55,6 +57,7 @@ export default function Cryptarithm() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSolved(Number(store.get(SOLVED_KEY)) || 0);
     setOrder(shuffle());
+    ticket.current = getTicket("cryptarithm");
   }, [shuffle]);
 
   const puzzle: Puzzle | null = order ? PUZZLES[order[pi]] : null;
@@ -62,6 +65,7 @@ export default function Cryptarithm() {
   const solution = useMemo(() => (puzzle ? solve(puzzle, 1)[0] : undefined), [puzzle]);
 
   const reset = () => {
+    ticket.current = getTicket("cryptarithm");
     setAssign({});
     setSelected(null);
     setWrong(0);
@@ -125,7 +129,11 @@ export default function Cryptarithm() {
       const s = solved + 1;
       setSolved(s);
       store.set(SOLVED_KEY, String(s));
-      reportScore("cryptarithm", s);
+      // Server memeriksa ulang pemetaannya; tiap soal dihitung sekali per pemain.
+      const t = ticket.current;
+      const data = { puzzle: order![pi], assign };
+      ticket.current = null;
+      if (t) void t.then((tk) => submitRun(tk, data));
       void fire(false, () => {});
       return;
     }
@@ -136,7 +144,7 @@ export default function Cryptarithm() {
       return;
     }
     setMsg(MESSAGE[res]);
-  }, [assign, puzzle, solved, won]);
+  }, [assign, order, pi, puzzle, solved, won]);
 
   const hint = () => {
     if (!puzzle || !solution || won) return;

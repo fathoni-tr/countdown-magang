@@ -15,12 +15,13 @@ export function scoreWord(w: string): number {
   return 0;
 }
 
-const rnd = (n: number) => Math.floor(Math.random() * n);
+type Rand = () => number;
+const int = (rand: Rand, n: number) => Math.floor(rand() * n);
 
-export function shuffled<T>(a: readonly T[]): T[] {
+export function shuffled<T>(a: readonly T[], rand: Rand = Math.random): T[] {
   const out = [...a];
   for (let k = out.length - 1; k > 0; k--) {
-    const r = rnd(k + 1);
+    const r = int(rand, k + 1);
     [out[k], out[r]] = [out[r], out[k]];
   }
   return out;
@@ -50,13 +51,14 @@ export const maxScore = (list: readonly string[]) => list.reduce((s, w) => s + s
 
 export type Round = { tiles: string[]; base: string; words: string[] };
 
-export function makeRound(): Round {
+/** Ronde acak; `rand` = rng(seed tiket) supaya server bisa membuat ulang ronde yang sama. */
+export function makeRound(rand: Rand = Math.random): Round {
   for (let tries = 0; tries < 200; tries++) {
     const pool = ANSWERS[6];
-    const base = pool[rnd(pool.length)];
+    const base = pool[int(rand, pool.length)];
     const words = solutions([...base]);
-    if (words.length >= 6) return { tiles: shuffled([...base]), base, words };
+    if (words.length >= 6) return { tiles: shuffled([...base], rand), base, words };
   }
   const base = "bangsa";
-  return { tiles: shuffled([...base]), base, words: solutions([...base]) };
+  return { tiles: shuffled([...base], rand), base, words: solutions([...base]) };
 }

@@ -1,5 +1,6 @@
 // Connect Four 7x6. Papan = array 42 sel, indeks r * 7 + c, baris 0 = paling
 // atas. 0 = kosong, 1 = pemain, 2 = komputer (atau pemain kedua).
+import { rng } from "./rng";
 
 export const COLS = 7;
 export const ROWS = 6;
@@ -11,6 +12,16 @@ export type C4Level = "mudah" | "sedang" | "sulit";
 export const DEPTH: Record<C4Level, number> = { mudah: 2, sedang: 5, sulit: 8 };
 /** Kolom tengah dulu: alpha-beta memangkas jauh lebih banyak. */
 export const ORDER = [3, 2, 4, 1, 5, 0, 6];
+
+/** Jeda sebelum komputer menjatuhkan keping (ms); juga batas "terlalu cepat" di verifier. */
+export const AI_DELAY = 380;
+
+/**
+ * Acak langkah komputer ke-`ply` (0 = langkah pertama permainan) dari seed tiket. Tiap langkah
+ * punya PRNG sendiri, jadi Batalkan lalu main ulang posisi yang sama memberi jawaban komputer yang
+ * sama, dan server bisa memutar ulang langkah komputer dari daftar langkah akhir saja.
+ */
+export const cpuRand = (seed: number, ply: number) => rng((seed ^ Math.imul(ply + 1, 0x9e3779b1)) >>> 0);
 
 export const emptyBoard = (): Board => Array<Cell>(COLS * ROWS).fill(0);
 export const opp = (p: Player): Player => (p === 1 ? 2 : 1);
@@ -48,8 +59,24 @@ export const WINDOWS: number[][] = (() => {
       }
   return out;
 })();
-/** WINDOWS diratakan: lebih cepat dibaca di evaluate (jalan ratusan ribu kali). */
-const FLAT = Int8Array.from(WINDOWS.flat());
+/** Untuk tiap sel: indeks jendela yang memuatnya (rata, dengan offset per sel). */
+const CELL_WIN_AT = new Int16Array(COLS * ROWS + 1);
+const CELL_WIN = (() => {
+  const out: number[] = [];
+  for (let i = 0; i < COLS * ROWS; i++) {
+    CELL_WIN_AT[i] = out.length;
+    WINDOWS.forEach((w, k) => w.includes(i) && out.push(k));
+  }
+  CELL_WIN_AT[COLS * ROWS] = out.length;
+  return Int16Array.from(out);
+})();
+/** Nilai satu jendela dari sudut pandang pemain 1 (pemain 2 = negatifnya): F[isi1 * 5 + isi2]. */
+const F = (() => {
+  const g = (n: number) => (n === 3 ? 5 : n === 2 ? 2 : 0);
+  const t = new Int8Array(25);
+  for (let a = 0; a <= 4; a++) for (let z = 0; z <= 4; z++) t[a * 5 + z] = a && z ? 0 : g(a) - g(z);
+  return t;
+})();
 
 /** Deret empat yang menang (bisa lebih dari empat sel kalau deret lima dsb.), atau null. */
 export function winCells(b: Board): { player: Player; cells: number[] } | null {
@@ -84,38 +111,60 @@ function winsAt(b: Board, row: number, c: number): boolean {
   return false;
 }
 
-/** Nilai statis dari sudut pandang p: jendela berisi 3/2 keping sendiri + kosong, plus kolom tengah. */
-function evaluate(b: Board, p: Player): number {
-  const q = opp(p);
-  let score = 0;
-  for (let r = 0; r < ROWS; r++) {
-    const v = b[r * COLS + 3];
-    if (v === p) score += 3;
-    else if (v === q) score -= 3;
+/**
+ * Keadaan pencarian. Nilai statis (jendela berisi 3/2 keping sendiri tanpa keping lawan, plus
+ * kolom tengah) dijaga bertahap: tiap keping hanya mengubah jendela yang memuatnya, jadi nilai
+ * daun tidak perlu menghitung ulang 69 jendela. Server memutar ulang langkah komputer level sulit
+ * dengan fungsi ini, jadi kecepatannya penting (lihat lib/runs/games/connectfour.ts).
+ */
+type Search = { c1: Int8Array; c2: Int8Array; score: number; heights: number[] };
+
+/** Taruh keping p di sel i; true kalau membentuk empat. */
+function put(st: Search, i: number, p: Player): boolean {
+  const { c1, c2 } = st;
+  const own = p === 1 ? c1 : c2;
+  let win = false;
+  let d = i % COLS === 3 ? (p === 1 ? 3 : -3) : 0;
+  for (let k = CELL_WIN_AT[i]; k < CELL_WIN_AT[i + 1]; k++) {
+    const w = CELL_WIN[k];
+    const before = F[c1[w] * 5 + c2[w]];
+    if (++own[w] === 4) win = true;
+    d += F[c1[w] * 5 + c2[w]] - before;
   }
-  for (let k = 0; k < FLAT.length; k += 4) {
-    let mine = 0;
-    let theirs = 0;
-    for (let j = k; j < k + 4; j++) {
-      const v = b[FLAT[j]];
-      if (v === p) mine++;
-      else if (v === q) theirs++;
-    }
-    if (mine && theirs) continue;
-    if (mine === 3) score += 5;
-    else if (mine === 2) score += 2;
-    else if (theirs === 3) score -= 5;
-    else if (theirs === 2) score -= 2;
+  st.score += d;
+  return win;
+}
+
+function take(st: Search, i: number, p: Player) {
+  const { c1, c2 } = st;
+  const own = p === 1 ? c1 : c2;
+  let d = i % COLS === 3 ? (p === 1 ? 3 : -3) : 0;
+  for (let k = CELL_WIN_AT[i]; k < CELL_WIN_AT[i + 1]; k++) {
+    const w = CELL_WIN[k];
+    const before = F[c1[w] * 5 + c2[w]];
+    own[w]--;
+    d += before - F[c1[w] * 5 + c2[w]];
   }
-  return score;
+  st.score -= d;
+}
+
+function searchState(b: Board): Search {
+  const st: Search = {
+    c1: new Int8Array(WINDOWS.length),
+    c2: new Int8Array(WINDOWS.length),
+    score: 0,
+    heights: Array.from({ length: COLS }, (_, c) => landingRow(b, c)),
+  };
+  b.forEach((v, i) => v && put(st, i, v));
+  return st;
 }
 
 const WIN = 100000;
 
-/** Negamax + alpha-beta, papan dimutasi lalu dikembalikan (lebih cepat dari salin). */
-function negamax(b: Board, heights: number[], p: Player, depth: number, alpha: number, beta: number, ply: number, stats: { nodes: number }): number {
-  stats.nodes++;
-  if (depth === 0) return evaluate(b, p);
+/** Negamax + alpha-beta di atas keadaan yang dimutasi lalu dikembalikan. */
+function negamax(st: Search, p: Player, depth: number, alpha: number, beta: number, ply: number): number {
+  if (depth === 0) return p === 1 ? st.score : -st.score;
+  const heights = st.heights;
   let any = false;
   let best = -Infinity;
   for (const c of ORDER) {
@@ -123,10 +172,10 @@ function negamax(b: Board, heights: number[], p: Player, depth: number, alpha: n
     if (row < 0) continue;
     any = true;
     const i = row * COLS + c;
-    b[i] = p;
+    const won = put(st, i, p);
     heights[c]--;
-    const v = winsAt(b, row, c) ? WIN - ply : -negamax(b, heights, opp(p), depth - 1, -beta, -alpha, ply + 1, stats);
-    b[i] = 0;
+    const v = won ? WIN - ply : -negamax(st, opp(p), depth - 1, -beta, -alpha, ply + 1);
+    take(st, i, p);
     heights[c]++;
     if (v > best) best = v;
     if (best > alpha) alpha = best;
@@ -134,8 +183,6 @@ function negamax(b: Board, heights: number[], p: Player, depth: number, alpha: n
   }
   return any ? best : 0; // papan penuh = seri
 }
-
-const heightsOf = (b: Board) => Array.from({ length: COLS }, (_, c) => landingRow(b, c));
 
 /** Kolom yang langsung menang untuk p. */
 export function immediateWins(b: Board, p: Player): number[] {
@@ -168,9 +215,8 @@ export function* searchMove(b: Board, p: Player, level: C4Level, rand: () => num
   const safe = legal.filter((c) => immediateWins(drop(b, c, p).board, opp(p)).length === 0);
   if (level === "mudah" && safe.length && rand() < 0.4) return safe[Math.floor(rand() * safe.length)];
 
-  const work = b.slice();
-  const heights = heightsOf(work);
-  const stats = { nodes: 0 };
+  const st = searchState(b);
+  const heights = st.heights;
   const depth = DEPTH[level];
   // Jendela akar: nilai < best - 1 cukup diketahui "lebih buruk", jadi
   // langkah yang setara dengan terbaik tetap bernilai pasti (untuk acak seri).
@@ -179,11 +225,11 @@ export function* searchMove(b: Board, p: Player, level: C4Level, rand: () => num
   for (const c of legal) {
     const row = heights[c];
     const i = row * COLS + c;
-    work[i] = p;
+    put(st, i, p);
     heights[c]--;
     const alpha = best === -Infinity ? -Infinity : best - 1;
-    const score = -negamax(work, heights, opp(p), depth - 1, -Infinity, -alpha, 1, stats);
-    work[i] = 0;
+    const score = -negamax(st, opp(p), depth - 1, -Infinity, -alpha, 1);
+    take(st, i, p);
     heights[c]++;
     if (score > best) {
       best = score;

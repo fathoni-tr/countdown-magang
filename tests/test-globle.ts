@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { Topology } from "topojson-specification";
 import { COUNTRIES } from "../lib/geo/countries";
 import { borderDistanceKm, buildWorld, heatColor, playable, searchCountries } from "../lib/geo/map";
-import { GLOBLE_MIN_AREA, addGuess, kmLabel } from "../lib/globle";
+import { GLOBLE_MIN_AREA, GLOBLE_POOL, addGuess, globleAnswer, kmLabel } from "../lib/globle";
 
 const topo = JSON.parse(readFileSync("node_modules/world-atlas/countries-50m.json", "utf8")) as Topology;
 const world = buildWorld(topo);
@@ -62,4 +62,7 @@ assert.ok(searchCountries("ind", 6, new Set(["ID"])).every((c) => c.code !== "ID
 assert.equal(searchCountries("").length, 0);
 
 assert.ok(playable(world, GLOBLE_MIN_AREA).length > 160);
+// Kumpulan soal tanpa peta (dipakai server) = kumpulan dari peta.
+assert.deepEqual(GLOBLE_POOL.map((c) => c.code), playable(world, GLOBLE_MIN_AREA).map((c) => c.code));
+assert.equal(globleAnswer(99), globleAnswer(99));
 console.log("semua tes Globle lulus");

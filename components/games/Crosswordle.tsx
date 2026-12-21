@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import {
-  LINES, MAX_GUESSES, N, allSolved, applyGuess, generateSquare, isRow, isWord, lineCells, lineDone,
-  startHints, type Guess, type Solved, type Square,
+  LINES, MAX_GUESSES, N, allSolved, applyGuess, isRow, isWord, lineCells, lineDone, makeRound,
+  type Guess, type Solved, type Square,
 } from "@/lib/crosswordle";
 import type { Mark } from "@/lib/games";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const WINS_KEY = "crosswordle-wins";
@@ -20,9 +21,10 @@ const MARK_CLASS: Record<Mark, string> = {
 
 const KEY_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 
-type Round = { sq: Square; solved: Solved; guesses: Guess[] };
+type Round = { ticket: RunTicket; sq: Square; solved: Solved; guesses: Guess[] };
 
-const fresh = (): Round => ({ sq: generateSquare(), solved: startHints(), guesses: [] });
+// Kotak & petunjuk awal dari seed tiket supaya server bisa membuat ulang rondenya.
+const fresh = (ticket: RunTicket): Round => ({ ticket, ...makeRound(rng(ticket.seed)), guesses: [] });
 
 export default function Crosswordle() {
   // Dibuat setelah mount supaya hasil acak tidak beda antara server dan klien.
@@ -31,25 +33,31 @@ export default function Crosswordle() {
   const [cur, setCur] = useState("");
   const [msg, setMsg] = useState("");
   const [wins, setWins] = useState(0);
+  const req = useRef(0);
+
+  // Ronde baru menunggu tiket (biasanya sekejap); sementara itu papan lama tetap tampil.
+  const again = useCallback(() => {
+    const id = ++req.current;
+    void getTicket("crosswordle").then((t) => {
+      if (id !== req.current) return;
+      setRound(fresh(t));
+      setLine(0);
+      setCur("");
+      setMsg("");
+    });
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => {
-      setRound(fresh());
+      again();
       setWins(Number(store.get(WINS_KEY)) || 0);
     }, 0);
     return () => clearTimeout(t);
-  }, []);
+  }, [again]);
 
   const won = !!round && allSolved(round.solved);
   const lost = !!round && !won && round.guesses.length >= MAX_GUESSES;
   const done = won || lost || !round;
-
-  const again = () => {
-    setRound(fresh());
-    setLine(0);
-    setCur("");
-    setMsg("");
-  };
 
   // Pilih garis: kalau sudah selesai, tidak bisa dipilih.
   const pick = useCallback(
@@ -74,7 +82,8 @@ export default function Crosswordle() {
     if (cur.length < N) return setMsg("Kurang huruf");
     if (!isWord(cur)) return setMsg("Tidak ada di daftar kata");
     const res = applyGuess(round.sq, round.solved, line, cur);
-    setRound({ ...round, solved: res.solved, guesses: [...round.guesses, res.guess] });
+    const guesses = [...round.guesses, res.guess];
+    setRound({ ...round, solved: res.solved, guesses });
     setCur("");
     setMsg("");
     if (allSolved(res.solved)) {
@@ -82,7 +91,8 @@ export default function Crosswordle() {
       const w = wins + 1;
       setWins(w);
       store.set(WINS_KEY, String(w));
-      reportScore("crosswordle", w, round.guesses.length + 1);
+      // Server memutar ulang tebakan; skor = menang, seri = jumlah tebakan.
+      void submitRun(round.ticket, { guesses: guesses.map((g) => [g.line, g.word]) });
     }
   }, [cur, done, line, round, wins]);
 

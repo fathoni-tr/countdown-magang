@@ -42,6 +42,7 @@ export default function ChatBubbles() {
   // sendiri kalau fungsi Vercel kehabisan durasi -- TAPI berhenti total kalau
   // server menolak (503 saat plafon stream penuh). Untuk kasus itu disambung
   // ulang manual, sengaja lambat (30 detik) supaya tidak ikut membanjiri.
+  // Tab disembunyikan -> stream ditutup (tidak menahan slot & durasi fungsi), dibuka lagi saat terlihat.
   useEffect(() => {
     let es: EventSource | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -75,19 +76,27 @@ export default function ChatBubbles() {
     };
 
     const connect = () => {
-      if (dead) return;
+      if (dead || es || document.visibilityState === "hidden") return;
       es = new EventSource("/api/chat");
       es.onmessage = onMessage;
       es.onerror = () => {
         if (es?.readyState !== EventSource.CLOSED) return; // masih mencoba sendiri
         es.close();
+        es = null;
         retry = setTimeout(connect, 30_000);
       };
     };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") return connect();
+      es?.close();
+      es = null;
+    };
     connect();
+    document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
       dead = true;
+      document.removeEventListener("visibilitychange", onVisibility);
       es?.close();
       clearTimeout(retry);
       timers.forEach(clearTimeout);

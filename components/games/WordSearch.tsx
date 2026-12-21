@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
-import { LEVELS, SIZE, lineCells, makeBoard, matchWord, type Board, type Difficulty } from "@/lib/wordsearch";
+import { HINT_PENALTY, LEVELS, SIZE, lineCells, makeBoard, matchWord, type Board, type Difficulty } from "@/lib/wordsearch";
 
 const LEVEL_KEY = "wordsearch-level";
 const wonKey = (d: Difficulty) => `wordsearch-won-${d}`;
 const ORDER: Difficulty[] = ["mudah", "normal", "sulit"];
-const HINT_PENALTY = 15;
 // Warna sorotan kata yang ketemu (semi-transparan, terbaca di tema terang & gelap).
 const COLORS = ["#f87171", "#fbbf24", "#34d399", "#60a5fa", "#a78bfa", "#f472b6", "#2dd4bf", "#fb923c", "#a3e635", "#818cf8"];
 
@@ -54,15 +54,20 @@ export default function WordSearch() {
   const startedAt = useRef(0);
   const dragFrom = useRef<number | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  // Papan dibuat dari seed tiket papan peringkat; jam mulai baru berjalan setelah tiket datang
+  // karena server mengukur waktu sejak tiket dibuat.
+  const ticket = useRef<RunTicket | null>(null);
+  const gen = useRef(0);
 
   const total = board?.words.length ?? 0;
   const done = total > 0 && found.length === total;
 
-  const start = useCallback((d: Difficulty) => {
+  const start = useCallback(async (d: Difficulty) => {
+    const my = ++gen.current;
     store.set(LEVEL_KEY, d);
     setLevel(d);
     setWins(ORDER.reduce((s, l) => s + (Number(store.get(wonKey(l))) || 0), 0));
-    setBoard(makeBoard(d));
+    setBoard(null);
     setFound([]);
     setSel([]);
     setAnchor(null);
@@ -70,14 +75,19 @@ export default function WordSearch() {
     setPenalty(0);
     setElapsed(0);
     setMsg("");
+    const t = await getTicket("wordsearch");
+    // Game/tingkat baru dipilih lagi sebelum tiket datang: buang yang lama.
+    if (my !== gen.current) return;
+    ticket.current = t;
+    setBoard(makeBoard(d, rng(t.seed)));
     startedAt.current = Date.now();
   }, []);
 
   useEffect(() => {
     const saved = store.get(LEVEL_KEY) as Difficulty | null;
-    // Papan dibuat di klien (Math.random + localStorage), bukan saat render server.
+    // Papan dibuat di klien (tiket + localStorage), bukan saat render server.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    start(saved && ORDER.includes(saved) ? saved : "normal");
+    void start(saved && ORDER.includes(saved) ? saved : "normal");
   }, [start]);
 
   // Timer berjalan sampai semua kata ketemu.
@@ -103,8 +113,12 @@ export default function WordSearch() {
     store.set(wonKey(level), String(w));
     const sum = ORDER.reduce((s, l) => s + (Number(store.get(wonKey(l))) || 0), 0);
     setWins(sum);
-    // best = waktu tercepat (detik, termasuk penalti petunjuk), hanya tingkat Sulit.
-    reportScore("wordsearch", sum, level === "sulit" ? secs + penalty : undefined);
+    // Server menghitung ulang semuanya; best (Sulit) = detik menurut jam server + penalti petunjuk.
+    if (ticket.current) {
+      const finds = next.map((f) => [f.cells[0], f.cells[f.cells.length - 1]]);
+      void submitRun(ticket.current, { level, finds, hints: penalty / HINT_PENALTY, secs });
+      ticket.current = null;
+    }
     setMsg(`Selesai dalam ${fmt(secs + penalty)}!`);
     void fire(false, () => {});
   };

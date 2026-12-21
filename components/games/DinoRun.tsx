@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { reportScore } from "@/lib/player";
+import { InputLog } from "@/lib/inputlog";
+import { NextTicket } from "@/lib/nextticket";
+import { submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 import {
   CACTUS_LARGE,
@@ -10,17 +12,17 @@ import {
   DINO_STAND,
   DINO_X,
   GROUND_Y,
+  LOG_SPEC,
   PTERO_DOWN,
   PTERO_UP,
   PX,
   WORLD_H,
   createWorld,
   dinoSprite,
-  pressJump,
   pteroFrame,
   scoreOf,
   spriteH,
-  step,
+  stepLogged,
   type Input,
   type Sprite,
   type World,
@@ -34,6 +36,9 @@ const NIGHT_EVERY = 700;
 const NIGHT_FRAMES = 720;
 
 type Phase = "ready" | "running" | "paused" | "over";
+
+/** Tiket papan peringkat diambil lebih awal supaya ronde bisa langsung mulai dari seed server. */
+const tickets = new NextTicket("dinorun");
 
 /* ----------------------------------------------------------- huruf piksel */
 
@@ -257,6 +262,7 @@ export default function DinoRun() {
   const [best, setBest] = useState(0);
   const [last, setLast] = useState(0);
   const [nightUi, setNightUi] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const phaseRef = useRef<Phase>("ready");
@@ -264,6 +270,13 @@ export default function DinoRun() {
   const widthRef = useRef(600);
   const worldRef = useRef<World>(createWorld(600, 1));
   const input = useRef<Input>({ jumpHeld: false, downHeld: false });
+  /** Jumlah tekan lompat kumulatif ronde ini (masuk rekaman; stepLogged menekan saat naik). */
+  const presses = useRef(0);
+  // Rekaman ronde untuk papan peringkat: tiket, input per bingkai, dan jumlah bingkai.
+  const ticketRef = useRef<RunTicket | null>(null);
+  const logRef = useRef(new InputLog(LOG_SPEC.fields, LOG_SPEC.init));
+  const stepsRef = useRef(0);
+  const starting = useRef(false);
   const overAt = useRef(0);
   const fxRef = useRef<Fx>({ clouds: [], stars: [], night: 0, nightLeft: 0, flash: 0, flashScore: 0, lastScore: 0 });
 
@@ -272,6 +285,7 @@ export default function DinoRun() {
     bestRef.current = b;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBest(b);
+    tickets.warm();
   }, []);
 
   const setP = useCallback((p: Phase) => {
@@ -280,16 +294,28 @@ export default function DinoRun() {
   }, []);
 
   const start = useCallback(() => {
-    worldRef.current = createWorld(widthRef.current, Date.now());
-    const fx = fxRef.current;
-    fx.night = 0;
-    fx.nightLeft = 0;
-    fx.flash = 0;
-    fx.lastScore = 0;
-    setNightUi(false);
-    phaseRef.current = "running";
-    setPhase("running");
-    pressJump(worldRef.current);
+    if (starting.current) return;
+    starting.current = true;
+    setLoading(true);
+    // Biasanya tiket sudah siap (diambil lebih awal); kalau belum, tunggu sebentar.
+    void tickets.take().then((t) => {
+      starting.current = false;
+      setLoading(false);
+      ticketRef.current = t;
+      worldRef.current = createWorld(widthRef.current, t.seed);
+      logRef.current = new InputLog(LOG_SPEC.fields, LOG_SPEC.init);
+      stepsRef.current = 0;
+      // Tekan pertama yang memulai ronde langsung jadi lompatan.
+      presses.current = 1;
+      const fx = fxRef.current;
+      fx.night = 0;
+      fx.nightLeft = 0;
+      fx.flash = 0;
+      fx.lastScore = 0;
+      setNightUi(false);
+      phaseRef.current = "running";
+      setPhase("running");
+    });
   }, []);
 
   /** Tombol lompat / ketuk: mulai, lanjut, lompat, atau ulang. */
@@ -297,7 +323,7 @@ export default function DinoRun() {
     const ph = phaseRef.current;
     input.current.jumpHeld = true;
     if (ph === "ready") start();
-    else if (ph === "running") pressJump(worldRef.current);
+    else if (ph === "running") presses.current++;
     else if (ph === "paused") {
       phaseRef.current = "running";
       setPhase("running");
@@ -327,7 +353,9 @@ export default function DinoRun() {
         setBest(score);
         store.set(BEST_KEY, String(score));
       }
-      reportScore("dinorun", score);
+      const t = ticketRef.current;
+      ticketRef.current = null;
+      if (t && score > 0) void submitRun(t, { steps: stepsRef.current, log: logRef.current.toString() });
       if (typeof navigator !== "undefined" && "vibrate" in navigator) navigator.vibrate?.(40);
       phaseRef.current = "over";
       setPhase("over");
@@ -354,7 +382,14 @@ export default function DinoRun() {
         acc += elapsed / (1000 / 60);
         while (acc >= 1 && phaseRef.current === "running") {
           acc -= 1;
-          if (step(w, 1, input.current)) {
+          const v = [
+            input.current.jumpHeld ? 1 : 0,
+            input.current.downHeld ? 1 : 0,
+            presses.current,
+            widthRef.current === 600 ? 1 : 0,
+          ];
+          logRef.current.push(stepsRef.current++, v);
+          if (stepLogged(w, v)) {
             crash(w);
             break;
           }
@@ -390,10 +425,8 @@ export default function DinoRun() {
       if (!cw) return;
       // Dunia lebih sempit di layar kecil supaya dino tidak terlalu mungil.
       const nextW = cw < 440 ? 420 : 600;
-      if (nextW !== widthRef.current) {
-        widthRef.current = nextW;
-        w.width = nextW;
-      }
+      // Lebar dunia ikut rekaman: stepLogged memakainya mulai bingkai berikutnya.
+      if (nextW !== widthRef.current) widthRef.current = nextW;
       const dpr = window.devicePixelRatio || 1;
       const pw = Math.round(cw * dpr);
       const ph = Math.round((cw * WORLD_H) / widthRef.current * dpr);
@@ -519,8 +552,14 @@ export default function DinoRun() {
 
         {phase === "ready" && (
           <p className="pointer-events-none absolute inset-x-0 top-[30%] text-center text-xs text-[var(--dim)]">
-            <span className="hidden sm:inline">Tekan Spasi untuk mulai</span>
-            <span className="sm:hidden">Ketuk untuk mulai</span>
+            {loading ? (
+              "Menyiapkan…"
+            ) : (
+              <>
+                <span className="hidden sm:inline">Tekan Spasi untuk mulai</span>
+                <span className="sm:hidden">Ketuk untuk mulai</span>
+              </>
+            )}
           </p>
         )}
 

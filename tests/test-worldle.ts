@@ -14,7 +14,7 @@ import {
   playable,
   proximity,
 } from "../lib/geo/map";
-import { WORLDLE_MIN_AREA, MAX_GUESSES, rowFor } from "../lib/worldle";
+import { WORLDLE_MIN_AREA, WORLDLE_POOL, MAX_GUESSES, rowFor, worldleAnswer } from "../lib/worldle";
 
 const topo = JSON.parse(readFileSync("node_modules/world-atlas/countries-50m.json", "utf8")) as Topology;
 const world = buildWorld(topo);
@@ -56,6 +56,10 @@ assert.equal(MAX_GUESSES, 6);
 // Semua negara soal punya siluet yang layak.
 const pool = playable(world, WORLDLE_MIN_AREA);
 assert.ok(pool.length > 150, `pool ${pool.length}`);
+// Kumpulan soal tanpa peta (dipakai server untuk membuat ulang jawaban) = kumpulan dari peta.
+assert.deepEqual(WORLDLE_POOL.map((c) => c.code), pool.map((c) => c.code));
+assert.equal(worldleAnswer(123), worldleAnswer(123));
+assert.ok(world.shapes.has(worldleAnswer(456)));
 for (const c of pool) {
   const s = mainShape(world.shapes.get(c.code)!);
   const km2 = geoArea(s) * 6371 ** 2;

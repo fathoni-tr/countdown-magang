@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import {
   DEPTH_FACTS,
   dailyRound,
+  dayIndex,
   depthOf,
   MAX_DEPTH,
   MAX_DIVE,
@@ -17,7 +18,8 @@ import {
   ZONES,
   type Prompt,
 } from "@/lib/krillion";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "krillion-best";
@@ -182,6 +184,10 @@ export default function Krillion() {
   const busyRef = useRef(false);
   // Set tetap (tidak pernah diganti) -> aman dipakai di cleanup efek.
   const timers = useRef(new Set<number>());
+  // Tiket ronde ini + hari soal harian; di akhir ronde server menilai ulang jawaban dari hitungan store.
+  const ticket = useRef<RunTicket | null>(null);
+  const day = useRef(0);
+  const gen = useRef(0);
 
   const later = (fn: () => void, wait: number) => {
     const id = window.setTimeout(() => {
@@ -191,9 +197,17 @@ export default function Krillion() {
     timers.current.add(id);
   };
 
-  const start = useCallback((isDaily: boolean) => {
+  const start = useCallback(async (isDaily: boolean) => {
     clearAll(timers.current);
-    setRound(isDaily ? dailyRound() : pickRound());
+    const g = ++gen.current;
+    ticket.current = null;
+    setRound(null);
+    // Ronde latihan dibuat dari seed server supaya bisa diperiksa ulang (offline: seed lokal, tidak dikirim).
+    const t = await getTicket("krillion");
+    if (g !== gen.current) return;
+    ticket.current = t;
+    day.current = dayIndex();
+    setRound(isDaily ? dailyRound(day.current) : pickRound(rng(t.seed)));
     setDaily(isDaily);
     setIdx(0);
     setResults([]);
@@ -210,9 +224,9 @@ export default function Krillion() {
 
   useEffect(() => {
     const t = timers.current;
-    start(true);
-    // Sinkronkan rekor lokal ke papan peringkat (server memakai nilai tertinggi).
-    reportScore("krillion", Number(store.get(BEST_KEY)) || 0);
+    // Ronde pertama dibuat setelah mount (acak & tanggal tidak boleh terjadi saat render/hidrasi).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void start(true);
     return () => clearAll(t);
   }, [start]);
 
@@ -226,11 +240,6 @@ export default function Krillion() {
   }, [ready]);
 
   useEffect(() => {
-    if (!round) return;
-    fetch(`/api/krillion?warm=${round.map((p) => p.id).join(",")}`, { cache: "no-store" }).catch(() => {});
-  }, [round]);
-
-  useEffect(() => {
     if (phase === "input") inputRef.current?.focus({ preventScroll: true });
   }, [phase, idx]);
 
@@ -238,6 +247,7 @@ export default function Krillion() {
   useEffect(() => {
     if (!ready || phase !== "input") return;
     let end = Date.now() + ANSWER_SECONDS * 1000;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLeft(ANSWER_SECONDS);
     const id = window.setInterval(() => {
       if (busyRef.current) {
@@ -325,9 +335,10 @@ export default function Krillion() {
       setBest(sum);
       setNewBest(true);
     }
-    // Selalu kirim rekor terbaik (server hanya menyimpan yang lebih tinggi), supaya rekor lokal
-    // yang dulu gagal terkirim ikut tersinkron.
-    reportScore("krillion", Math.max(sum, prev));
+    // Kirim jawaban (bukan poin): server menilai ulang tiap jawaban dari hitungan di store.
+    const answers = list.map((r) => (r.skipped ? "" : r.key));
+    if (ticket.current) void submitRun(ticket.current, daily ? { daily, day: day.current, answers } : { daily, answers });
+    ticket.current = null;
     setTops(Object.fromEntries(list.map((r) => [r.prompt.id, null])));
     for (const r of list) {
       const id = r.prompt.id;
@@ -637,7 +648,7 @@ export default function Krillion() {
               })}
             </ol>
             <button
-              onClick={() => start(false)}
+              onClick={() => void start(false)}
               autoFocus
               className="mt-2.5 w-full rounded-lg bg-white/15 py-1.5 font-display text-sm tracking-[0.15em] text-white transition-colors hover:bg-white/25"
             >

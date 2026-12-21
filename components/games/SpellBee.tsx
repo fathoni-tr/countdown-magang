@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import { makeHive, type Hive } from "@/lib/spellbee";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "spellbee-best";
@@ -33,23 +34,55 @@ export default function SpellBee() {
   const [open, setOpen] = useState(false);
   const [help, setHelp] = useState(false);
   const [outer, setOuter] = useState<string[]>([]);
+  // Tiket sarang ini + kata yang sudah dikirim; papan peringkat menyimpan jumlah kata tertinggi per sarang.
+  const ticket = useRef<RunTicket | null>(null);
+  const foundRef = useRef<string[]>([]);
+  const sent = useRef(0);
+  const gen = useRef(0);
 
-  const start = useCallback(() => {
-    const h = makeHive();
-    setHive(h);
-    setOuter(h.letters.filter((l) => l !== h.center));
+  // Kirim kata sarang ini bila bertambah sejak kiriman terakhir (ganti sarang, semua ketemu, tab ditinggal).
+  const flush = useCallback(() => {
+    const t = ticket.current;
+    const words = foundRef.current;
+    if (!t || words.length <= sent.current) return;
+    sent.current = words.length;
+    void submitRun(t, { words });
+  }, []);
+
+  const start = useCallback(async () => {
+    flush();
+    const g = ++gen.current;
+    ticket.current = null;
+    foundRef.current = [];
+    sent.current = 0;
+    setHive(null);
     setFound([]);
     setCur("");
     setMsg("");
     setOpen(false);
-  }, []);
+    // Sarang dibuat dari seed server supaya bisa diperiksa ulang (offline: seed lokal, tidak dikirim).
+    const t = await getTicket("spellbee");
+    if (g !== gen.current) return;
+    const h = makeHive(rng(t.seed));
+    ticket.current = t;
+    setHive(h);
+    setOuter(h.letters.filter((l) => l !== h.center));
+  }, [flush]);
 
   useEffect(() => {
     // Baca localStorage & acak sarang setelah mount agar tidak beda dengan render server.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBest(Number(store.get(BEST_KEY)) || 0);
-    start();
-  }, [start]);
+    void start();
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      flush();
+    };
+  }, [flush, start]);
 
   const submit = useCallback(() => {
     if (!hive) return;
@@ -61,14 +94,17 @@ export default function SpellBee() {
     if (!hive.words.includes(w)) return setMsg("Tidak ada di daftar kata");
     const next = [...found, w];
     setFound(next);
+    foundRef.current = next;
     setMsg("Bagus!");
     if (next.length > best) {
       setBest(next.length);
       store.set(BEST_KEY, String(next.length));
-      reportScore("spellbee", next.length);
     }
-    if (next.length === hive.words.length) void fire(false, () => {});
-  }, [best, cur, found, hive]);
+    if (next.length === hive.words.length) {
+      flush();
+      void fire(false, () => {});
+    }
+  }, [best, cur, flush, found, hive]);
 
   const type = useCallback(
     (ch: string) => {
@@ -129,7 +165,7 @@ export default function SpellBee() {
           </div>
         </div>
         <div className="flex gap-1.5">
-          <IconBtn label="Sarang baru" onClick={start}>
+          <IconBtn label="Sarang baru" onClick={() => void start()}>
             <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5" />
           </IconBtn>
           <IconBtn label="Cara main" onClick={() => setHelp((h) => !h)} pressed={help}>

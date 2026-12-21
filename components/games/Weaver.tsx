@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 import { checkStep, makePair, shortestPath, weaverGraph, type Pair } from "@/lib/weaver";
 
@@ -32,8 +33,17 @@ export default function Weaver() {
   const [gaveUp, setGaveUp] = useState<string[] | null>(null);
   const [help, setHelp] = useState(false);
 
-  const start = useCallback(() => {
-    const p = makePair();
+  // Tiket soal ini: soal dibuat dari seed server, tangga dikirim saat menang.
+  const ticket = useRef<RunTicket | null>(null);
+  const gen = useRef(0);
+
+  const start = useCallback(async () => {
+    const g = ++gen.current;
+    setPair(null);
+    const t = await getTicket("weaver");
+    if (g !== gen.current) return;
+    const p = makePair(weaverGraph(), rng(t.seed));
+    ticket.current = t;
     setPair(p);
     setLadder([p.start]);
     setCur("");
@@ -45,7 +55,7 @@ export default function Weaver() {
     // Baca localStorage & acak soal setelah mount agar tidak beda dengan render server.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setWins(Number(store.get(WINS_KEY)) || 0);
-    start();
+    void start();
   }, [start]);
 
   const won = !!pair && ladder[ladder.length - 1] === pair.target;
@@ -64,7 +74,8 @@ export default function Weaver() {
       const w = wins + 1;
       setWins(w);
       store.set(WINS_KEY, String(w));
-      reportScore("weaver", w, ladder.length);
+      if (ticket.current) void submitRun(ticket.current, { steps: [...ladder.slice(1), cur] });
+      ticket.current = null;
     }
   }, [cur, done, ladder, pair, wins]);
 
@@ -131,7 +142,7 @@ export default function Weaver() {
         <IconBtn label="Menyerah" onClick={giveUp} disabled={done}>
           <path d="M5 21V4M5 4h11l-2 4 2 4H5" />
         </IconBtn>
-        <IconBtn label="Ganti soal" onClick={start}>
+        <IconBtn label="Ganti soal" onClick={() => void start()}>
           <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5" />
         </IconBtn>
       </div>
@@ -173,7 +184,7 @@ export default function Weaver() {
                 ? "Sempurna! Sesuai optimal. "
                 : `Selesai dalam ${steps} langkah (optimal ${pair.par}). `
               : "Menyerah. Garis putus-putus = jalur terpendek. "}
-            <button onClick={start} className="underline underline-offset-4 hover:text-[var(--fg)]">
+            <button onClick={() => void start()} className="underline underline-offset-4 hover:text-[var(--fg)]">
               Main lagi
             </button>
           </>

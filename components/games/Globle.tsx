@@ -5,9 +5,10 @@ import { geoDistance, geoOrthographic, geoPath } from "d3-geo";
 import CountryInput from "./CountryInput";
 import { fire } from "@/lib/confetti";
 import { byCode, type Country } from "@/lib/geo/countries";
-import { heatColor, loadWorld, loadWorldLite, pickRandom, playable, type World } from "@/lib/geo/map";
-import { GLOBLE_MIN_AREA, addGuess, kmLabel, type Guess } from "@/lib/globle";
-import { reportScore } from "@/lib/player";
+import { heatColor, loadWorld, loadWorldLite, type World } from "@/lib/geo/map";
+import { savedTicket } from "@/lib/geo/run";
+import { addGuess, globleAnswer, kmLabel, type Guess } from "@/lib/globle";
+import { getTicket, localTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 import { parseSaved } from "@/lib/worldle";
 
@@ -15,6 +16,7 @@ const WINS_KEY = "globle-wins";
 const BEST_KEY = "globle-best";
 const GAME_KEY = "globle-game";
 const GREEN = "#22a55a";
+const GAME = "globle";
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 10;
 /** Negara sekecil ini (km²) juga diberi titik supaya tetap terlihat di globe. */
@@ -42,6 +44,9 @@ export default function Globle() {
   const anim = useRef(0);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{ x: number; y: number; rot: [number, number]; dist: number; zoom: number } | null>(null);
+  // Tiket ronde: soal = globleAnswer(ticket.seed) supaya server bisa memeriksa tebakan.
+  const ticket = useRef<RunTicket>(localTicket(GAME));
+  const req = useRef(0);
 
   const target = code ? byCode.get(code) ?? null : null;
   const won = !!code && order.includes(code);
@@ -196,14 +201,20 @@ export default function Globle() {
   }, [requestDraw]);
 
   // ---------- data & soal ----------
-  const newGame = useCallback((w: World, prev: string | null) => {
-    const c = pickRandom(playable(w, GLOBLE_MIN_AREA), (x) => x.code === prev);
-    setCode(c.code);
+  // Soal baru menunggu tiket server sebentar (offline/timeout -> tiket lokal, ronde tidak dikirim).
+  const newGame = useCallback(async () => {
+    const id = ++req.current;
+    setCode(null);
     setOrder([]);
     setGuesses([]);
     setGaveUp(false);
     setMsg("");
-    store.set(GAME_KEY, JSON.stringify({ code: c.code, guesses: [] }));
+    const t = await getTicket(GAME);
+    if (id !== req.current) return;
+    ticket.current = t;
+    const c = globleAnswer(t.seed);
+    setCode(c);
+    store.set(GAME_KEY, JSON.stringify({ code: c, guesses: [], ticket: t }));
   }, []);
 
   useEffect(() => {
@@ -217,16 +228,20 @@ export default function Globle() {
         setWorld(w);
         setWins(Number(store.get(WINS_KEY)) || 0);
         setBest(Number(store.get(BEST_KEY)) || 0);
-        const saved = parseSaved(store.get(GAME_KEY), (c) => byCode.has(c));
+        const raw = store.get(GAME_KEY);
+        const saved = parseSaved(raw, (c) => byCode.has(c));
         // Permainan yang sudah menang tidak dipulihkan (menghindari skor ganda).
         if (saved && w.shapes.has(saved.code) && !saved.guesses.includes(saved.code)) {
+          // Tiket hanya dipakai lagi kalau cocok dengan soalnya; kalau tidak, ronde ini tidak dikirim.
+          const t = savedTicket(raw, GAME);
+          ticket.current = t && globleAnswer(t.seed) === saved.code ? t : localTicket(GAME);
           const list = saved.guesses.reduce<Guess[]>((l, g) => addGuess(w, l, g, saved.code), []);
           setCode(saved.code);
           setOrder(saved.guesses);
           setGuesses(list);
           const last = byCode.get(saved.guesses[saved.guesses.length - 1] ?? "");
           if (last) flyTo(last);
-        } else newGame(w, null);
+        } else void newGame();
       })
       .catch(() => alive && setFailed(true));
     return () => {
@@ -250,12 +265,12 @@ export default function Globle() {
       setBest(b);
       store.set(WINS_KEY, String(w));
       store.set(BEST_KEY, String(b));
-      reportScore("globle", w, b);
+      void submitRun(ticket.current, { guesses: nextOrder });
       setMsg(`Benar! ${target.name} ketemu dalam ${nextOrder.length} tebakan.`);
       void fire(false, () => {});
       return;
     }
-    store.set(GAME_KEY, JSON.stringify({ code: target.code, guesses: nextOrder }));
+    store.set(GAME_KEY, JSON.stringify({ code: target.code, guesses: nextOrder, ticket: ticket.current }));
     const km = list.find((g) => g.code === c.code)!.km;
     setMsg(km < 1 ? `${c.name} berbatasan dengan negara misteri!` : `${c.name}: ${kmLabel(km, false)} dari negara misteri`);
   };
@@ -396,7 +411,7 @@ export default function Globle() {
               <div className="font-display text-xl text-[var(--fg)]">{target.name}</div>
               <button
                 type="button"
-                onClick={() => world && newGame(world, code)}
+                onClick={() => void newGame()}
                 className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
               >
                 Main lagi
@@ -407,7 +422,7 @@ export default function Globle() {
           )}
 
           <p className="min-h-5 text-sm text-[var(--dim)]" aria-live="polite">
-            {msg || (target && !over ? (order.length ? `${order.length} tebakan` : "Tebak negara mana saja untuk mulai") : "")}
+            {msg || (target && !over ? (order.length ? `${order.length} tebakan` : "Tebak negara mana saja untuk mulai") : world && !code ? "Menyiapkan soal…" : "")}
           </p>
 
           {guesses.length > 0 && (

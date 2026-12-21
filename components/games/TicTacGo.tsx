@@ -2,9 +2,12 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
+  AI_DELAY,
   bestMove,
   cellAt,
+  cpuRand,
   keyOf,
+  MAX_RUN_PLIES,
   newGame,
   nextToVanish,
   place,
@@ -15,17 +18,17 @@ import {
   type TtgState,
 } from "@/lib/tictacgo";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const MODE_KEY = "tictacgo-mode";
 const LEVEL_KEY = "tictacgo-level";
 const WINS_KEY = "tictacgo-wins";
-const AI_DELAY = 420;
 
 type Mode = "cpu" | "duo";
 type Result = { kind: "win"; mark: Mark; line: readonly number[] } | { kind: "draw"; loop: boolean } | null;
-type Round = { s: TtgState; seen: Record<string, number>; result: Result };
+/** moves = kotak semua langkah ronde (untuk diputar ulang server, lihat lib/runs/games/tictacgo.ts). */
+type Round = { s: TtgState; seen: Record<string, number>; result: Result; first: Mark; moves: number[] };
 type Tally = { X: number; O: number; draw: number };
 
 const LEVELS: { id: TtgLevel; label: string }[] = [
@@ -38,7 +41,7 @@ const COLOR: Record<Mark, string> = { X: "var(--accent)", O: "var(--bb-4)" };
 
 const startRound = (first: Mark): Round => {
   const s = newGame(first);
-  return { s, seen: { [keyOf(s)]: 1 }, result: null };
+  return { s, seen: { [keyOf(s)]: 1 }, result: null, first, moves: [] };
 };
 
 /** Pusat kotak i di viewBox 300x300. */
@@ -56,6 +59,9 @@ export default function TicTacGo() {
   const [tally, setTally] = useState<Tally>({ X: 0, O: 0, draw: 0 });
   const [wins, setWins] = useState(() => Number(store.get(WINS_KEY)) || 0);
   const [focus, setFocus] = useState(4);
+  // Tiket papan peringkat per ronde lawan komputer; seed-nya menentukan acak langkah komputer.
+  const [roundKey, setRoundKey] = useState(0);
+  const [ticket, setTicket] = useState<RunTicket | null>(null);
   const cells = useRef<(HTMLButtonElement | null)[]>([]);
 
   const { s, result } = round;
@@ -69,33 +75,44 @@ export default function TicTacGo() {
     let res: Result = null;
     if (line) res = { kind: "win", mark: r.s.turn, line };
     else if (seen[k] >= REPEAT_DRAW) res = { kind: "draw", loop: true };
-    setRound({ s: n, seen, result: res });
+    const moves = [...r.moves, cell];
+    setRound({ s: n, seen, result: res, first: r.first, moves });
     if (!res) return;
     if (res.kind === "draw") return setTally((t) => ({ ...t, draw: t.draw + 1 }));
     const winMark = res.mark;
     setTally((t) => ({ ...t, [winMark]: t[winMark] + 1 }));
     // Pemain manusia menang (X lawan komputer, atau siapa pun di mode 2 pemain).
     if (mode === "duo" || winMark === "X") void fire(false, () => {});
-    if (mode === "cpu" && winMark === "X" && level !== "mudah") {
+    if (mode === "cpu" && winMark === "X") {
       const w = wins + 1;
       setWins(w);
       store.set(WINS_KEY, String(w));
-      reportScore("tictacgo", w);
+      if (ticket && moves.length <= MAX_RUN_PLIES) void submitRun(ticket, { level, first: r.first, moves: moves.join("") });
     }
   };
 
-  // Giliran komputer: jeda sebentar supaya terasa "berpikir" dan animasi
-  // bidak pemain selesai dulu.
+  // Tiket diambil tiap ronde baru lawan komputer (gagal/offline = tiket lokal, ronde tidak dikirim).
   useEffect(() => {
-    if (!cpuTurn) return;
+    if (mode !== "cpu") return;
+    let live = true;
+    void getTicket("tictacgo").then((t) => live && setTicket(t));
+    return () => {
+      live = false;
+    };
+  }, [mode, roundKey]);
+
+  // Giliran komputer: jeda sebentar supaya terasa "berpikir" dan animasi
+  // bidak pemain selesai dulu. Menunggu tiket karena acaknya berasal dari seed tiket.
+  useEffect(() => {
+    if (!cpuTurn || !ticket) return;
     const t = setTimeout(() => {
       const seen = new Map(Object.entries(round.seen));
-      commit(round, bestMove(round.s, level, Math.random, seen));
+      commit(round, bestMove(round.s, level, cpuRand(ticket.seed, round.moves.length), seen));
     }, AI_DELAY);
     return () => clearTimeout(t);
-    // commit hanya membaca state yang sudah tercakup oleh `round`/`level`/`mode`.
+    // commit hanya membaca state yang sudah tercakup oleh `round`/`level`/`mode`/`ticket`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cpuTurn, round, level]);
+  }, [cpuTurn, round, level, ticket]);
 
   const tap = (i: number) => {
     if (result || cpuTurn || cellAt(s, i) !== null) return;
@@ -105,6 +122,8 @@ export default function TicTacGo() {
   const restart = (nextNo = roundNo + 1) => {
     setRoundNo(nextNo);
     setRound(startRound(nextNo % 2 === 0 ? "X" : "O"));
+    setTicket(null);
+    setRoundKey((k) => k + 1);
   };
 
   const switchMode = (m: Mode) => {
@@ -275,7 +294,7 @@ export default function TicTacGo() {
       </div>
       {mode === "cpu" && (
         <p className="text-left text-[0.7rem] text-[var(--dim)]">
-          Menang lawan komputer Sedang/Sulit: <span className="font-display tabular-nums text-[var(--fg)]">{wins}</span> kali. Giliran pertama bergantian tiap ronde.
+          Menang lawan komputer: <span className="font-display tabular-nums text-[var(--fg)]">{wins}</span> kali. Giliran pertama bergantian tiap ronde.
         </p>
       )}
     </div>

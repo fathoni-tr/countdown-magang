@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 import {
   KEY_DIR,
@@ -10,7 +10,9 @@ import {
   SPEEDS,
   VEC,
   createGame,
+  encodeTurn,
   enqueue,
+  seededRandom,
   swipeDir,
   tick,
   type Dir,
@@ -236,7 +238,27 @@ type Sim = {
   /** Apel yang baru dimakan: mengecil saat kepala masuk selnya. */
   eaten: Point | null;
   appleBorn: number;
+  /** Acak posisi apel; diganti PRNG ber-seed server begitu tiket ronde tiba. */
+  rnd: () => number;
+  /** Tiket /api/run; null = ronde ini tidak dikirim ke papan peringkat. */
+  ticket: RunTicket | null;
+  /** Rekaman untuk diputar ulang server: jumlah langkah + belokan yang dipakai tiap langkah. */
+  ticks: number;
+  turns: number[];
+  lastTurn: number;
 };
+
+const newSim = (p: Prefs): Sim => ({
+  game: newGame(p),
+  acc: 0,
+  eaten: null,
+  appleBorn: -1e9,
+  rnd: Math.random,
+  ticket: null,
+  ticks: 0,
+  turns: [],
+  lastTurn: -1,
+});
 
 function drawBoard(ctx: CanvasRenderingContext2D, W: number, H: number, s: Sim, t: number, pal: Palette, now: number, reduce: boolean) {
   const g = s.game;
@@ -299,10 +321,18 @@ export default function Snake() {
   const prefsRef = useRef<Prefs>(DEFAULT_PREFS);
   const phaseRef = useRef<Phase>("ready");
   const bestRef = useRef(0);
-  const sim = useRef<Sim>({ game: newGame(DEFAULT_PREFS), acc: 0, eaten: null, appleBorn: -1e9 });
+  const sim = useRef<Sim>(newSim(DEFAULT_PREFS));
 
   const reset = useCallback((p: Prefs = prefsRef.current) => {
-    sim.current = { game: newGame(p), acc: 0, eaten: null, appleBorn: -1e9 };
+    const s = newSim(p);
+    sim.current = s;
+    // Tiket diambil di awal; seed baru dipakai saat apel pertama dimakan, jadi tiket yang
+    // tiba sebelum itu tetap sah. Gagal = ronde dimainkan biasa tanpa dikirim.
+    void getTicket("snake").then((t) => {
+      if (!t.token || sim.current !== s || s.game.apples > 0) return;
+      s.ticket = t;
+      s.rnd = seededRandom(t.seed);
+    });
     const b = Number(store.get(bestKey(p))) || 0;
     bestRef.current = b;
     setBest(b);
@@ -329,14 +359,18 @@ export default function Snake() {
   };
 
   const finish = useCallback((won: boolean) => {
-    const g = sim.current.game;
+    const s = sim.current;
+    const g = s.game;
     const record = g.apples > bestRef.current;
     if (record) {
       bestRef.current = g.apples;
       setBest(g.apples);
       store.set(bestKey(prefsRef.current), String(g.apples));
     }
-    reportScore("snake", g.apples);
+    if (s.ticket && g.apples > 0) {
+      const p = prefsRef.current;
+      void submitRun(s.ticket, { size: p.size, wrap: p.wrap, ticks: s.ticks, turns: s.turns });
+    }
     setResult({ won, record });
     phaseRef.current = "over";
     setPhase("over");
@@ -404,7 +438,13 @@ export default function Snake() {
         while (s.acc >= step && phaseRef.current === "running") {
           s.acc -= step;
           s.eaten = null;
-          const r = tick(g);
+          const turn = g.queue[0];
+          if (turn) {
+            s.turns.push(encodeTurn(s.ticks, s.lastTurn, turn));
+            s.lastTurn = s.ticks;
+          }
+          s.ticks++;
+          const r = tick(g, s.rnd);
           if (r === "eat") {
             s.eaten = { ...g.snake[0]! };
             s.appleBorn = now;

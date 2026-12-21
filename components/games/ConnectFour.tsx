@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import {
+  AI_DELAY,
   canDrop,
   COLS,
+  cpuRand,
   drop,
   emptyBoard,
   isFull,
@@ -15,13 +17,11 @@ import {
   type Player,
 } from "@/lib/connectfour";
 import { fire } from "@/lib/confetti";
-import { reportScore } from "@/lib/player";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const LEVEL_KEY = "connectfour-level";
 const WINS_KEY = "connectfour-wins";
-/** Jeda sebelum komputer menjatuhkan keping: animasi keping pemain selesai dulu. */
-const AI_DELAY = 380;
 const ME: Player = 1;
 const CPU: Player = 2;
 
@@ -55,6 +55,9 @@ export default function ConnectFour() {
   const [wins, setWins] = useState(() => Number(store.get(WINS_KEY)) || 0);
   const [sel, setSel] = useState(3);
   const [hover, setHover] = useState<number | null>(null);
+  // Tiket papan peringkat per ronde; seed-nya menentukan acak langkah komputer (lihat cpuRand).
+  const [roundKey, setRoundKey] = useState(0);
+  const [ticket, setTicket] = useState<RunTicket | null>(null);
   const cols = useRef<(HTMLButtonElement | null)[]>([]);
 
   const { board, turn, result, history } = game;
@@ -73,27 +76,35 @@ export default function ConnectFour() {
     const nb = drop(g.board, col, p).board;
     const w = winCells(nb);
     const res: Result = w ? { kind: "win", player: w.player, cells: w.cells } : isFull(nb) ? { kind: "draw" } : null;
-    setGame({ board: nb, turn: p === ME ? CPU : ME, history: [...g.history, { col, p }], result: res });
+    const history = [...g.history, { col, p }];
+    setGame({ board: nb, turn: p === ME ? CPU : ME, history, result: res });
     if (!res) return;
     if (res.kind === "draw") return setTally((t) => ({ ...t, draw: t.draw + 1 }));
     if (res.player === CPU) return setTally((t) => ({ ...t, cpu: t.cpu + 1 }));
     setTally((t) => ({ ...t, me: t.me + 1 }));
     // Confetti menunggu keping terakhir mendarat.
     setTimeout(() => void fire(false, () => {}), 420);
-    if (level !== "mudah") {
-      const n = wins + 1;
-      setWins(n);
-      store.set(WINS_KEY, String(n));
-      reportScore("connectfour", n);
-    }
+    const n = wins + 1;
+    setWins(n);
+    store.set(WINS_KEY, String(n));
+    if (ticket) void submitRun(ticket, { level, first, moves: history.map((m) => m.col).join("") });
   };
 
-  // Giliran komputer: pencarian dicicil satu kolom akar per tik supaya UI
-  // tetap responsif di level sulit.
+  // Tiket diambil tiap ronde baru (gagal/offline = tiket lokal, ronde tidak dikirim).
   useEffect(() => {
-    if (!cpuTurn) return;
+    let live = true;
+    void getTicket("connectfour").then((t) => live && setTicket(t));
+    return () => {
+      live = false;
+    };
+  }, [roundKey]);
+
+  // Giliran komputer: pencarian dicicil satu kolom akar per tik supaya UI
+  // tetap responsif di level sulit. Menunggu tiket karena acaknya berasal dari seed tiket.
+  useEffect(() => {
+    if (!cpuTurn || !ticket) return;
     let t: ReturnType<typeof setTimeout>;
-    const it = searchMove(game.board, CPU, level);
+    const it = searchMove(game.board, CPU, level, cpuRand(ticket.seed, game.history.length));
     const step = () => {
       const r = it.next();
       if (r.done) play(game, r.value);
@@ -101,9 +112,9 @@ export default function ConnectFour() {
     };
     t = setTimeout(step, AI_DELAY);
     return () => clearTimeout(t);
-    // play hanya membaca game/level/wins yang sudah jadi dependensi.
+    // play hanya membaca game/level/wins/ticket yang sudah jadi dependensi.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cpuTurn, game, level]);
+  }, [cpuTurn, game, level, ticket]);
 
   const tap = (col: number) => {
     if (cpuTurn || result) return;
@@ -124,6 +135,8 @@ export default function ConnectFour() {
   const restart = (no: number) => {
     setRoundNo(no);
     setGame(fresh(no % 2 === 0 ? ME : CPU));
+    setTicket(null);
+    setRoundKey((k) => k + 1);
   };
 
   const switchLevel = (l: C4Level) => {
@@ -328,7 +341,7 @@ export default function ConnectFour() {
         )}
       </div>
       <p className="text-left text-[0.7rem] text-[var(--dim)]">
-        Tombol 1–7 atau ← → lalu Enter. Menang di Sedang/Sulit:{" "}
+        Tombol 1–7 atau ← → lalu Enter. Menang:{" "}
         <span className="font-display tabular-nums text-[var(--fg)]">{wins}</span>. Giliran pertama bergantian.
       </p>
     </div>

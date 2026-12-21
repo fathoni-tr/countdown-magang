@@ -64,3 +64,31 @@ export function flip(s0: MemState, i: number): MemState {
 }
 
 export const isWon = (s: MemState) => s.cards.every((c) => c.matched);
+
+/* ---------- rekaman ronde (papan peringkat) ---------- */
+
+/** Ukuran yang masuk papan peringkat. */
+export const RANKED_SIZE: MemSize = SIZES[1];
+/** Plafon ketukan per ronde. */
+export const MAX_TAPS = 600;
+
+/**
+ * Putar ulang ketukan kartu (index, urut) dari pembagian seed tiket. Penutupan otomatis pasangan
+ * salah tidak perlu direkam: flip() menutupnya sendiri sebelum membuka kartu berikutnya.
+ * Sah = tiap ketukan mengubah papan dan semua pasangan cocok tepat di ketukan terakhir.
+ * Hasil: jumlah langkah (pasang dibuka), atau null.
+ */
+export function replayTaps(size: MemSize, taps: unknown, rand: () => number): number | null {
+  if (!Array.isArray(taps) || taps.length < 2 || taps.length > MAX_TAPS) return null;
+  let s = deal(size, rand);
+  for (let k = 0; k < taps.length; k++) {
+    const t = taps[k];
+    if (typeof t !== "number" || !Number.isInteger(t) || t < 0 || t >= s.cards.length) return null;
+    const base = closeOpen(s);
+    const n = flip(base, t);
+    if (n === base) return null;
+    s = n;
+    if (isWon(s) !== (k === taps.length - 1)) return null;
+  }
+  return s.moves;
+}

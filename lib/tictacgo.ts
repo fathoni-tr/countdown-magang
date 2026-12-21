@@ -2,6 +2,7 @@
 // bidak tertua pemain itu hilang, jadi permainan bisa berputar tanpa akhir --
 // karena itu ada deteksi posisi berulang (tiga kali sama = seri) dan batas
 // kedalaman di minimax.
+import { rng } from "./rng";
 
 export type Mark = "X" | "O";
 export type TtgLevel = "mudah" | "sedang" | "sulit";
@@ -15,6 +16,15 @@ export const LINES: readonly (readonly [number, number, number])[] = [
   [0, 3, 6], [1, 4, 7], [2, 5, 8],
   [0, 4, 8], [2, 4, 6],
 ];
+
+/** Jeda sebelum komputer melangkah (ms); juga batas "terlalu cepat" di verifier. */
+export const AI_DELAY = 420;
+
+/**
+ * Acak langkah komputer ke-`ply` (0 = langkah pertama permainan) dari seed tiket, supaya server
+ * bisa memutar ulang langkah komputer persis sama.
+ */
+export const cpuRand = (seed: number, ply: number) => rng((seed ^ Math.imul(ply + 1, 0x9e3779b1)) >>> 0);
 
 export const other = (m: Mark): Mark => (m === "X" ? "O" : "X");
 
@@ -66,29 +76,86 @@ export const keyOf = (s: TtgState): string => `${s.X.join("")}|${s.O.join("")}|$
 
 /** Posisi yang sama muncul sebanyak ini = seri (permainan berputar). */
 export const REPEAT_DRAW = 3;
+/** Ronde lawan komputer yang lebih panjang dari ini tidak dikirim ke papan peringkat (replay server tetap murah). */
+export const MAX_RUN_PLIES = 100;
 
 const WIN = 1000;
 
-/**
- * Negamax dari sudut pandang s.turn. Posisi yang terulang di jalur pencarian
- * dinilai seri (0) supaya pencarian tidak berputar dan AI tidak mengira
- * putaran sebagai kemenangan.
+/*
+ * Pencarian memakai bentuk ringkas supaya cepat (server memutar ulang langkah komputer, lihat
+ * lib/runs/games/tictacgo.ts): urutan bidak satu pemain = bilangan desimal dengan digit
+ * kotak+1, tertua paling depan (mis. [0, 8, 6] -> 197), plus bitmask kotaknya.
  */
-function search(s: TtgState, depth: number, ply: number, alpha: number, beta: number, path: Set<string>): number {
-  const moves = emptyCells(s);
-  if (depth === 0) return heuristic(s);
+const LINE_MASKS = LINES.map((l) => (1 << l[0]) | (1 << l[1]) | (1 << l[2]));
+/** WON[mask] = 1 kalau mask memuat satu garis penuh. */
+const WON = Uint8Array.from({ length: 512 }, (_, m) => (LINE_MASKS.some((l) => (m & l) === l) ? 1 : 0));
+const POP = Uint8Array.from({ length: 512 }, (_, m) => {
+  let n = 0;
+  for (let x = m; x; x &= x - 1) n++;
+  return n;
+});
+const codeOf = (cells: readonly number[]) => cells.reduce((a, c) => a * 10 + c + 1, 0);
+const maskOf = (cells: readonly number[]) => cells.reduce((a, c) => a | (1 << c), 0);
+/** Kunci angka yang setara dengan keyOf (urutan X, urutan O, giliran). */
+const keyNum = (codeX: number, codeO: number, turnO: number) => (codeX * 1000 + codeO) * 2 + turnO;
+/** Penanda posisi di jalur pencarian (ganti Set<string>): indeks = keyNum. */
+let onPath: Uint8Array | null = null;
+
+/**
+ * Ancaman pemain (urutan `code`, kotak `mask`): garis berisi dua bidaknya yang tidak akan hilang
+ * + satu kotak kosong.
+ */
+function threats(code: number, mask: number, free: number): number {
+  const keep = code >= 100 ? mask & ~(1 << (Math.floor(code / 100) - 1)) : mask;
+  let t = 0;
+  for (const l of LINE_MASKS) if (POP[l & keep] === 2 && POP[l & free] === 1) t++;
+  return t;
+}
+
+/**
+ * Negamax dari sudut pandang pemain yang jalan (`me`). Posisi yang terulang di jalur pencarian
+ * dinilai seri (0) supaya pencarian tidak berputar dan AI tidak mengira putaran sebagai kemenangan.
+ * Nilai daun: garis berisi dua bidak sendiri + kotak kosong = ancaman, tapi tidak dihitung kalau
+ * salah satunya bidak tertua yang akan hilang saat ancaman itu dijalankan.
+ */
+function search(
+  meCode: number,
+  meMask: number,
+  themCode: number,
+  themMask: number,
+  meIsO: number,
+  depth: number,
+  ply: number,
+  alpha: number,
+  beta: number,
+  path: Uint8Array,
+): number {
+  const occ = meMask | themMask;
+  if (depth === 0) {
+    const free = ~occ & 511;
+    return (threats(meCode, meMask, free) - threats(themCode, themMask, free)) * 3;
+  }
   let best = -Infinity;
-  for (const mv of orderMoves(moves)) {
-    const n = place(s, mv);
+  for (const mv of ORDER) {
+    if (occ & (1 << mv)) continue;
+    let code: number;
+    let mask: number;
+    if (meCode >= 100) {
+      code = (meCode % 100) * 10 + mv + 1;
+      mask = (meMask & ~(1 << (Math.floor(meCode / 100) - 1))) | (1 << mv);
+    } else {
+      code = meCode * 10 + mv + 1;
+      mask = meMask | (1 << mv);
+    }
     let v: number;
-    if (winLine(n, s.turn)) v = WIN - ply;
+    if (WON[mask]) v = WIN - ply;
     else {
-      const k = keyOf(n);
-      if (path.has(k)) v = 0;
+      const k = meIsO ? keyNum(themCode, code, 0) : keyNum(code, themCode, 1);
+      if (path[k]) v = 0;
       else {
-        path.add(k);
-        v = -search(n, depth - 1, ply + 1, -beta, -alpha, path);
-        path.delete(k);
+        path[k] = 1;
+        v = -search(themCode, themMask, code, mask, meIsO ^ 1, depth - 1, ply + 1, -beta, -alpha, path);
+        path[k] = 0;
       }
     }
     if (v > best) best = v;
@@ -100,26 +167,20 @@ function search(s: TtgState, depth: number, ply: number, alpha: number, beta: nu
 
 /** Pusat dulu, lalu sudut, lalu sisi: memangkas lebih cepat. */
 const ORDER = [4, 0, 2, 6, 8, 1, 3, 5, 7];
-const orderMoves = (moves: number[]) => ORDER.filter((i) => moves.includes(i));
 
-/**
- * Nilai kasar di ujung kedalaman: garis berisi dua bidak sendiri + kotak
- * kosong = ancaman, tapi tidak dihitung kalau salah satunya bidak tertua yang
- * akan hilang saat ancaman itu dijalankan.
- */
-function heuristic(s: TtgState): number {
-  const threats = (m: Mark) => {
-    const own = s[m];
-    const vanish = own.length >= MAX_MARKS ? own[0] : -1;
-    let t = 0;
-    for (const l of LINES) {
-      const mine = l.filter((i) => own.includes(i) && i !== vanish).length;
-      const free = l.filter((i) => cellAt(s, i) === null).length;
-      if (mine === 2 && free === 1) t++;
-    }
-    return t;
-  };
-  return (threats(s.turn) - threats(other(s.turn))) * 3;
+/** search() untuk keadaan biasa; kunci akar ikut ditandai di jalur. */
+function searchState(root: TtgState, s: TtgState, depth: number): number {
+  const path = (onPath ??= new Uint8Array(2_000_000));
+  const me = s.turn;
+  const them = other(me);
+  const rootKey = keyNum(codeOf(root.X), codeOf(root.O), root.turn === "O" ? 1 : 0);
+  const key = keyNum(codeOf(s.X), codeOf(s.O), s.turn === "O" ? 1 : 0);
+  path[rootKey] = 1;
+  path[key] = 1;
+  const v = search(codeOf(s[me]), maskOf(s[me]), codeOf(s[them]), maskOf(s[them]), me === "O" ? 1 : 0, depth, 1, -Infinity, Infinity, path);
+  path[key] = 0;
+  path[rootKey] = 0;
+  return v;
 }
 
 /** Langkah yang langsung menang untuk s.turn. */
@@ -158,19 +219,12 @@ export function bestMove(
   const pool = safe.length ? safe : moves;
   if (level === "mudah" && rand() < 0.65) return pool[Math.floor(rand() * pool.length)];
 
-  const path = new Set<string>([keyOf(s)]);
   let bestV = -Infinity;
   let picks: number[] = [];
   for (const mv of pool) {
     const n = place(s, mv);
     const k = keyOf(n);
-    let v: number;
-    if (path.has(k)) v = 0;
-    else {
-      path.add(k);
-      v = -search(n, DEPTH[level] - 1, 1, -Infinity, Infinity, path);
-      path.delete(k);
-    }
+    let v = -searchState(s, n, DEPTH[level] - 1);
     // Posisi yang sudah sering muncul di permainan ini sedikit dihindari
     // supaya komputer mencoba jalan lain daripada berputar.
     v -= (seen?.get(k) ?? 0) * 0.5;
