@@ -1,4 +1,4 @@
-import { clientIp, MAX_BODY_BYTES } from "@/lib/chat/bus";
+import { clientIp, crossSite, MAX_BODY_BYTES } from "@/lib/chat/bus";
 import { validate } from "@/lib/chat/moderation";
 import { canonical, normalize, PROMPT_BY_ID, points, validKey } from "@/lib/krillion";
 import { submit, top, warm } from "@/lib/krillion-store";
@@ -40,6 +40,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  if (crossSite(req.headers)) return json({ reason: "origin" }, 403);
   const text = await req.text();
   if (text.length > MAX_BODY_BYTES) return json({ reason: "too-large" }, 413);
   let b: { prompt?: unknown; answer?: unknown };

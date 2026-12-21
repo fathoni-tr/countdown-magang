@@ -16,6 +16,8 @@ import {
 import { validate } from "../lib/chat/moderation";
 import { MAX_LEN } from "../lib/chat/protocol";
 import { GET, POST } from "../app/api/chat/route";
+import { GET as lbGET, POST as lbPOST } from "../app/api/leaderboard/route";
+import { POST as krPOST } from "../app/api/krillion/route";
 
 // --- validate -------------------------------------------------------------
 assert.deepEqual(validate("  halo   dunia  "), { ok: true, text: "halo dunia" });
@@ -180,6 +182,11 @@ async function testRoute() {
     "POST lintas situs",
   );
   assert.deepEqual(await post(json("halo"), { ...ip(3), origin: "http://countdown.test" }), [204, null], "origin sendiri boleh");
+  assert.deepEqual(
+    await post(json("halo"), { ...ip(10), "sec-fetch-site": "cross-site" }),
+    [403, "origin"],
+    "Sec-Fetch-Site cross-site tanpa Origin",
+  );
   assert.deepEqual(await post(json("halo"), { ...ip(4), "content-type": "text/plain" }), [415, "content-type"]);
   assert.deepEqual(await post(json("x".repeat(5000)), ip(5)), [413, "too-large"]);
   assert.deepEqual(await post("{bukan json", ip(6)), [400, "bad-json"]);
@@ -204,6 +211,24 @@ async function testRoute() {
     assert.equal(busy.status, 503);
     assert.deepEqual(await busy.json(), { reason: "busy" });
     offs.forEach((f) => f!());
+  }
+
+  // Leaderboard & Krillion: POST lintas situs ditolak, skor tidak tersimpan.
+  {
+    const req = (url: string, body: unknown, h: Record<string, string>) =>
+      new Request(url, { method: "POST", body: JSON.stringify(body), headers: { host: "countdown.test", ...h } });
+    const evil = { origin: "https://evil.example", "x-real-ip": "50.0.0.1" };
+    const lb = "http://countdown.test/api/leaderboard";
+    const r = await lbPOST(req(lb, { game: "snake", name: "scanprobe", score: 1 }, evil));
+    assert.equal(r.status, 403, "leaderboard lintas situs");
+    const list = (await (await lbGET(new Request(`${lb}?game=snake`))).json()) as { entries: { name: string }[] };
+    assert.ok(!list.entries.some((e) => e.name === "scanprobe"), "skor palsu tidak masuk");
+    const ok = await lbPOST(req(lb, { game: "snake", name: "asli", score: 1 }, { origin: "http://countdown.test", "x-real-ip": "50.0.0.2" }));
+    assert.equal(ok.status, 200, "leaderboard origin sendiri");
+    const list2 = (await (await lbGET(new Request(`${lb}?game=snake`))).json()) as { entries: { name: string }[] };
+    assert.ok(list2.entries.some((e) => e.name === "asli"), "cache dibuang setelah submit");
+    const kr = await krPOST(req("http://countdown.test/api/krillion", { prompt: "x", answer: "y" }, evil));
+    assert.equal(kr.status, 403, "krillion lintas situs");
   }
 }
 

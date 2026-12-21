@@ -85,6 +85,22 @@ export function clientIp(h: Headers): string {
   return raw.trim().slice(0, 64) || "local";
 }
 
+/**
+ * true = permintaan dikirim browser dari situs lain; tolak. Halaman lain tidak
+ * boleh memakai pengunjungnya untuk menembak POST kita. Browser selalu mengirim
+ * Origin pada POST fetch; klien non-browser tanpa Origin tetap kena rate limit.
+ */
+export function crossSite(h: Headers): boolean {
+  if (h.get("sec-fetch-site") === "cross-site") return true;
+  const origin = h.get("origin");
+  if (!origin) return false;
+  try {
+    return new URL(origin).host !== h.get("host");
+  } catch {
+    return true;
+  }
+}
+
 /* ------------------------------------------------------------ rate limit */
 
 const lastHit = new Map<string, number>();
