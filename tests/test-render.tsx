@@ -40,6 +40,19 @@ const GAMES: Record<string, () => Promise<{ default: ComponentType }>> = {
   weaver: () => import("../components/games/Weaver"),
   wordsearch: () => import("../components/games/WordSearch"),
   worldle: () => import("../components/games/Worldle"),
+  tetris: () => import("../components/games/Tetris"),
+  snake: () => import("../components/games/Snake"),
+  blockbreaker: () => import("../components/games/BlockBreaker"),
+  pacman: () => import("../components/games/PacMan"),
+  memory: () => import("../components/games/MemoryGame"),
+  tictacgo: () => import("../components/games/TicTacGo"),
+  colortiles: () => import("../components/games/ColorTiles"),
+  gardengnomes: () => import("../components/games/GardenGnomes"),
+  dinorun: () => import("../components/games/DinoRun"),
+  spaceinvaders: () => import("../components/games/SpaceInvaders"),
+  connectfour: () => import("../components/games/ConnectFour"),
+  puzzle15: () => import("../components/games/Puzzle15"),
+  simon: () => import("../components/games/Simon"),
 };
 
 async function main() {

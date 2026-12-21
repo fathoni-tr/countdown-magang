@@ -1,0 +1,205 @@
+// Connect Four 7x6. Papan = array 42 sel, indeks r * 7 + c, baris 0 = paling
+// atas. 0 = kosong, 1 = pemain, 2 = komputer (atau pemain kedua).
+
+export const COLS = 7;
+export const ROWS = 6;
+export type Player = 1 | 2;
+export type Cell = 0 | Player;
+export type Board = Cell[];
+export type C4Level = "mudah" | "sedang" | "sulit";
+
+export const DEPTH: Record<C4Level, number> = { mudah: 2, sedang: 5, sulit: 8 };
+/** Kolom tengah dulu: alpha-beta memangkas jauh lebih banyak. */
+export const ORDER = [3, 2, 4, 1, 5, 0, 6];
+
+export const emptyBoard = (): Board => Array<Cell>(COLS * ROWS).fill(0);
+export const opp = (p: Player): Player => (p === 1 ? 2 : 1);
+
+/** Baris tempat keping akan mendarat di kolom c, atau -1 kalau penuh. */
+export function landingRow(b: Board, c: number): number {
+  for (let r = ROWS - 1; r >= 0; r--) if (b[r * COLS + c] === 0) return r;
+  return -1;
+}
+
+export const canDrop = (b: Board, c: number) => c >= 0 && c < COLS && b[c] === 0;
+export const isFull = (b: Board) => b.slice(0, COLS).every((x) => x !== 0);
+
+/** Papan baru setelah p menjatuhkan keping di kolom c (melempar kalau penuh). */
+export function drop(b: Board, c: number, p: Player): { board: Board; row: number } {
+  const row = landingRow(b, c);
+  if (row < 0) throw new Error("kolom penuh");
+  const board = b.slice();
+  board[row * COLS + c] = p;
+  return { board, row };
+}
+
+const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]] as const;
+
+/** Semua deret empat (sebagai indeks sel). Dibuat sekali. */
+export const WINDOWS: number[][] = (() => {
+  const out: number[][] = [];
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++)
+      for (const [dr, dc] of DIRS) {
+        const er = r + dr * 3;
+        const ec = c + dc * 3;
+        if (er < 0 || er >= ROWS || ec < 0 || ec >= COLS) continue;
+        out.push([0, 1, 2, 3].map((k) => (r + dr * k) * COLS + (c + dc * k)));
+      }
+  return out;
+})();
+/** WINDOWS diratakan: lebih cepat dibaca di evaluate (jalan ratusan ribu kali). */
+const FLAT = Int8Array.from(WINDOWS.flat());
+
+/** Deret empat yang menang (bisa lebih dari empat sel kalau deret lima dsb.), atau null. */
+export function winCells(b: Board): { player: Player; cells: number[] } | null {
+  let player: Player | null = null;
+  const cells = new Set<number>();
+  for (const w of WINDOWS) {
+    const v = b[w[0]];
+    if (v !== 0 && b[w[1]] === v && b[w[2]] === v && b[w[3]] === v) {
+      if (player === null) player = v;
+      if (v === player) w.forEach((i) => cells.add(i));
+    }
+  }
+  return player ? { player, cells: [...cells].sort((a, z) => a - z) } : null;
+}
+
+/** Cek cepat: apakah keping di (row, c) membentuk empat. */
+function winsAt(b: Board, row: number, c: number): boolean {
+  const p = b[row * COLS + c];
+  for (const [dr, dc] of DIRS) {
+    let n = 1;
+    for (const s of [1, -1]) {
+      let r = row + dr * s;
+      let cc = c + dc * s;
+      while (r >= 0 && r < ROWS && cc >= 0 && cc < COLS && b[r * COLS + cc] === p) {
+        n++;
+        r += dr * s;
+        cc += dc * s;
+      }
+    }
+    if (n >= 4) return true;
+  }
+  return false;
+}
+
+/** Nilai statis dari sudut pandang p: jendela berisi 3/2 keping sendiri + kosong, plus kolom tengah. */
+function evaluate(b: Board, p: Player): number {
+  const q = opp(p);
+  let score = 0;
+  for (let r = 0; r < ROWS; r++) {
+    const v = b[r * COLS + 3];
+    if (v === p) score += 3;
+    else if (v === q) score -= 3;
+  }
+  for (let k = 0; k < FLAT.length; k += 4) {
+    let mine = 0;
+    let theirs = 0;
+    for (let j = k; j < k + 4; j++) {
+      const v = b[FLAT[j]];
+      if (v === p) mine++;
+      else if (v === q) theirs++;
+    }
+    if (mine && theirs) continue;
+    if (mine === 3) score += 5;
+    else if (mine === 2) score += 2;
+    else if (theirs === 3) score -= 5;
+    else if (theirs === 2) score -= 2;
+  }
+  return score;
+}
+
+const WIN = 100000;
+
+/** Negamax + alpha-beta, papan dimutasi lalu dikembalikan (lebih cepat dari salin). */
+function negamax(b: Board, heights: number[], p: Player, depth: number, alpha: number, beta: number, ply: number, stats: { nodes: number }): number {
+  stats.nodes++;
+  if (depth === 0) return evaluate(b, p);
+  let any = false;
+  let best = -Infinity;
+  for (const c of ORDER) {
+    const row = heights[c];
+    if (row < 0) continue;
+    any = true;
+    const i = row * COLS + c;
+    b[i] = p;
+    heights[c]--;
+    const v = winsAt(b, row, c) ? WIN - ply : -negamax(b, heights, opp(p), depth - 1, -beta, -alpha, ply + 1, stats);
+    b[i] = 0;
+    heights[c]++;
+    if (v > best) best = v;
+    if (best > alpha) alpha = best;
+    if (alpha >= beta) break;
+  }
+  return any ? best : 0; // papan penuh = seri
+}
+
+const heightsOf = (b: Board) => Array.from({ length: COLS }, (_, c) => landingRow(b, c));
+
+/** Kolom yang langsung menang untuk p. */
+export function immediateWins(b: Board, p: Player): number[] {
+  const out: number[] = [];
+  for (let c = 0; c < COLS; c++) {
+    if (!canDrop(b, c)) continue;
+    const { board, row } = drop(b, c, p);
+    if (winsAt(board, row, c)) out.push(c);
+  }
+  return out;
+}
+
+/**
+ * Pencarian langkah komputer yang bisa dicicil: tiap `next()` menilai satu
+ * kolom akar, jadi UI bisa menyelipkan frame di antaranya (level sulit
+ * butuh ratusan ms). Nilai akhir = kolom pilihan.
+ *
+ * Kemenangan langsung selalu diambil dan ancaman langsung selalu ditutup di
+ * semua level; "mudah" kadang memilih acak di antara langkah yang tidak
+ * langsung memberi lawan kemenangan.
+ */
+export function* searchMove(b: Board, p: Player, level: C4Level, rand: () => number = Math.random): Generator<void, number> {
+  const wins = immediateWins(b, p);
+  if (wins.length) return wins[0];
+  const threats = immediateWins(b, opp(p));
+  if (threats.length) return threats[0];
+  const legal = ORDER.filter((c) => canDrop(b, c));
+  if (!legal.length) throw new Error("papan penuh");
+  // Jangan menaruh keping yang memberi lawan kemenangan tepat di atasnya.
+  const safe = legal.filter((c) => immediateWins(drop(b, c, p).board, opp(p)).length === 0);
+  if (level === "mudah" && safe.length && rand() < 0.4) return safe[Math.floor(rand() * safe.length)];
+
+  const work = b.slice();
+  const heights = heightsOf(work);
+  const stats = { nodes: 0 };
+  const depth = DEPTH[level];
+  // Jendela akar: nilai < best - 1 cukup diketahui "lebih buruk", jadi
+  // langkah yang setara dengan terbaik tetap bernilai pasti (untuk acak seri).
+  let best = -Infinity;
+  let picks: number[] = [];
+  for (const c of legal) {
+    const row = heights[c];
+    const i = row * COLS + c;
+    work[i] = p;
+    heights[c]--;
+    const alpha = best === -Infinity ? -Infinity : best - 1;
+    const score = -negamax(work, heights, opp(p), depth - 1, -Infinity, -alpha, 1, stats);
+    work[i] = 0;
+    heights[c]++;
+    if (score > best) {
+      best = score;
+      picks = [c];
+    } else if (score === best) picks.push(c);
+    yield;
+  }
+  // Seri nilai: pilih acak di antara yang terbaik supaya permainan tidak selalu sama.
+  return picks[Math.floor(rand() * picks.length)];
+}
+
+/** Versi sekali jalan dari searchMove (untuk tes). */
+export function bestMove(b: Board, p: Player, level: C4Level, rand: () => number = Math.random): number {
+  const it = searchMove(b, p, level, rand);
+  for (;;) {
+    const r = it.next();
+    if (r.done) return r.value;
+  }
+}

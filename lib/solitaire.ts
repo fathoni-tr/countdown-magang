@@ -231,7 +231,7 @@ export const allFaceUp = (game: Game): boolean => game.tableau.every((pile) => p
  * Satu kartu tableau/waste paling atas yang bisa langsung naik ke fondasi.
  * Hanya kartu teratas, karena itu satu-satunya yang boleh pindah ke fondasi.
  */
-function firstFoundationMove(game: Game): { from: Loc; to: Dst } | null {
+export function firstFoundationMove(game: Game): { from: Loc; to: Dst } | null {
   const froms: Loc[] = [{ zone: "waste" }];
   for (let i = 0; i < game.tableau.length; i++) if (game.tableau[i].length) froms.push({ zone: "tableau", pile: i, index: game.tableau[i].length - 1 });
 
@@ -276,4 +276,69 @@ export function autoFinish(game: Game): Game {
     if (!found) break;
   }
   return isWon(g) ? g : game;
+}
+
+/* ---------- Skor standar Windows ---------- */
+
+/**
+ * Poin untuk satu perpindahan (dihitung SEBELUM langkahnya dijalankan):
+ * waste->tableau +5, waste->fondasi +10, tableau->fondasi +10,
+ * membuka kartu tertutup +5, fondasi->tableau -15.
+ */
+export function moveScore(game: Game, from: Loc, to: Dst): number {
+  let s = 0;
+  if (from.zone === "waste") s += to.zone === "tableau" ? 5 : 10;
+  else if (from.zone === "foundation") {
+    if (to.zone === "tableau") s -= 15;
+  } else {
+    if (to.zone === "foundation") s += 10;
+    const below = game.tableau[from.pile]?.[from.index - 1];
+    if (below && !below.up) s += 5;
+  }
+  return s;
+}
+
+/** Penalti membalik waste jadi stock lagi: -100 (ambil 1) atau -20 (ambil 3). */
+export function drawScore(game: Game): number {
+  if (game.stock.length > 0 || game.waste.length === 0) return 0;
+  return game.draw === 1 ? -100 : -20;
+}
+
+/** -2 tiap 10 detik bermain. */
+export const timePenalty = (seconds: number): number => 2 * Math.floor(Math.max(0, seconds) / 10);
+
+/** Bonus menang ala Windows: 700000 / detik, hanya untuk permainan >= 30 detik. */
+export const winBonus = (seconds: number): number => (seconds >= 30 ? Math.round(700000 / seconds) : 0);
+
+/* ---------- Petunjuk ---------- */
+
+export type Hint = { from: Loc; to: Dst } | { draw: true };
+
+/**
+ * Satu langkah yang benar-benar memajukan permainan, berurutan:
+ * naik ke fondasi -> deretan yang membuka kartu tertutup / mengosongkan kolom
+ * -> kartu waste ke tableau -> tarik stock. null = tidak ada langkah sama sekali.
+ * Memindah deretan antar tableau tanpa membuka apa pun tidak pernah disarankan.
+ */
+export function findHint(game: Game): Hint | null {
+  const fm = firstFoundationMove(game);
+  if (fm) return fm;
+
+  for (let i = 0; i < game.tableau.length; i++) {
+    const pile = game.tableau[i];
+    const index = pile.findIndex((c) => c.up);
+    if (index < 0) continue;
+    const from: Loc = { zone: "tableau", pile: i, index };
+    if (index === 0 && pile[0].rank === 13) continue; // Raja di dasar sudah di tempat terbaik
+    const to = autoMoveTarget(game, from);
+    if (to && to.zone === "tableau") return { from, to };
+  }
+
+  if (game.waste.length) {
+    const to = autoMoveTarget(game, { zone: "waste" });
+    if (to) return { from: { zone: "waste" }, to };
+  }
+
+  if (game.stock.length || game.waste.length) return { draw: true };
+  return null;
 }

@@ -1,6 +1,6 @@
 # Intern Countdown
 
-A single-page countdown to the last day of an internship — **29 January 2027, 16:00** local time — with daily motivational quotes, an anonymous live chat, and **38 mini-game cards** across four categories, most of them with a leaderboard.
+A single-page countdown to the last day of an internship — **29 January 2027, 16:00** local time — with daily motivational quotes, an anonymous live chat, and **51 mini-game cards** across five categories, most of them with a leaderboard.
 
 The UI is in Bahasa Indonesia. Built with Next.js 16, React 19, and Tailwind CSS 4, and deployed on Vercel.
 
@@ -11,7 +11,7 @@ The UI is in Bahasa Indonesia. Built with Next.js 16, React 19, and Tailwind CSS
   - **Work days only** — counts only working hours (Mon–Fri, 07:30–16:00), skips national holidays and *cuti bersama*, and freezes outside working hours.
 - **Quotes** that change with the time of day (morning, work, lunch break, after work, day off) and the day of the week.
 - **Anonymous bubble chat** — messages float up the screen for every visitor online at that moment, then vanish after 5 seconds. No accounts, no chat history.
-- **Games** — 38 cards in four categories (word, geography, math/logic, other) on a dedicated `/games` page. Each card links back to the countdown page with the game open, so a game URL can be shared.
+- **Games** — 51 cards in five categories (word, geography, math/logic, arcade, other) on a dedicated `/games` page. Each card links back to the countdown page with the game open, so a game URL can be shared.
 - **Per-game leaderboards** — top 10 players per game, with a second ranking value for win/loss games (fewest guesses, fastest time, and so on). Krillion also keeps a shared answer pool.
 - **Confetti** when the workday ends (once per day per device) and when the internship is over.
 - **Link previews** with an image and description when shared on WhatsApp, Telegram, X, and others.
@@ -27,8 +27,9 @@ The UI is in Bahasa Indonesia. Built with Next.js 16, React 19, and Tailwind CSS
 | --- | --- |
 | **Game Kata** (19) | Furdle, Dordle, Quordle, Octordle, Sedecordle, SpellBee, Connect, Squares, Combinations, Phrazle, Waffle, Crosswordle, Strands, Weaver, Word Search, Unwordle, Mothshot, CloseWord, Krillion |
 | **Game Geografi** (6) | Worldle, Globle, Flagle, Geo Riddle, Townle, GeoGuesser |
-| **Matematika & Logika** (6) | Cryptarithm, Numberle, Sudoku, 2048, Blue Puzzle, Minesweeper |
-| **Lainnya** (7) | Flappy Rupiah, Tes Buta Warna, Warna Beda, Solitaire, Snow Rider, Drift Boss, Block Blast |
+| **Matematika & Logika** (11) | Cryptarithm, Numberle, Sudoku, 2048, Blue Puzzle, Minesweeper, Memory, Tic-Tac-Go, Connect Four, Color Tiles, Puzzle 15 |
+| **Arkade** (10) | Tetris, Snake, PAC-MAN, Block Breaker, Space Invaders, Dino Run, Garden Gnomes, Flappy Rupiah, Snow Rider, Drift Boss |
+| **Lainnya** (5) | Tes Buta Warna, Warna Beda, Solitaire, Simon, Block Blast |
 
 Multidle is one game with four cards: Dordle, Quordle, Octordle, and Sedecordle (mode is stored in the URL as `&mode=0..3`).
 
@@ -37,6 +38,8 @@ Some games are more than they look:
 - **Flappy Rupiah** is a USD/IDR trading chart: flapping moves the exchange rate, and the score is the highest rate reached.
 - **Krillion** asks for the least-obvious answer to a prompt. Answers submitted by three or more players are automatically approved into the shared pool.
 - **Tes Buta Warna** is an Ishihara-style colour test, not a medical diagnosis.
+- **Mothshot** sends a moth climbing a ladder from the garden to the Moon: the closer the estimate, the higher it flies.
+- **PAC-MAN** uses the original arcade ghost targets and scatter/chase timing; **Tetris** uses SRS rotation with wall kicks; **Space Invaders** runs at the original 224×256 resolution.
 - **Warna Beda** shrinks the colour difference on every correct answer.
 
 Game logic lives in `lib/*.ts` as pure functions (no React, no browser APIs) and is covered by the test suite.
