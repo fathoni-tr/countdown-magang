@@ -390,3 +390,83 @@ export function assess(plates: { kind: PlateKind; digit: string }[], answers: st
   const type = level === "normal" ? null : ps >= ds + 2 ? "protan" : ds >= ps + 2 ? "deutan" : "campur";
   return { correct, total: plates.length, level, type, shaky: ctrlMiss > 0 };
 }
+
+/* ---------- ronde tersegel (papan peringkat, lib/runs/sealed.ts) ---------- */
+
+// Seed tes tidak pernah sampai ke klien: server membuat pelat dan mengirim titik-titiknya satu pelat per
+// langkah (pelat pertama di tiket, berikutnya sebagai umpan balik jawaban). Yang dikirim hanya posisi,
+// jari-jari, dan warna titik -- tanpa angka, jenis pelat, atau tanda titik angka. Satu tes penuh
+// (12 pelat x ~1000 titik) terlalu besar untuk sekali kirim, jadi pelat dikirim satu-satu.
+
+/** Titik yang dikirim ke klien (tanpa tanda `figure`). */
+export type PlateDot = { x: number; y: number; r: number; color: string };
+
+/** Jawaban sah per pelat. */
+export const ANSWERS: readonly string[] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", NONE];
+
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/** Titik -> base64 ringkas: per titik x, y, r (uint16, x100) + warna RGB = 9 byte. */
+export function encodeDots(dots: readonly PlateDot[]): string {
+  const b: number[] = [];
+  const u16 = (v: number) => {
+    const n = Math.max(0, Math.min(65535, Math.round(v * 100)));
+    b.push(n >> 8, n & 255);
+  };
+  for (const d of dots) {
+    u16(d.x);
+    u16(d.y);
+    u16(d.r);
+    const n = parseInt(d.color.slice(1), 16) || 0;
+    b.push((n >> 16) & 255, (n >> 8) & 255, n & 255);
+  }
+  let out = "";
+  for (let i = 0; i < b.length; i += 3) {
+    const n = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
+    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + (i + 1 < b.length ? B64[(n >> 6) & 63] : "=") + (i + 2 < b.length ? B64[n & 63] : "=");
+  }
+  return out;
+}
+
+/** Kebalikan encodeDots. Data rusak -> []. */
+export function decodeDots(s: unknown): PlateDot[] {
+  if (typeof s !== "string" || s.length % 4) return [];
+  const b: number[] = [];
+  for (let i = 0; i < s.length; i += 4) {
+    let n = 0, pad = 0;
+    for (let k = 0; k < 4; k++) {
+      const ch = s[i + k];
+      const v = ch === "=" ? (pad++, 0) : B64.indexOf(ch);
+      if (v < 0) return [];
+      n = (n << 6) | v;
+    }
+    b.push((n >> 16) & 255);
+    if (pad < 2) b.push((n >> 8) & 255);
+    if (pad < 1) b.push(n & 255);
+  }
+  const out: PlateDot[] = [];
+  const u16 = (i: number) => ((b[i] << 8) | b[i + 1]) / 100;
+  for (let i = 0; i + 9 <= b.length; i += 9) {
+    const hex = ((b[i + 6] << 16) | (b[i + 7] << 8) | b[i + 8]).toString(16).padStart(6, "0");
+    out.push({ x: u16(i), y: u16(i + 2), r: u16(i + 4), color: `#${hex}` });
+  }
+  return out;
+}
+
+/** Pelat ke-i tes dari seed, sudah dikodekan untuk dikirim ke klien. */
+export function plateCode(seed: number, i: number): string {
+  const s = makeTest(seed)[i];
+  return s ? encodeDots(makePlate(s.seed, s.digit, s.kind).dots) : "";
+}
+
+/** Umpan balik satu jawaban: p = pelat berikutnya, atau (selesai) r = [jenis, angka] semua pelat. */
+export type SealedFeedback = { p?: string; r?: [PlateKind, string][] };
+
+/** Server: nilai satu jawaban. `moves` = jawaban yang sudah diterima. */
+export function sealedAnswer(seed: number, moves: readonly unknown[], move: unknown): { feedback: SealedFeedback; done: boolean } | null {
+  const n = TEST_KINDS.length;
+  if (moves.length >= n || typeof move !== "string" || !ANSWERS.includes(move)) return null;
+  const i = moves.length + 1;
+  if (i < n) return { feedback: { p: plateCode(seed, i) }, done: false };
+  return { feedback: { r: makeTest(seed).map((s) => [s.kind, s.digit]) }, done: true };
+}

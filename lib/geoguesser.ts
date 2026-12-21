@@ -5,8 +5,12 @@
 // maps/embed biasa dan parameter panorama-nya dibuang, jadi yang tampil cuma
 // peta datar. Karena itu dipakai foto landmark dari Wikimedia Commons yang
 // URL-nya sudah diverifikasi ada (lihat tests/test-geoguesser.ts).
+//
+// Ronde tersegel (GEOGUESSER): tempat dari seed rahasia; foto dikirim lewat /api/run/photo (URL Wikimedia
+// tidak sampai ke klien), pin tiap ronde dinilai server dan lokasi asli baru dibuka setelah menebak.
 import { haversineKm } from "./geo/map";
 import { rng } from "./rng";
+import type { Verifier } from "./runs/types";
 
 export const ROUNDS = 5;
 /** Poin maksimum satu ronde (tepat di titik lokasi). */
@@ -146,6 +150,56 @@ export function pickPlaces(n = ROUNDS, avoid: readonly string[] = [], rand = Mat
   const pool = PLACES.filter((p) => !skip.has(p.id));
   return shuffle(pool.length >= n ? pool : PLACES, rand).slice(0, n);
 }
+
+/** Tercepat yang masuk akal per ronde (jam server): lihat foto, klik peta, Tebak, Ronde berikutnya. */
+export const MIN_MS_PER_ROUND = 2000;
+
+/** Pin [lat, lng] dalam batas UI. */
+export const isPin = (m: unknown): m is [number, number] =>
+  Array.isArray(m) &&
+  m.length === 2 &&
+  typeof m[0] === "number" &&
+  typeof m[1] === "number" &&
+  Number.isFinite(m[0]) &&
+  Number.isFinite(m[1]) &&
+  Math.abs(m[0]) <= PIN_LAT &&
+  Math.abs(m[1]) <= 180;
+
+/** Hasil satu ronde: jarak & poin pin + lokasi asli tempatnya (dibuka setelah menebak). */
+export type RoundF = { km: number; points: number; lat: number; lng: number; name: string; country: string; page: string };
+
+export const isRoundF = (f: unknown): f is RoundF => {
+  const x = f as RoundF | null;
+  return (
+    typeof x === "object" &&
+    x !== null &&
+    [x.km, x.points, x.lat, x.lng].every((n) => Number.isFinite(n)) &&
+    [x.name, x.country, x.page].every((t) => typeof t === "string")
+  );
+};
+
+/** Ronde GeoGuesser tersegel: 5 langkah pin; skor = total poin dihitung server (mode "max"). */
+export const GEOGUESSER: Verifier = {
+  mode: "max",
+  dailyCap: 50,
+  sealed: {
+    maxMoves: ROUNDS,
+    minStepMs: MIN_MS_PER_ROUND,
+    step(seed, _opt, moves, move) {
+      if (moves.length >= ROUNDS || !isPin(move)) return null;
+      const p = placesFromSeed(seed)[moves.length];
+      const a = scoreGuess(p, { lat: move[0], lng: move[1] });
+      const f: RoundF = { km: a.km, points: a.points, lat: p.lat, lng: p.lng, name: p.name, country: p.country, page: commonsPage(p.photo) };
+      return { feedback: f, done: moves.length + 1 >= ROUNDS };
+    },
+  },
+  // data = { opt, moves } dari token tersegel.
+  verify(data, ctx) {
+    if (typeof data !== "object" || data === null) return null;
+    const score = scorePins(ctx.seed, (data as { moves?: unknown }).moves);
+    return score === null ? null : { score };
+  },
+};
 
 /** Koordinat untuk ditampilkan: "6,2°S 106,8°T". */
 export function fmtCoord(lat: number, lng: number): string {

@@ -1,9 +1,12 @@
 // Logika Townle: tebak kota misteri dari bank kota di ./geo/cities.
-// Tiap tebakan dibandingkan jarak + arah, selisih populasi, negara, dan benua.
+// Tiap tebakan dibandingkan jarak + arah, selisih populasi, negara, dan benua. Ronde tersegel: semua
+// perbandingan dihitung server (TOWNLE), klien hanya menerima umpan balik; kota dibuka saat ronde selesai.
 import { byCode } from "./geo/countries";
 import { CITIES, cityByName, type City } from "./geo/cities";
 import { bearingDeg, haversineKm, normalizeName } from "./geo/map";
+import { MIN_MS_PER_GUESS, withStep } from "./geo/run";
 import { rng } from "./rng";
+import { sealedGuessVerifier, type GuessFeedback } from "./runs/guess";
 
 export const MAX_GUESSES = 6;
 
@@ -75,7 +78,7 @@ export function pickCity(avoid: string | null = null, rand = Math.random): City 
   return pool[Math.floor(rand() * pool.length)];
 }
 
-/** Kota misteri ronde dari seed tiket (klien & server). */
+/** Kota misteri ronde dari seed (server; klien hanya untuk tiket lokal). */
 export const townleAnswer = (seed: number): string => pickCity(null, rng(seed)).name;
 
 // ---------- perbandingan ----------
@@ -108,22 +111,41 @@ export function cityRow(guess: City, target: City): CityRow {
 export const fmtKm = (km: number) =>
   km === 0 ? "tepat" : km < 1 ? "< 1 km" : `${Math.round(km).toLocaleString("id-ID")} km`;
 
-/** Petunjuk sudah boleh dibuka? Dihitung dari tebakan salah. */
-export const hintOpen = (guesses: string[], answer: string) =>
-  guesses.filter((g) => g !== answer).length >= HINT_AFTER;
+/** Umpan balik satu tebakan (tanpa data kota misteri); `hint` = negara kota misteri setelah HINT_AFTER salah. */
+export type TownF = Omit<CityRow, "city" | "countryName"> & { hint?: string };
 
-export type Saved = { name: string; guesses: string[] };
+const base = sealedGuessVerifier<string, string, TownF>({
+  answer: townleAnswer,
+  valid: (m, _o, prev): m is string => typeof m === "string" && cityByName.has(m) && !prev.includes(m),
+  feedback: (a, g) => {
+    const { km, deg, pct, pop, sameCountry, sameContinent } = cityRow(cityByName.get(g)!, cityByName.get(a)!);
+    return { km: Math.round(km * 10) / 10, deg: Math.round(deg) % 360, pct, pop, sameCountry, sameContinent };
+  },
+  solved: (a, g) => a === g,
+  max: () => MAX_GUESSES,
+  maxMoves: MAX_GUESSES,
+  minStepMs: MIN_MS_PER_GUESS,
+  dailyCap: 60,
+});
 
-/** Validasi state tersimpan; null bila rusak. */
-export function parseSaved(raw: string | null): Saved | null {
-  try {
-    const s = JSON.parse(raw ?? "") as Saved;
-    if (typeof s?.name !== "string" || !cityByName.has(s.name)) return null;
-    if (!Array.isArray(s.guesses) || s.guesses.length > MAX_GUESSES) return null;
-    if (!s.guesses.every((g) => typeof g === "string" && cityByName.has(g))) return null;
-    if (new Set(s.guesses).size !== s.guesses.length) return null;
-    return { name: s.name, guesses: s.guesses };
-  } catch {
-    return null;
-  }
-}
+/** Ronde Townle. Semua tebakan sebelum ronde selesai salah, jadi petunjuk = tebakan ke-HINT_AFTER dst. */
+export const TOWNLE = withStep(base, (seed, moves, r) => {
+  const fb = r.feedback as GuessFeedback<TownF>;
+  if (!fb.done && moves.length + 1 >= HINT_AFTER) fb.f.hint = countryNameOf(cityByName.get(townleAnswer(seed))!);
+  return r;
+});
+
+export const isTownF = (f: unknown): f is TownF => {
+  const x = f as TownF | null;
+  return (
+    typeof x === "object" &&
+    x !== null &&
+    Number.isFinite(x.km) &&
+    Number.isFinite(x.deg) &&
+    Number.isFinite(x.pct) &&
+    (x.pop === "naik" || x.pop === "turun" || x.pop === "sama") &&
+    typeof x.sameCountry === "boolean" &&
+    typeof x.sameContinent === "boolean" &&
+    (x.hint === undefined || typeof x.hint === "string")
+  );
+};

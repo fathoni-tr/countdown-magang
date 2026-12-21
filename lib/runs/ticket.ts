@@ -4,7 +4,7 @@
 // dan sama di semua instance). Tanpa keduanya (dev lokal) = kunci acak per proses.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
-const secret: Buffer = (() => {
+export const runSecret: Buffer = (() => {
   const own = process.env.RUN_SECRET;
   if (own) return Buffer.from(own);
   const sk = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -14,7 +14,7 @@ const secret: Buffer = (() => {
 
 export const DEFAULT_TTL_MS = 4 * 60 * 60 * 1000;
 
-const sign = (body: string) => createHmac("sha256", secret).update(body).digest("base64url");
+const sign = (body: string) => createHmac("sha256", runSecret).update(body).digest("base64url");
 
 export type Ticket = { token: string; seed: number };
 

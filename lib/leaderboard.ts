@@ -115,13 +115,40 @@ async function sb(path: string, init?: RequestInit): Promise<Response> {
   return res;
 }
 
-/** Hasil penyimpanan satu ronde terverifikasi. */
-export type RunStatus = "ok" | "used" | "capped";
+/** Hasil penyimpanan satu ronde terverifikasi. "banned" = nama diblokir admin (tabel banned_names). */
+export type RunStatus = "ok" | "used" | "capped" | "banned";
 
 type Row = Entry & { at: number };
 const mem = new Map<GameId, Map<string, Row>>();
 const memRuns = new Map<string, { nonce: string; at: number }>();
 const memNonceRound = new Set<string>();
+const memSteps = new Map<string, { n: number; h: string; at: number }>();
+/** Dev lokal / tes: nama yang diblokir (cermin tabel banned_names). */
+export const memBanned = new Set<string>();
+
+/**
+ * Kunci langkah ronde tersegel (compare-and-swap): langkah ke-`from` boleh diterima SEKALI untuk satu
+ * nonce. Token lama tidak bisa dipakai lagi untuk mencoba langkah lain (oracle jawaban). Kiriman
+ * ulang langkah yang SAMA (hash sama) setelah diterima dianggap sukses supaya jaringan putus tidak
+ * membuat ronde macet. Lihat supabase/verified-runs.sql, fungsi advance_run.
+ */
+export async function advanceRun(nonce: string, from: number, hash: string): Promise<boolean> {
+  if (persistent) {
+    const res = await sb("rpc/advance_run", {
+      method: "POST",
+      body: JSON.stringify({ p_nonce: nonce, p_from: from, p_hash: hash }),
+    });
+    return ((await res.json()) as unknown) === true;
+  }
+  const now = Date.now();
+  const cur = memSteps.get(nonce);
+  if ((cur?.n ?? 0) === from) {
+    memSteps.set(nonce, { n: from + 1, h: hash, at: now });
+    if (memSteps.size > 50_000) for (const [k, v] of memSteps) if (now - v.at > 86_400_000) memSteps.delete(k);
+    return true;
+  }
+  return !!cur && cur.n === from + 1 && cur.h === hash;
+}
 
 /** Cache GET /api/leaderboard per papan; /api/run menghapus papan yang baru diisi. */
 export const topCache = new Map<GameId, { at: number; entries: Entry[] }>();
@@ -163,12 +190,13 @@ export async function recordRun(r: {
       }),
     });
     const s = (await res.json()) as unknown;
-    if (s === "ok" || s === "used" || s === "capped") return s;
+    if (s === "ok" || s === "used" || s === "capped" || s === "banned") return s;
     throw new Error(`submit_run: ${String(s)}`);
   }
   // Cermin semantik SQL untuk dev lokal / tes.
   const now = Date.now();
   const k = r.name.toLowerCase();
+  if (memBanned.has(k)) return "banned";
   const prefix = `${r.game}\u0000${k}\u0000`;
   let recent = 0;
   for (const [key, v] of memRuns) if (key.startsWith(prefix) && now - v.at < 86_400_000) recent++;

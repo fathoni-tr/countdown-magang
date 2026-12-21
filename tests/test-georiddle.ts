@@ -1,17 +1,24 @@
 import assert from "node:assert/strict";
+import { COUNTRIES } from "../lib/geo/countries";
 import {
   CELLS,
   CRITERIA,
   CRITERIA_BY_ID,
+  GEORIDDLE,
+  MAX_MOVES,
   PER_CELL_MIN,
   SPARE,
   cellAnswers,
+  isRiddle,
+  isRiddleF,
   isRiddleValid,
   newGeoRiddle,
-  parseGeoSaved,
+  riddleFromSeed,
   solveRiddle,
   validAnswer,
+  type Move,
   type Riddle,
+  type RiddleF,
 } from "../lib/georiddle";
 
 /** PRNG deterministik supaya tes bisa diulang persis. */
@@ -80,27 +87,53 @@ for (let i = 0; i < 100; i++) {
   for (const g of colGroups) assert.ok(!rowGroups.has(g), "kelompok baris & kolom harus terpisah");
 }
 
-// --- Simpan / pulihkan ---
+// --- View soal ---
 const r = newGeoRiddle(mulberry32(7));
-const sol = solveRiddle(r)!;
-const saved = { rows: r.rows, cols: r.cols, filled: [...Array(CELLS).fill(null)] as (string | null)[], wrongs: 1 };
-for (let i = 0; i < 4; i++) saved.filled[i] = sol[i];
-const round = parseGeoSaved(JSON.stringify(saved));
-assert.deepEqual(round, { rows: r.rows, cols: r.cols, filled: saved.filled, wrongs: 1 });
-
-assert.equal(parseGeoSaved(null), null);
-assert.equal(parseGeoSaved("bukan json"), null);
-assert.equal(parseGeoSaved(JSON.stringify({ ...saved, rows: ["region-asia", "region-asia", "land"] })), null, "kriteria ganda ditolak");
-assert.equal(parseGeoSaved(JSON.stringify({ ...saved, filled: new Array(8).fill(null) })), null, "9 sel wajib");
-assert.equal(parseGeoSaved(JSON.stringify({ ...saved, wrongs: -1 })), null);
-assert.equal(parseGeoSaved(JSON.stringify({ ...saved, wrongs: SPARE + 5 })), null);
-const dobel = { ...saved, filled: saved.filled.map((c, i) => (i < 2 ? sol[0] : c)) };
-assert.equal(parseGeoSaved(JSON.stringify(dobel)), null, "negara ganda ditolak");
-const salah = { ...saved, filled: saved.filled.map((c, i) => (i === 0 ? sol[8] : c)) };
-assert.equal(parseGeoSaved(JSON.stringify(salah)), null, "jawaban yang tidak cocok sel ditolak");
 const riddleSaja: Riddle = { rows: r.rows, cols: r.cols };
-assert.ok(isRiddleValid(riddleSaja));
+assert.ok(isRiddleValid(riddleSaja) && isRiddle(riddleSaja));
+assert.equal(isRiddle(null), false);
+assert.equal(isRiddle({ rows: ["region-asia", "region-asia", "land"], cols: r.cols }), false, "kriteria ganda ditolak");
+assert.equal(isRiddle({ rows: r.rows, cols: ["x", "y", "z"] }), false);
 
-console.log(`kriteria: ${CRITERIA.length}`);
-console.log(`300 soal Geo Riddle sah (${totalMs}ms, jawaban tersedikit per sel: ${terbesar.sel})`);
-console.log("semua tes Geo Riddle lulus");
+// --- Ronde tersegel (server) = ronde offline (klien): GEORIDDLE.sealed.step ---
+async function rounds() {
+  const sp = GEORIDDLE.sealed!;
+  assert.ok(sp.minStepMs >= 1000 && sp.maxMoves === MAX_MOVES && GEORIDDLE.dailyCap === 60 && GEORIDDLE.mode === "add");
+  const seed = 99;
+  const riddle = riddleFromSeed(seed);
+  assert.deepEqual(await sp.view!(seed, ""), riddle, "view = soal dari seed");
+  const sol = solveRiddle(riddle)!;
+  const wrong = COUNTRIES.find((c) => !validAnswer(riddle, 0, 0, c.code) && !sol.includes(c.code))!.code;
+  const step = async (moves: Move[], m: unknown) => (await sp.step(seed, "", moves, m))?.feedback as RiddleF | undefined;
+
+  const w = (await step([], [0, wrong]))!;
+  assert.ok(isRiddleF(w) && !w.ok && !w.done && w.solution === undefined);
+  assert.equal(w.rowOk, CRITERIA_BY_ID.get(riddle.rows[0])!.codes.includes(wrong));
+  const moves: Move[] = [[0, wrong]];
+  for (let cell = 0; cell < CELLS; cell++) {
+    if (cell > 0) {
+      assert.equal(await step(moves, [0, sol[1]]), undefined, "sel terisi ditolak");
+      assert.equal(await step(moves, [cell, sol[0]]), undefined, "negara terpakai ditolak");
+    }
+    const f = (await step(moves, [cell, sol[cell]]))!;
+    assert.ok(f.ok && f.rowOk && f.colOk);
+    assert.equal(f.done, cell === CELLS - 1);
+    moves.push([cell, sol[cell]]);
+  }
+  assert.equal(await step(moves, [0, "ID"]), undefined, "setelah menang ditolak");
+  for (const bad of [null, [0], [9, "ID"], [0.5, "ID"], ["0", "ID"], [0, "__proto__"], [0, "ID", 1]]) assert.equal(await step([], bad), undefined);
+  const v = (data: unknown) => GEORIDDLE.verify(data, { seed, issuedAt: 0, now: 1, ageMs: 1 });
+  assert.deepEqual(await v({ opt: "", moves }), { score: 1, best: 1 });
+
+  // Kalah: SPARE + 1 salah -> contoh jawaban lengkap dibuka.
+  const wrongs = COUNTRIES.filter((c) => !validAnswer(riddle, 0, 0, c.code)).map((c) => c.code);
+  const lose: Move[] = wrongs.slice(0, SPARE).map((c): Move => [0, c]);
+  const last = (await step(lose, [0, wrongs[SPARE]]))!;
+  assert.ok(last.done && !last.won && last.solution?.length === CELLS);
+  assert.deepEqual(await v({ opt: "", moves: [...lose, [0, wrongs[SPARE]]] }), { score: 0 });
+  assert.equal(await v({ opt: "", moves: moves.slice(0, -1) }), null, "belum selesai");
+  console.log(`kriteria: ${CRITERIA.length}`);
+  console.log(`300 soal Geo Riddle sah (${totalMs}ms, jawaban tersedikit per sel: ${terbesar.sel})`);
+  console.log("semua tes Geo Riddle lulus");
+}
+void rounds();

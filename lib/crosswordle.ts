@@ -1,6 +1,8 @@
 // Logika murni Crosswordle: kotak kata ganda 4x4 (setiap baris DAN kolom adalah
 // kata sah). Tidak menyentuh DOM/storage, jadi bisa diuji langsung dengan tsx.
 import { scoreGuess, type Mark } from "./games";
+import { rng } from "./rng";
+import type { SealedSpec } from "./runs/types";
 import { ANSWERS, WORDS } from "./words";
 
 export const N = 4;
@@ -125,3 +127,48 @@ export function applyGuess(sq: Square, solved: Solved, line: number, word: strin
 export const lineDone = (solved: Solved, line: number) => lineCells(line).every(([r, c]) => solved[r][c]);
 export const allSolved = (solved: Solved) => solved.every((r) => r.every(Boolean));
 export const lineName = (line: number) => (isRow(line) ? `B${line + 1}` : `K${line - N + 1}`);
+
+/* ---------- Ronde tersegel (lib/runs/sealed.ts) ----------
+ * Klien hanya melihat sel petunjuk awal (view). Langkah = [garis, kata]; server menilai warna dan sel
+ * hijau terbuka mengikuti warna itu. Kotak lengkap hanya ikut saat ronde selesai. */
+
+/** Sel petunjuk awal: [baris, kolom, huruf]. */
+export type View = { hints: [number, number, string][] };
+export type Feedback = { f: Mark[]; won: boolean; done: boolean; answer?: Square };
+
+/** Putar ulang langkah: null bila ada langkah tidak sah atau langkah setelah ronde selesai. */
+export function replay(seed: number, moves: readonly unknown[]) {
+  if (moves.length > MAX_GUESSES) return null;
+  const { sq, solved: start } = makeRound(rng(seed));
+  let solved = start;
+  let marks: Mark[] = [];
+  for (const m of moves) {
+    if (allSolved(solved) || !Array.isArray(m) || m.length !== 2) return null;
+    const [line, word] = m as unknown[];
+    if (typeof line !== "number" || !Number.isInteger(line) || line < 0 || line >= LINES) return null;
+    if (typeof word !== "string" || word.length !== N || !isWord(word) || lineDone(solved, line)) return null;
+    const r = applyGuess(sq, solved, line, word);
+    solved = r.solved;
+    marks = r.guess.marks;
+  }
+  const won = allSolved(solved);
+  return { sq, solved, marks, won, done: won || moves.length >= MAX_GUESSES };
+}
+
+/** Langkah ronde: dipakai server (seed rahasia) dan klien offline (seed lokal). */
+export const SEALED: SealedSpec = {
+  maxMoves: MAX_GUESSES,
+  minStepMs: 1000,
+  view(seed): View {
+    const { sq, solved } = makeRound(rng(seed));
+    const hints: View["hints"] = [];
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (solved[r][c]) hints.push([r, c, sq[r][c]]);
+    return { hints };
+  },
+  step(seed, _opt, moves, move) {
+    const st = replay(seed, [...moves, move]);
+    if (!st) return null;
+    const fb: Feedback = { f: st.marks, won: st.won, done: st.done, ...(st.done ? { answer: st.sq } : {}) };
+    return { feedback: fb, done: st.done };
+  },
+};

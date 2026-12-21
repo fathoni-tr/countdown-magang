@@ -1,25 +1,20 @@
-// Verifier papan peringkat untuk "furdle". Kontrak: lib/runs/types.ts; contoh lengkap: lib/runs/games/snake.ts.
+// Verifier papan peringkat untuk "furdle". Kontrak: lib/runs/types.ts.
 //
-// Klien: jawaban = pickAnswer(len, rng(ticket.seed)); saat menang mengirim { len, guesses }.
-// Server: buat ulang jawaban dari seed, periksa tiap tebakan ada di kamus dan jawaban baru tertebak di
-// tebakan terakhir. Skor 1 per menang (mode "add"), best = jumlah tebakan. Beruntun lama hanya hidup di
-// localStorage (tidak bisa dibuktikan: kekalahan cukup tidak dikirim), jadi papan menghitung menang.
-import { ROWS } from "../../games";
-import { isLen, isWord, pickAnswer } from "../../furdle";
-import { rng } from "../../rng";
-import { MIN_MS_PER_GUESS, isObj, strings, wonAtEnd } from "../../wordrun";
+// Ronde TERSEGEL (lib/runs/sealed.ts): seed tidak pernah sampai ke klien. Tiket dibuat dengan ?o=<panjang>,
+// tiap tebakan / bantuan ("?") dinilai server lewat /api/run/step (SEALED di lib/furdle.ts). Di akhir,
+// data = { opt, moves } dari token. Skor 1 per menang (mode "add"), best = jumlah tebakan kata (bantuan
+// tidak dihitung). Beruntun hanya statistik lokal (kekalahan cukup tidak dikirim).
+import { SEALED, replay } from "../../furdle";
+import { sealedData } from "../../wordrun";
 import type { Verifier } from "../types";
 
-export const verifier: Verifier | null = {
+export const verifier: Verifier = {
   mode: "add",
   dailyCap: 60,
-  maxBytes: 2048,
+  sealed: SEALED,
   verify(data, ctx) {
-    if (!isObj(data) || !isLen(data.len)) return null;
-    const len = data.len;
-    const guesses = strings(data.guesses, 1, ROWS, (w) => w.length === len && isWord(len, w));
-    if (!guesses || ctx.ageMs < guesses.length * MIN_MS_PER_GUESS) return null;
-    if (!wonAtEnd(guesses, pickAnswer(len, rng(ctx.seed)))) return null;
-    return { score: 1, best: guesses.length };
+    const d = sealedData(data);
+    const st = d && replay(ctx.seed, d.opt, d.moves);
+    return st?.won ? { score: 1, best: st.rows.length } : null;
   },
 };

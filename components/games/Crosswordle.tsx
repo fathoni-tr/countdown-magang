@@ -3,13 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import {
-  LINES, MAX_GUESSES, N, allSolved, applyGuess, isRow, isWord, lineCells, lineDone, makeRound,
-  type Guess, type Solved, type Square,
+  LINES, MAX_GUESSES, N, SEALED, allSolved, emptySolved, isRow, isWord, lineCells, lineDone,
+  type Feedback, type Guess, type Solved, type Square, type View,
 } from "@/lib/crosswordle";
 import type { Mark } from "@/lib/games";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
-import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
+import { playStep, stepError, viewOf } from "@/lib/wordplay";
 
 const WINS_KEY = "crosswordle-wins";
 
@@ -21,10 +21,22 @@ const MARK_CLASS: Record<Mark, string> = {
 
 const KEY_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 
-type Round = { ticket: RunTicket; sq: Square; solved: Solved; guesses: Guess[] };
+/**
+ * Ronde aktif. Kotak jawaban TIDAK ada di klien: `letters` hanya berisi sel yang sudah terbuka (petunjuk
+ * awal dari view + huruf hijau dari umpan balik). Tiap tebakan dinilai server (ronde tersegel) atau, kalau
+ * offline, oleh SEALED dengan seed lokal (lib/wordplay.ts). Kotak lengkap (`answer`) hanya saat selesai.
+ */
+type Round = { ticket: RunTicket; letters: string[][]; solved: Solved; guesses: Guess[]; answer?: Square };
 
-// Kotak & petunjuk awal dari seed tiket supaya server bisa membuat ulang rondenya.
-const fresh = (ticket: RunTicket): Round => ({ ticket, ...makeRound(rng(ticket.seed)), guesses: [] });
+function fresh(ticket: RunTicket, view: View): Round {
+  const letters = Array.from({ length: N }, () => Array<string>(N).fill(""));
+  const solved = emptySolved();
+  for (const [r, c, ch] of view.hints) {
+    letters[r][c] = ch;
+    solved[r][c] = true;
+  }
+  return { ticket, letters, solved, guesses: [] };
+}
 
 export default function Crosswordle() {
   // Dibuat setelah mount supaya hasil acak tidak beda antara server dan klien.
@@ -33,14 +45,19 @@ export default function Crosswordle() {
   const [cur, setCur] = useState("");
   const [msg, setMsg] = useState("");
   const [wins, setWins] = useState(0);
+  const [busy, setBusy] = useState(false);
   const req = useRef(0);
+  const sending = useRef(false);
 
   // Ronde baru menunggu tiket (biasanya sekejap); sementara itu papan lama tetap tampil.
   const again = useCallback(() => {
     const id = ++req.current;
-    void getTicket("crosswordle").then((t) => {
-      if (id !== req.current) return;
-      setRound(fresh(t));
+    void getTicket("crosswordle").then(async (t) => {
+      const view = (await viewOf(t, SEALED)) as View | undefined;
+      if (id !== req.current || !view) return;
+      sending.current = false;
+      setBusy(false);
+      setRound(fresh(t, view));
       setLine(0);
       setCur("");
       setMsg("");
@@ -76,44 +93,63 @@ export default function Crosswordle() {
     pick(inLine ? (isRow(line) ? N + c : r) : r);
   };
 
-  const submit = useCallback(() => {
-    if (!round || done) return;
+  const submit = useCallback(async () => {
+    if (!round || done || busy || sending.current) return;
     if (lineDone(round.solved, line)) return setMsg("Soal ini sudah selesai");
     if (cur.length < N) return setMsg("Kurang huruf");
     if (!isWord(cur)) return setMsg("Tidak ada di daftar kata");
-    const res = applyGuess(round.sq, round.solved, line, cur);
-    const guesses = [...round.guesses, res.guess];
-    setRound({ ...round, solved: res.solved, guesses });
+    const word = cur;
+    const id = req.current;
+    sending.current = true;
+    setBusy(true);
+    const moves = round.guesses.map((g) => [g.line, g.word]);
+    const r = await playStep(round.ticket, SEALED, "", moves, [line, word]);
+    if (id !== req.current) return;
+    sending.current = false;
+    setBusy(false);
+    if (!r.ok) return setMsg(stepError(r.reason));
+    const fb = r.feedback as Feedback;
+    // Huruf hijau membuka sel bersama (silang), sama dengan applyGuess di server.
+    const solved = round.solved.map((row) => row.slice());
+    const letters = round.letters.map((row) => row.slice());
+    lineCells(line).forEach(([rr, cc], i) => {
+      if (fb.f[i] !== "hit") return;
+      solved[rr][cc] = true;
+      letters[rr][cc] = word[i];
+    });
+    const guesses = [...round.guesses, { line, word, marks: fb.f }];
+    setRound({ ...round, solved, letters, guesses, ...(fb.answer ? { answer: fb.answer } : {}) });
     setCur("");
     setMsg("");
-    if (allSolved(res.solved)) {
+    if (fb.won) {
       void fire(false, () => {});
       const w = wins + 1;
       setWins(w);
       store.set(WINS_KEY, String(w));
-      // Server memutar ulang tebakan; skor = menang, seri = jumlah tebakan.
-      void submitRun(round.ticket, { guesses: guesses.map((g) => [g.line, g.word]) });
+      // Server sudah menilai tiap tebakan; skor = menang, seri = jumlah tebakan.
+      void submitRun(round.ticket, {});
     }
-  }, [cur, done, line, round, wins]);
+  }, [busy, cur, done, line, round, wins]);
 
   const type = useCallback(
     (ch: string) => {
-      if (done) return;
+      if (done || busy) return;
       setMsg("");
       setCur((c) => (c.length < N ? c + ch : c));
     },
-    [done],
+    [busy, done],
   );
   const back = useCallback(() => {
+    if (busy) return;
     setMsg("");
     setCur((c) => c.slice(0, -1));
-  }, []);
+  }, [busy]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof HTMLInputElement) return;
-      if (e.key === "Enter") return submit();
+      if (e.key === "Enter") return void submit();
       if (e.key === "Backspace") return back();
       if (/^[a-zA-Z]$/.test(e.key)) type(e.key.toLowerCase());
     };
@@ -192,7 +228,7 @@ export default function Crosswordle() {
                   {num > 0 && (
                     <span className="absolute left-1 top-0.5 text-[10px] font-medium tabular-nums text-[var(--dim)]">{num}</span>
                   )}
-                  {solvedCell ? round.sq[r][c] : typed ?? (lost ? round.sq[r][c] : "")}
+                  {solvedCell ? round.letters[r][c] : typed ?? (lost ? (round.answer?.[r][c] ?? "") : "")}
                 </button>
               );
             })}
@@ -244,7 +280,7 @@ export default function Crosswordle() {
             {!thisDone && !won && !lost && (
               <div className="flex gap-1">
                 {cells.map(([r, c], j) => {
-                  const ch = round.solved[r][c] ? round.sq[r][c] : cur[j];
+                  const ch = round.solved[r][c] ? round.letters[r][c] : cur[j];
                   return (
                     <span
                       key={j}
@@ -291,7 +327,7 @@ export default function Crosswordle() {
           <div className="flex w-full max-w-[420px] flex-col gap-1.5">
             {KEY_ROWS.map((row, i) => (
               <div key={row} className={"flex justify-center gap-1 " + (i === 1 ? "px-[5%]" : "")}>
-                {i === 2 && <Key wide label="Enter" onPress={submit} />}
+                {i === 2 && <Key wide label="Enter" onPress={() => void submit()} />}
                 {[...row].map((ch) => (
                   <Key key={ch} label={ch} mark={keyMark.get(ch)} onPress={() => type(ch)} />
                 ))}

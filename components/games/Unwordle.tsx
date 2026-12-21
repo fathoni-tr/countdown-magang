@@ -4,9 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import type { Mark } from "@/lib/games";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
-import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
-import { HINT_PENALTY, LEN, MAX_HINTS, checkGuess, fmtTime, makePuzzle, type Check, type Puzzle } from "@/lib/unwordle";
+import { HINT, HINT_PENALTY, LEN, MAX_HINTS, SEALED, checkGuess, fmtTime, type Check, type Feedback, type View } from "@/lib/unwordle";
+import { playStep, stepError, viewOf } from "@/lib/wordplay";
 
 const WINS_KEY = "unwordle-wins";
 const BEST_KEY = "unwordle-best";
@@ -37,13 +37,18 @@ const svg = {
 } as const;
 
 export default function Unwordle() {
-  // Teka-teki dibuat setelah mount supaya SSR tidak beda dengan klien.
-  const [pz, setPz] = useState<Puzzle | null>(null);
+  // Teka-teki dibuat setelah mount supaya SSR tidak beda dengan klien. Jawaban + pola memang terlihat
+  // (view); kata contoh untuk petunjuk tetap di server (ronde tersegel, lib/unwordle.ts).
+  const [pz, setPz] = useState<View | null>(null);
   const [ticket, setTicket] = useState<RunTicket | null>(null);
   const [fills, setFills] = useState<string[]>([]);
+  /** Langkah yang sudah diterima, untuk penilaian lokal saat offline. */
+  const [moves, setMoves] = useState<unknown[]>([]);
+  const [busy, setBusy] = useState(false);
   const [active, setActive] = useState(0);
   const [cur, setCur] = useState("");
-  const [hints, setHints] = useState<Record<number, number[]>>({});
+  /** Huruf petunjuk per baris: [posisi, huruf] dari umpan balik. */
+  const [hints, setHints] = useState<Record<number, [number, string][]>>({});
   const [msg, setMsg] = useState("");
   const [shake, setShake] = useState(0);
   const [help, setHelp] = useState(false);
@@ -54,20 +59,24 @@ export default function Unwordle() {
   const [wins, setWins] = useState(0);
   const [best, setBest] = useState(0);
   const req = useRef(0);
+  const sending = useRef(false);
 
-  // Teka-teki dari seed tiket (server membuatnya ulang). Tiket diminta tepat saat ronde dimulai karena
-  // waktu papan peringkat dihitung server sejak tiket dibuat; teka-teki lama tetap tampil sampai tiba.
+  // Teka-teki dari view tiket (server). Tiket diminta tepat saat ronde dimulai karena waktu papan
+  // peringkat dihitung server sejak tiket dibuat; teka-teki lama tetap tampil sampai tiba.
   const start = useCallback(() => {
     const id = ++req.current;
-    void getTicket("unwordle").then((tk) => {
-      if (id !== req.current) return;
-      const p = makePuzzle(rng(tk.seed));
+    void getTicket("unwordle").then(async (tk) => {
+      const p = (await viewOf(tk, SEALED)) as View | undefined;
+      if (id !== req.current || !p) return;
       const t = Date.now();
+      sending.current = false;
       setWins(Number(store.get(WINS_KEY)) || 0);
       setBest(Number(store.get(BEST_KEY)) || 0);
       setTicket(tk);
       setPz(p);
       setFills(p.patterns.map(() => ""));
+      setMoves([]);
+      setBusy(false);
       setActive(0);
       setCur("");
       setHints({});
@@ -95,25 +104,47 @@ export default function Unwordle() {
   const hintCount = Object.values(hints).reduce((s, a) => s + a.length, 0);
   const seconds = Math.floor((acc + (since !== null ? Math.max(0, now - since) : 0)) / 1000) + hintCount * HINT_PENALTY;
 
-  const reject = useCallback((reason: Exclude<Check, "ok">) => {
-    setMsg(REASON[reason]);
+  const reject = useCallback((text: string) => {
+    setMsg(text);
     setShake((n) => n + 1);
   }, []);
 
+  /** Kirim satu langkah; null = gagal (state ronde tidak berubah). */
+  const send = useCallback(
+    async (move: unknown): Promise<{ ok: true; fb: Feedback } | { ok: false; reason: string } | null> => {
+      if (!ticket || sending.current) return null;
+      const id = req.current;
+      sending.current = true;
+      setBusy(true);
+      const r = await playStep(ticket, SEALED, "", moves, move);
+      if (id !== req.current) return null;
+      sending.current = false;
+      setBusy(false);
+      if (!r.ok) return r;
+      setMoves([...moves, move]);
+      return { ok: true, fb: r.feedback as Feedback };
+    },
+    [moves, ticket],
+  );
+
   const commit = useCallback(
-    (word: string) => {
-      if (!pz || done || paused) return;
+    async (word: string) => {
+      if (!pz || done || paused || busy) return;
       const used = fills.filter((f, i) => f && i !== active);
       const res = checkGuess(word, pz.answer, pz.patterns[active], used);
-      if (res !== "ok") return reject(res);
+      if (res !== "ok") return reject(REASON[res]);
+      const row = active;
+      const r = await send([row, word]);
+      if (!r) return;
+      if (!r.ok) return reject(stepError(r.reason));
 
-      const next = fills.map((f, i) => (i === active ? word : f));
+      const next = fills.map((f, i) => (i === row ? word : f));
       setFills(next);
       setCur("");
       setMsg("");
       // Lanjut ke baris kosong berikutnya (ke bawah, lalu memutar ke atas).
       const n = next.length;
-      const to = Array.from({ length: n }, (_, k) => (active + 1 + k) % n).find((i) => !next[i]);
+      const to = Array.from({ length: n }, (_, k) => (row + 1 + k) % n).find((i) => !next[i]);
       if (to !== undefined) return setActive(to);
 
       const t = Date.now();
@@ -127,39 +158,40 @@ export default function Unwordle() {
       setBest(b);
       store.set(WINS_KEY, String(w));
       store.set(BEST_KEY, String(b));
-      // Server memeriksa isian; waktu papan = jam server sejak tiket + penalti petunjuk.
-      if (ticket) void submitRun(ticket, { fills: next, hints: hintCount });
+      // Server sudah menilai tiap isian; waktu papan = jam server sejak tiket + penalti petunjuk.
+      if (ticket) void submitRun(ticket, {});
       void fire(false, () => {});
     },
-    [acc, active, best, done, fills, hintCount, paused, pz, reject, since, ticket, wins],
+    [acc, active, best, busy, done, fills, hintCount, paused, pz, reject, send, since, ticket, wins],
   );
 
   const type = useCallback(
     (ch: string) => {
-      if (!pz || done || paused) return;
+      if (!pz || done || paused || busy) return;
       setMsg("");
       if (cur.length >= LEN) return;
       const w = cur + ch;
       setCur(w);
       // Baris penuh langsung diperiksa; kalau salah hurufnya tetap tinggal untuk dihapus.
-      if (w.length === LEN) commit(w);
+      if (w.length === LEN) void commit(w);
     },
-    [commit, cur, done, paused, pz],
+    [busy, commit, cur, done, paused, pz],
   );
 
   const back = useCallback(() => {
+    if (busy) return;
     setMsg("");
     setCur((c) => c.slice(0, -1));
-  }, []);
+  }, [busy]);
 
   const select = useCallback(
     (r: number) => {
-      if (done || paused || fills[r]) return;
+      if (done || paused || busy || fills[r]) return;
       setActive(r);
       setCur("");
       setMsg("");
     },
-    [done, fills, paused],
+    [busy, done, fills, paused],
   );
 
   const moveRow = useCallback(
@@ -173,14 +205,16 @@ export default function Unwordle() {
     [active, fills, select],
   );
 
-  const hint = () => {
-    if (!pz || done || paused || hintCount >= MAX_HINTS) return;
-    const word = pz.hidden[active];
-    const have = hints[active] ?? [];
-    const left = [...word].map((_, i) => i).filter((i) => !have.includes(i) && cur[i] !== word[i]);
-    if (!left.length) return setMsg("Baris ini sudah cukup terbuka");
-    const i = left[Math.floor(Math.random() * left.length)];
-    setHints({ ...hints, [active]: [...have, i] });
+  // Petunjuk dinilai server: membuka satu huruf kata contoh baris aktif (yang belum benar di ketikan).
+  const hint = async () => {
+    if (!pz || done || paused || busy || hintCount >= MAX_HINTS) return;
+    const row = active;
+    const have = hints[row] ?? [];
+    if (have.length >= LEN) return setMsg("Baris ini sudah cukup terbuka");
+    const r = await send([row, HINT, cur]);
+    if (!r) return;
+    if (!r.ok) return setMsg(r.reason === "bad-move" ? "Baris ini sudah cukup terbuka" : stepError(r.reason));
+    if (r.fb.hint) setHints((h) => ({ ...h, [row]: [...(h[row] ?? []), r.fb.hint!] }));
     setMsg(`Petunjuk: +${HINT_PENALTY} detik`);
   };
 
@@ -201,7 +235,7 @@ export default function Unwordle() {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === "Enter") {
         e.preventDefault();
-        return commit(cur);
+        return void commit(cur);
       }
       if (e.key === "Backspace") return back();
       if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -274,7 +308,7 @@ export default function Unwordle() {
               }
             >
               {pat.map((m, i) => {
-                const ghost = !word[i] && ghosts.includes(i);
+                const ghost = !word[i] ? ghosts.find(([j]) => j === i)?.[1] : undefined;
                 const caret = isActive && i === Math.min(cur.length, LEN - 1) && !filled;
                 return (
                   <span
@@ -287,7 +321,7 @@ export default function Unwordle() {
                       (!isActive && !filled && !done && !paused ? " opacity-80" : "")
                     }
                   >
-                    {paused ? "" : (word[i] ?? (ghost ? <span className="opacity-50">{pz.hidden[r][i]}</span> : ""))}
+                    {paused ? "" : (word[i] ?? (ghost ? <span className="opacity-50">{ghost}</span> : ""))}
                   </span>
                 );
               })}
@@ -345,7 +379,7 @@ export default function Unwordle() {
         {KEY_ROWS.map((row, ri) => (
           <div key={row} className="flex justify-center gap-1.5">
             {ri === 2 && (
-              <Key wide label={`Petunjuk, sisa ${MAX_HINTS - hintCount}`} onPress={hint} disabled={done || hintCount >= MAX_HINTS}>
+              <Key wide label={`Petunjuk, sisa ${MAX_HINTS - hintCount}`} onPress={() => void hint()} disabled={done || busy || hintCount >= MAX_HINTS}>
                 <svg {...svg} className="size-5">
                   <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.3.3.5.7.5 1.1v1h6v-1c0-.4.2-.8.5-1.1A6 6 0 0 0 12 3Z" />
                 </svg>

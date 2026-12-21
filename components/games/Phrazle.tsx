@@ -3,12 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import { MARK_RANK, type Mark } from "@/lib/games";
-import { MAX_HINTS, PHRASES, ROWS, lettersOnly, pickHintPos, pickPhrase, scorePhrase, wordLengths } from "@/lib/phrazle";
-import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { HINT, MAX_HINTS, PRACTICE, ROWS, phrazleStep, pickPhrase, wordLengths, type PhrazleFeedback } from "@/lib/phrazle";
+import { getTicket, stepRun, submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
+import { stepError } from "@/lib/stepError";
 import { store } from "@/lib/storage";
 
 const WINS_KEY = "phrazle-wins";
+/** Ronde berjalan (lanjut setelah muat ulang): token tersegel/seed lokal, view, riwayat langkah. */
+const RUN_KEY = "phrazle-run";
 const KEY_ROWS = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
 
 const MARK_CLASS: Record<Mark, string> = {
@@ -40,93 +43,182 @@ const Backspace = () => (
   </svg>
 );
 
+type View = { lens: number[]; cat: string };
+type Hist = { m: string; fb: PhrazleFeedback }[];
+/** token null = offline: frasa latihan dari seed lokal, dinilai di klien, tidak masuk papan. */
+type Saved = { token: string | null; seed: number; view: View; hist: Hist };
+type Run = { t: RunTicket; text: string | null; view: View; hist: Hist };
+
+const isView = (v: unknown): v is View =>
+  typeof v === "object" && v !== null && Array.isArray((v as View).lens) && (v as View).lens.every((n) => Number.isInteger(n) && n > 0) && typeof (v as View).cat === "string";
+
+const isDone = (h: Hist) => h.some((x) => x.fb.k === "row" && x.fb.done);
+
+function loadRun(): Saved | null {
+  try {
+    const s = JSON.parse(store.get(RUN_KEY) || "null") as Saved | null;
+    if (!s || !isView(s.view) || !Array.isArray(s.hist) || typeof s.seed !== "number" || isDone(s.hist)) return null;
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+function saveRun(r: Run) {
+  const s: Saved = { token: r.t.token, seed: r.t.seed, view: r.view, hist: r.hist };
+  store.set(RUN_KEY, isDone(r.hist) ? "" : JSON.stringify(s));
+}
+
 export default function Phrazle() {
-  // Indeks diisi setelah mount supaya SSR tidak beda dengan klien.
-  const [idx, setIdx] = useState<number | null>(null);
-  const [rows, setRows] = useState<string[]>([]);
+  // Ronde diisi setelah mount supaya SSR tidak beda dengan klien.
+  const [view, setView] = useState<View | null>(null);
+  const [local, setLocal] = useState(false);
+  const [hist, setHist] = useState<Hist>([]);
   const [cur, setCur] = useState("");
-  const [revealed, setRevealed] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [shake, setShake] = useState(0);
   const [wins, setWins] = useState(0);
   const [help, setHelp] = useState(false);
-  // Frasa dipilih dari seed tiket papan peringkat (server membuat ulang frasa yang sama).
-  const ticket = useRef<RunTicket | null>(null);
+  // Ronde online TERSEGEL: frasa dipilih & dinilai server (lib/runs/games/phrazle.ts); klien hanya
+  // tahu bentuk frasa + kategori, jawabannya baru datang di umpan balik baris terakhir.
+  const run = useRef<Run | null>(null);
+  const busyRef = useRef(false);
   const gen = useRef(0);
 
-  const start = useCallback(async () => {
-    const my = ++gen.current;
-    setWins(Number(store.get(WINS_KEY)) || 0);
-    setIdx(null);
-    const t = await getTicket("phrazle");
-    // Tombol "Frasa baru" ditekan lagi sebelum tiket datang: tiket lama dibuang.
-    if (my !== gen.current) return;
-    ticket.current = t;
-    setIdx(pickPhrase(rng(t.seed)));
-    setRows([]);
+  const begin = useCallback((r: Run) => {
+    run.current = r;
+    busyRef.current = false;
+    setBusy(false);
+    setView(r.view);
+    setLocal(!r.t.token);
+    setHist(r.hist);
     setCur("");
-    setRevealed([]);
     setMsg("");
   }, []);
+
+  const start = useCallback(
+    async (resume: boolean) => {
+      const my = ++gen.current;
+      setWins(Number(store.get(WINS_KEY)) || 0);
+      const s = resume ? loadRun() : null;
+      if (s) {
+        const t: RunTicket = { game: "phrazle", token: s.token, seed: s.seed, ...(s.token ? { sealed: true, view: s.view } : {}) };
+        return begin({ t, text: s.token ? null : pickPhrase(PRACTICE, rng(s.seed)).text, view: s.view, hist: s.hist });
+      }
+      run.current = null;
+      setView(null);
+      const t = await getTicket("phrazle");
+      // Tombol "Frasa baru" ditekan lagi sebelum tiket datang: tiket lama dibuang.
+      if (my !== gen.current) return;
+      let r: Run;
+      if (t.sealed && t.token && isView(t.view)) r = { t, text: null, view: t.view, hist: [] };
+      else {
+        // Offline / server menolak: frasa latihan, tidak dikirim ke papan.
+        t.token = null;
+        const ph = pickPhrase(PRACTICE, rng(t.seed));
+        r = { t, text: ph.text, view: { lens: wordLengths(ph.text), cat: ph.hint }, hist: [] };
+      }
+      saveRun(r);
+      begin(r);
+    },
+    [begin],
+  );
 
   // Ronde & statistik localStorage baru dibaca setelah mount (SSR aman).
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void start();
+    void start(true);
   }, [start]);
 
-  const phrase = idx === null ? null : PHRASES[idx];
-  const text = phrase?.text ?? "";
-  const answer = lettersOnly(text);
-  const won = rows.length > 0 && rows[rows.length - 1] === answer;
-  const lost = !won && rows.length >= ROWS;
-  const done = won || lost;
+  const rows = useMemo(
+    () => hist.flatMap((h) => (h.fb.k === "row" ? [{ g: h.m, ...h.fb }] : [])),
+    [hist],
+  );
+  const revealed = useMemo(() => new Map(hist.flatMap((h) => (h.fb.k === "hint" ? [[h.fb.i, h.fb.ch] as const] : []))), [hist]);
+  const last = rows[rows.length - 1];
+  const won = !!last?.won;
+  const done = !!last?.done;
+  const lost = done && !won;
+  const L = view ? view.lens.reduce((a, b) => a + b, 0) : 0;
 
   const reject = useCallback((t: string) => {
     setMsg(t);
     setShake((n) => n + 1);
   }, []);
 
-  const submit = useCallback(() => {
-    if (!phrase || done) return;
-    if (cur.length < answer.length) return reject("Kurang huruf");
-    const next = [...rows, cur];
-    setRows(next);
-    setCur("");
+  /** Kirim satu langkah: online ke server (/api/run/step), offline dinilai lokal. null = gagal/ditolak. */
+  const play = useCallback(
+    async (move: string): Promise<PhrazleFeedback | null> => {
+      const r = run.current;
+      if (!r || busyRef.current) return null;
+      busyRef.current = true;
+      setBusy(true);
+      let fb: PhrazleFeedback | null;
+      if (r.t.token) {
+        const res = await stepRun(r.t, move);
+        if (run.current !== r) return null; // ronde sudah diganti
+        if (!res.ok) {
+          busyRef.current = false;
+          setBusy(false);
+          reject(stepError(res.reason));
+          return null;
+        }
+        fb = res.feedback as PhrazleFeedback;
+      } else fb = phrazleStep(r.text!, r.t.seed, r.hist.map((h) => h.m), move);
+      busyRef.current = false;
+      setBusy(false);
+      if (!fb) {
+        reject("Langkah tidak sah");
+        return null;
+      }
+      r.hist = [...r.hist, { m: move, fb }];
+      setHist(r.hist);
+      saveRun(r);
+      if (fb.k === "row" && fb.done) {
+        // Ronde selesai: server menilai dari langkah di dalam token (data klien diabaikan).
+        if (r.t.token) void submitRun(r.t, {});
+        if (fb.won) {
+          const n = (Number(store.get(WINS_KEY)) || 0) + 1;
+          setWins(n);
+          store.set(WINS_KEY, String(n));
+          void fire(false, () => {});
+        }
+      }
+      return fb;
+    },
+    [reject],
+  );
+
+  const submit = useCallback(async () => {
+    if (!view || done || busy) return;
+    if (cur.length < L) return reject("Kurang huruf");
     setMsg("");
-    if (cur === answer || next.length >= ROWS) {
-      // Ronde selesai (menang atau kalah): kirim semua baris, server menilai sendiri.
-      if (ticket.current) void submitRun(ticket.current, { rows: next });
-      ticket.current = null;
-    }
-    if (cur === answer) {
-      const n = wins + 1;
-      setWins(n);
-      store.set(WINS_KEY, String(n));
-      void fire(false, () => {});
-    }
-  }, [answer, cur, done, phrase, reject, rows, wins]);
+    if (await play(cur)) setCur("");
+  }, [L, busy, cur, done, play, reject, view]);
 
   const type = useCallback(
     (ch: string) => {
-      if (!phrase || done) return;
+      if (!view || done || busy) return;
       setMsg("");
-      setCur((c) => (c.length < answer.length ? c + ch : c));
+      setCur((c) => (c.length < L ? c + ch : c));
     },
-    [answer.length, done, phrase],
+    [L, busy, done, view],
   );
 
   const back = useCallback(() => {
+    if (busy) return;
     setMsg("");
     setCur((c) => c.slice(0, -1));
-  }, []);
+  }, [busy]);
 
-  const hint = () => {
-    if (!phrase || done || revealed.length >= MAX_HINTS) return;
-    const i = pickHintPos(text, rows, revealed);
-    if (i === null) return reject("Semua huruf sudah ketahuan");
-    setRevealed([...revealed, i]);
+  const hint = async () => {
+    if (!view || done || busy || revealed.size >= MAX_HINTS) return;
+    // Posisi yang masih bisa dibuka: belum pernah tepat & belum dibuka (tanpa tahu jawabannya).
+    const open = Array.from({ length: L }, (_, i) => i).filter((i) => !revealed.has(i) && !rows.some((r) => r.f[i] === "hit"));
+    if (!open.length) return reject("Semua huruf sudah ketahuan");
     setMsg("");
+    await play(HINT);
   };
 
   useEffect(() => {
@@ -136,7 +228,7 @@ export default function Phrazle() {
       if (e.key === "Enter") {
         // Cegah Enter juga "mengeklik" tombol papan tik yang sedang fokus.
         e.preventDefault();
-        return submit();
+        return void submit();
       }
       if (e.key === "Backspace") return back();
       if (/^[a-zA-Z]$/.test(e.key)) type(e.key.toUpperCase());
@@ -148,31 +240,31 @@ export default function Phrazle() {
   // Warna papan tik: penilaian terbaik yang pernah didapat tiap huruf.
   const keyMark = useMemo(() => {
     const m: Record<string, Mark> = {};
-    for (const g of rows) {
-      const marks = scorePhrase(g, text);
+    for (const { g, f } of rows) {
       for (let i = 0; i < g.length; i++) {
         const prev = m[g[i]];
-        if (!prev || MARK_RANK[marks[i]] > MARK_RANK[prev]) m[g[i]] = marks[i];
+        if (!prev || MARK_RANK[f[i]] > MARK_RANK[prev]) m[g[i]] = f[i];
       }
     }
     return m;
-  }, [rows, text]);
+  }, [rows]);
 
-  if (!phrase) return <div className="w-[min(94vw,480px)] text-sm text-[var(--dim)]">Memuat…</div>;
+  if (!view) return <div className="w-[min(94vw,480px)] text-sm text-[var(--dim)]">Memuat…</div>;
 
-  const lens = wordLengths(text);
-  const L = answer.length;
+  const lens = view.lens;
   const n = lens.length;
   // Ukuran kotak menyesuaikan panjang frasa supaya satu baris muat sebaris di
   // layar lebar; di ponsel kotak berhenti di 22px dan kata turun ke baris baru.
   const tile = `clamp(22px, calc((min(96vw, 860px) - 24px - ${4 * (L - n)}px) / ${L + 0.6 * (n - 1)}), 48px)`;
-  const hintsLeft = MAX_HINTS - revealed.length;
+  const hintsLeft = MAX_HINTS - revealed.size;
 
   const status = won
     ? `Hebat! Terpecahkan dalam ${rows.length} tebakan.`
     : lost
-      ? `Jawabannya: ${text}`
-      : msg || (rows.length ? `Sisa ${ROWS - rows.length} tebakan` : "Mulai menebak!");
+      ? `Jawabannya: ${last?.answer ?? ""}`
+      : busy
+        ? "Menilai…"
+        : msg || (rows.length ? `Sisa ${ROWS - rows.length} tebakan` : "Mulai menebak!");
 
   return (
     <div className="flex w-[min(96vw,860px)] flex-col items-center gap-3" style={{ "--t": tile } as React.CSSProperties}>
@@ -183,10 +275,10 @@ export default function Phrazle() {
         <div className="text-center">
           <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">Phrazle</div>
           <div className="text-[11px] text-[var(--dim)]">
-            {phrase.hint} · Frasa #{idx! + 1} · {wins} menang
+            {view.cat} · {local ? "Latihan offline (tidak masuk papan)" : `${wins} menang`}
           </div>
         </div>
-        <IconBtn label="Frasa baru" onClick={start}>
+        <IconBtn label="Frasa baru" onClick={() => void start(false)}>
           <Refresh />
         </IconBtn>
       </div>
@@ -206,7 +298,7 @@ export default function Phrazle() {
       <p className="min-h-5 text-center text-xs font-medium text-[var(--fg)]" aria-live="polite">
         {status}
         {done && (
-          <button type="button" onClick={start} className="ml-2 text-[var(--accent)] underline underline-offset-4">
+          <button type="button" onClick={() => void start(false)} className="ml-2 text-[var(--accent)] underline underline-offset-4">
             Main lagi
           </button>
         )}
@@ -216,8 +308,8 @@ export default function Phrazle() {
         {Array.from({ length: ROWS }, (_, r) => {
           const submitted = r < rows.length;
           const active = !done && r === rows.length;
-          const word = submitted ? rows[r] : active ? cur : "";
-          const marks = submitted ? scorePhrase(rows[r], text) : null;
+          const word = submitted ? rows[r].g : active ? cur : "";
+          const marks = submitted ? rows[r].f : null;
           let off = 0;
           return (
             <div
@@ -238,7 +330,7 @@ export default function Phrazle() {
                   <div key={wi} className="flex gap-1">
                     {Array.from({ length: len }, (_, k) => {
                       const i = from + k;
-                      const isHint = !submitted && !word[i] && active && revealed.includes(i);
+                      const isHint = !submitted && !word[i] && active && revealed.has(i);
                       return (
                         <span
                           key={i}
@@ -254,7 +346,7 @@ export default function Phrazle() {
                           }
                           style={marks ? { animationDelay: `${Math.min(i, 20) * 40}ms` } : undefined}
                         >
-                          {word[i] ?? (isHint ? answer[i] : "")}
+                          {word[i] ?? (isHint ? revealed.get(i) : "")}
                         </span>
                       );
                     })}
@@ -270,7 +362,7 @@ export default function Phrazle() {
         {KEY_ROWS.map((row, ri) => (
           <div key={row} className="flex justify-center gap-1.5">
             {ri === 2 && (
-              <Key wide onPress={submit} label="Kirim">
+              <Key wide onPress={() => void submit()} label="Kirim">
                 ENTER
               </Key>
             )}
@@ -282,8 +374,8 @@ export default function Phrazle() {
             {ri === 1 && (
               <button
                 type="button"
-                onClick={hint}
-                disabled={done || hintsLeft === 0}
+                onClick={() => void hint()}
+                disabled={done || busy || hintsLeft === 0}
                 aria-label={`Petunjuk, sisa ${hintsLeft}`}
                 className="flex h-12 max-w-[56px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg bg-[var(--accent)] text-[var(--bg)] shadow-[0_3px_0_color-mix(in_oklab,var(--accent)_60%,black)] transition-opacity disabled:opacity-40"
               >

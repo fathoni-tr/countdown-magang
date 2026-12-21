@@ -84,6 +84,18 @@ Without the Supabase pair, leaderboards and Krillion answers live in server memo
 1. In the Supabase SQL editor, run `supabase/verified-runs.sql` (verified leaderboard) and `supabase/krillion.sql` (Krillion answers). Both are safe to run repeatedly.
 2. Add both variables to the deployment environment and redeploy.
 3. Upgrading from the old leaderboard: after deploying, run `supabase/import-old-scores.sql`. It copies every old score into the new board (nothing is deleted; the old `leaderboard` table stays as an archive), skips only the known fake `Lab AP` rows, and drops the old `submit_score` function that accepted raw scores.
+4. Blocking a cheater: add the name to `supabase/purge-cheaters.sql` and run it. The name goes into `banned_names` (every later submission is answered `banned`) and all its scores are deleted.
+
+### Why scores can't be faked
+
+Client-submitted numbers are never stored. A round is a server story:
+
+- **`GET /api/run`** issues a ticket. The server picks the seed; the client never learns the answer.
+- **Puzzles from the seed** (`?o=` picks the level / word length / daily day): the client replays the *same pure logic* as the server and the server stores its own recomputation (`verify`), so a client score cannot exceed the real board. The written rounds are replayed from the recorded moves — e.g. a sokoban/15-puzzle/tetris move log that doesn't win is rejected.
+- **Hidden answers** (Wordle-likes, geo guesses, memory, minesweeper, hidden word lists, Waffle, Solitaire, Blue Puzzle, Ishihara): *sealed* rounds. `lib/runs/sealed.ts` keeps `{seed, moves, timing}` inside an AES-GCM token; the seed is never sent. The client only gets a `view` (what the player sees) and asks the server for one `POST /api/run/step` per move. Feedback comes back only after the step is locked in (`advance_run`, compare-and-swap per nonce), so an old token cannot be reused to probe guesses, and steps are paced by the *server clock* (`minStepMs`), so a bot cannot compress a round.
+- Per-player daily caps (`dailyCap`), single-use round keys (`score_runs`), a name/`origin` cross-site check, and per-IP rate limits bound the farming that would remain even with honest rounds.
+
+Residual: games whose full state is public (Sudoku, 2048, action games, Puzzle 15, ...) can still be solved by a scripted player at human speed — that is bounded only by pacing, caps, and the "can I prove the round" rule. Games whose answer is an image (Ishihara plates, flags, silhouettes, Wikimedia photos) can still be read by a computer-vision bot.
 
 No table seed is needed for Krillion: the server inserts the built-in answers from `lib/krillion.ts` lazily on first use.
 
@@ -130,6 +142,8 @@ app/
   api/chat/route.ts    Chat endpoint: POST sends, GET streams (SSE)
   api/leaderboard/route.ts  Leaderboard top 10 (read only, CDN-cached)
   api/run/route.ts     Round tickets and verified score submission
+  api/run/step/route.ts    One server-judged move of a sealed round
+  api/run/photo/route.ts   GeoGuesser photo proxy (photo only after its round is played)
   api/krillion/route.ts     Krillion prompts, shared answers, and ranking
 components/
   Countdown.tsx        Flip clock and mode toggle
@@ -153,6 +167,8 @@ lib/
   chat/moderation.ts   Message cleanup and word filter (server-only)
   leaderboard.ts       Leaderboard storage: Supabase or memory
   runs/                Round tickets + one server-side verifier per game (runs/games/<id>.ts)
+  runs/sealed.ts       Sealed rounds: AES-GCM ticket holding the secret seed and the judged moves
+  runs/guess.ts        Sealed-round helper for "one answer in N guesses" games
   http.ts              Capped body reads and per-IP rate limiting for API routes
   krillion-store.ts    Krillion answer storage: Supabase or memory
   game-list.ts         Game ids, names, categories, and links
@@ -172,11 +188,12 @@ scripts/
   gen-geo.mjs          Generates lib/geo/countries.ts
   krillion-sim.ts      Checks which typed answers Krillion does not know
 supabase/
-  verified-runs.sql    Verified leaderboard tables and submit_run RPC
+  verified-runs.sql    Verified leaderboard tables, submit_run and advance_run RPCs
+  purge-cheaters.sql   Bans a name and deletes its scores
   import-old-scores.sql  One-off copy of the old leaderboard into the verified one
   schema.sql, leaderboard-best.sql  Old (unverified) leaderboard, kept for reference
   krillion.sql         Krillion answers table and RPC
-tests/                 31 self-checks run by npm test
+tests/                 self-checks run by npm test (including the sealed-round route tests)
 ```
 
 ## How the chat works

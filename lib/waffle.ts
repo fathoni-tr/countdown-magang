@@ -126,5 +126,54 @@ export function marks(g: Grid, sol: Grid): (Mark | null)[] {
 
 export const isSolved = (g: Grid, sol: Grid) => g.every((ch, i) => ch === sol[i]);
 
+/* ---------- ronde tersegel (papan peringkat, lib/runs/sealed.ts) ---------- */
+
+// Solusi hanya ada di server. Klien menerima huruf acak + warnanya, mengirim tiap tukar [a, b], dan
+// menerima warna sesudahnya. Solusi baru dikirim saat kalah (kehabisan tukar).
+
+/** Tiket: huruf acak + warnanya (tanpa solusi). */
+export type WaffleView = { g: Grid; m: (Mark | null)[] };
+/** Umpan balik satu tukar: m = warna baru, s = solusi (hanya saat kalah). */
+export type WaffleFeedback = { m: (Mark | null)[]; s?: Grid };
+
+export function waffleView(rnd: () => number): WaffleView {
+  const pz = makePuzzle(rnd);
+  return { g: pz.grid, m: marks(pz.grid, pz.solution) };
+}
+
+const isCell = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) < N * N && !isHole(x as number);
+export const isSwap = (s: unknown): s is [number, number] => Array.isArray(s) && s.length === 2 && isCell(s[0]) && isCell(s[1]) && s[0] !== s[1];
+
+/** Putar ulang tukar. null = ada tukar rusak / tukar setelah grid selesai / kelebihan tukar. */
+function applySwaps(pz: { grid: Grid; solution: Grid }, swaps: readonly unknown[]): Grid | null {
+  if (swaps.length > MAX_SWAPS) return null;
+  let g = pz.grid;
+  for (const s of swaps) {
+    if (!isSwap(s) || isSolved(g, pz.solution)) return null;
+    g = swap(g, s[0], s[1]);
+  }
+  return g;
+}
+
+/** Server: nilai satu tukar. Selesai = menang atau tukar habis. */
+export function sealedSwap(rnd: () => number, swaps: readonly unknown[], move: unknown): { feedback: WaffleFeedback; done: boolean } | null {
+  if (swaps.length >= MAX_SWAPS || !isSwap(move)) return null;
+  const pz = makePuzzle(rnd);
+  const g0 = applySwaps(pz, swaps);
+  if (!g0 || isSolved(g0, pz.solution)) return null;
+  const g = swap(g0, move[0], move[1]);
+  const won = isSolved(g, pz.solution);
+  const done = won || swaps.length + 1 >= MAX_SWAPS;
+  return { feedback: { m: marks(g, pz.solution), ...(done && !won ? { s: pz.solution } : {}) }, done };
+}
+
+/** Server: jumlah tukar kalau ronde menang tepat di tukar terakhir, selain itu null. */
+export function replaySwaps(rnd: () => number, swaps: readonly unknown[]): number | null {
+  if (!swaps.length) return null;
+  const pz = makePuzzle(rnd);
+  const g = applySwaps(pz, swaps);
+  return g && isSolved(g, pz.solution) ? swaps.length : null;
+}
+
 
 

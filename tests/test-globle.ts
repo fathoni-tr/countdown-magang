@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import type { Topology } from "topojson-specification";
 import { COUNTRIES } from "../lib/geo/countries";
 import { borderDistanceKm, buildWorld, heatColor, playable, searchCountries } from "../lib/geo/map";
-import { GLOBLE_MIN_AREA, GLOBLE_POOL, addGuess, globleAnswer, kmLabel } from "../lib/globle";
+import { GIVE_UP, GLOBLE, GLOBLE_MIN_AREA, GLOBLE_POOL, addGuess, globleAnswer, isGlobleF, kmLabel } from "../lib/globle";
+import type { GuessFeedback } from "../lib/runs/guess";
 
 const topo = JSON.parse(readFileSync("node_modules/world-atlas/countries-50m.json", "utf8")) as Topology;
 const world = buildWorld(topo);
@@ -40,10 +41,10 @@ for (const c of COUNTRIES.slice(0, 30)) d(c.code, "BR");
 assert.ok(Date.now() - t1 < 3000, "terlalu lambat");
 
 // Daftar tebakan terurut terdekat dulu, tanpa duplikat.
-let list = addGuess(world, [], "CN", "TH");
-list = addGuess(world, list, "LA", "TH");
-list = addGuess(world, list, "BR", "TH");
-list = addGuess(world, list, "LA", "TH");
+let list = addGuess([], "CN", d("CN", "TH"));
+list = addGuess(list, "LA", d("LA", "TH"));
+list = addGuess(list, "BR", d("BR", "TH"));
+list = addGuess(list, "LA", 123);
 assert.deepEqual(list.map((g) => g.code), ["LA", "CN", "BR"]);
 assert.equal(list[0].km, 0);
 assert.equal(kmLabel(0, false), "Berbatasan");
@@ -65,4 +66,29 @@ assert.ok(playable(world, GLOBLE_MIN_AREA).length > 160);
 // Kumpulan soal tanpa peta (dipakai server) = kumpulan dari peta.
 assert.deepEqual(GLOBLE_POOL.map((c) => c.code), playable(world, GLOBLE_MIN_AREA).map((c) => c.code));
 assert.equal(globleAnswer(99), globleAnswer(99));
-console.log("semua tes Globle lulus");
+
+// Ronde (server tersegel & klien offline memakai GLOBLE yang sama): jarak batas dihitung di step.
+async function rounds() {
+  const sp = GLOBLE.sealed!;
+  assert.ok(sp.minStepMs >= 1000 && sp.maxMoves === COUNTRIES.length && GLOBLE.dailyCap === 60);
+  const step = async (seed: number, moves: string[], m: unknown) =>
+    (await sp.step(seed, "", moves, m))?.feedback as GuessFeedback<number | null> | undefined;
+  const seed = 2024;
+  const ans = globleAnswer(seed);
+  const wrong = COUNTRIES.map((c) => c.code).filter((c) => c !== ans);
+  const a = (await step(seed, [], wrong[0]))!;
+  assert.ok(isGlobleF(a.f) && !a.done && a.answer === undefined);
+  assert.equal(a.f, Math.round(d(wrong[0], ans)), "jarak batas dari server");
+  assert.equal(await step(seed, [wrong[0]], wrong[0]), undefined, "tebakan ulang ditolak");
+  const win = (await step(seed, [wrong[0]], ans))!;
+  assert.deepEqual([win.f, win.won, win.done, win.answer], [0, true, true, ans]);
+  // Menyerah: jawaban dibuka, tapi ronde tidak sah untuk papan.
+  const gu = (await step(seed, [wrong[0]], GIVE_UP))!;
+  assert.deepEqual(gu, { f: null, won: false, done: true, answer: ans });
+  const v = (data: unknown) => GLOBLE.verify(data, { seed, issuedAt: 0, now: 1, ageMs: 1 });
+  assert.equal(await v({ opt: "", moves: [wrong[0], GIVE_UP] }), null, "menyerah tidak dihitung");
+  assert.deepEqual(await v({ opt: "", moves: [wrong[0], wrong[1], ans] }), { score: 1, best: 3 });
+  assert.equal(await v({ opt: "", moves: [wrong[0]] }), null, "belum selesai");
+  console.log("semua tes Globle lulus");
+}
+void rounds();

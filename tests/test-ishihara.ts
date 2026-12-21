@@ -7,13 +7,17 @@ import {
   PLATE_SIZE,
   TEST_KINDS,
   assess,
+  decodeDots,
+  encodeDots,
   hexToLin,
   inGamut,
   lmsToRgb,
   makePlate,
   makeTest,
   packCircles,
+  plateCode,
   rgbToLms,
+  sealedAnswer,
   simulate,
   type Plate,
   type PlateKind,
@@ -171,6 +175,45 @@ check("tafsiran: gagal di pelat deutan = deutan, kontrol salah = kurang yakin", 
   const v = assess(t, ans);
   assert.equal(v.type, "deutan");
   assert.equal(v.shaky, true);
+});
+
+check("ronde tersegel: titik pelat dikodekan ringkas & utuh, tanpa angka", () => {
+  let biggest = 0;
+  for (const seed of [1, 2, 3]) {
+    const t = makeTest(seed);
+    for (let i = 0; i < t.length; i += 5) {
+      const p = makePlate(t[i].seed, t[i].digit, t[i].kind);
+      const code = plateCode(seed, i);
+      biggest = Math.max(biggest, code.length);
+      const back = decodeDots(code);
+      assert.equal(back.length, p.dots.length);
+      back.forEach((d, k) => {
+        const o = p.dots[k];
+        assert.ok(Math.abs(d.x - o.x) < 0.006 && Math.abs(d.y - o.y) < 0.006 && Math.abs(d.r - o.r) < 0.006);
+        assert.equal(d.color, o.color);
+        assert.ok(!("figure" in d), "tanda titik angka tidak ikut");
+      });
+    }
+  }
+  assert.ok(biggest < 20_000, `pelat ${biggest} karakter`);
+  assert.deepEqual(decodeDots(encodeDots([])), []);
+  assert.deepEqual(decodeDots("!!!!"), []);
+  assert.deepEqual(decodeDots(5), []);
+});
+
+check("ronde tersegel: jawaban dinilai berurutan, hasil hanya di akhir", () => {
+  const t = makeTest(9);
+  const moves: string[] = [];
+  for (let i = 0; i < t.length; i++) {
+    const r = sealedAnswer(9, moves, NONE)!;
+    moves.push(NONE);
+    assert.equal(r.done, i === t.length - 1);
+    if (r.done) assert.deepEqual(r.feedback.r, t.map((p) => [p.kind, p.digit]));
+    else assert.equal(r.feedback.p, plateCode(9, i + 1));
+  }
+  assert.equal(sealedAnswer(9, moves, "1"), null, "jawaban ke-13");
+  assert.equal(sealedAnswer(9, [], "10"), null);
+  assert.equal(sealedAnswer(9, [], null), null);
 });
 
 console.log(`\n${n} pemeriksaan lolos.`);

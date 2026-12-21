@@ -1,6 +1,8 @@
 // Logika murni CloseWord: tebak kata rahasia lewat kedekatan makna.
 // Data dari vektor kata fastText (lihat scripts/closeword-build.mjs):
 // VOCAB = semua kata yang bisa ditebak, RANKS = 1000 kata terdekat per rahasia.
+import { rng } from "./rng";
+import type { SealedSpec } from "./runs/types";
 
 export type Data = {
   /** Semua kata yang dikenal (tebakan sah). */
@@ -117,3 +119,101 @@ export function hintWord(
   }
   return null;
 }
+
+/* ---------- Ronde tersegel (lib/runs/sealed.ts) ----------
+ * Rahasia dari seed server; klien tidak pernah tahu sebelum ronde selesai. Langkah = kata tebakan, HINT
+ * (petunjuk dinilai server) atau GIVE_UP. Langkah PERTAMA boleh dibungkus { skip, m }: `skip` = rahasia
+ * yang baru keluar di perangkat ini (maks SKIP_MAX), server mengundi ulang selama rahasia ada di `skip`
+ * (maks MAX_DRAWS undian). Tidak ada umpan balik dari undian ulang, jadi `skip` bukan oracle. */
+
+export const GIVE_UP = "!";
+/** Plafon daftar `skip` (= daftar "baru keluar" di klien). */
+export const SKIP_MAX = 20;
+/** Plafon langkah per ronde (= plafon `best` di GAMES). */
+export const MAX_MOVES = 999;
+
+/** Umpan balik satu langkah. `answer` hanya saat ronde selesai. */
+export type Feedback = { w?: string; rank?: number; far?: boolean; hint?: boolean; won: boolean; done: boolean; answer?: string };
+
+const WORD = /^[a-z]{1,16}$/;
+
+// Data (~700 KB sumber) dimuat sekali per proses / tab, baru saat dibutuhkan.
+let shared: Promise<Data> | null = null;
+export const getData = (): Promise<Data> =>
+  (shared ??= loadData().catch((e) => {
+    shared = null; // gagal muat: coba lagi lain kali
+    throw e;
+  }));
+
+/** Rahasia: undian pertama dari rng(seed) yang tidak ada di `skip` (maks MAX_DRAWS undian). */
+export function secretFor(data: Data, seed: number, skip: readonly string[]): string {
+  const r = rng(seed);
+  let s = pickSecret(data, r);
+  for (let draws = 1; draws < MAX_DRAWS && skip.includes(s); draws++) s = pickSecret(data, r);
+  return s;
+}
+
+/** Bongkar langkah pertama { skip, m }. null = bentuk tidak sah. */
+function unwrap(move: unknown, first: boolean): { skip: string[]; m: string } | null {
+  if (typeof move === "string") return { skip: [], m: move };
+  if (!first || typeof move !== "object" || move === null || Array.isArray(move)) return null;
+  const { skip, m } = move as { skip?: unknown; m?: unknown };
+  if (typeof m !== "string" || !Array.isArray(skip) || skip.length > SKIP_MAX) return null;
+  if (!skip.every((x): x is string => typeof x === "string" && WORD.test(x))) return null;
+  return { skip, m };
+}
+
+/** Putar ulang langkah: null bila ada langkah tidak sah atau langkah setelah ronde selesai. */
+export function replaySealed(data: Data, seed: number, moves: readonly unknown[]) {
+  if (moves.length > MAX_MOVES) return null;
+  let secret = "";
+  let list: string[] = [];
+  const used = new Set<string>();
+  let best = 0;
+  let hints = 0;
+  let won = false;
+  let gaveUp = false;
+  let last: Feedback = { won: false, done: false };
+  for (let i = 0; i < moves.length; i++) {
+    if (won || gaveUp) return null;
+    const u = unwrap(moves[i], i === 0);
+    if (!u) return null;
+    if (i === 0) {
+      secret = secretFor(data, seed, u.skip);
+      list = data.lists[secret] ?? [];
+      best = list.length + 2;
+    }
+    const m = u.m;
+    if (m === GIVE_UP) {
+      gaveUp = true;
+      last = { won: false, done: true };
+    } else if (m === HINT) {
+      const h = ++hints <= MAX_HINTS ? hintWord(list, best, used, secret) : null;
+      if (!h) return null;
+      used.add(h.word);
+      best = Math.min(best, h.rank);
+      last = { w: h.word, rank: h.rank, far: false, hint: true, won: false, done: false };
+    } else {
+      if (!WORD.test(m) || used.has(m)) return null;
+      const v = classify(data, secret, m);
+      if (v.kind === "unknown") return null;
+      won = v.rank === 1;
+      if (!won) used.add(m);
+      best = Math.min(best, v.rank);
+      last = { w: m, rank: v.rank, far: v.kind === "far", won, done: won };
+    }
+  }
+  const done = won || gaveUp;
+  // Jumlah tebakan untuk papan = tebakan + petunjuk (sama dengan tampilan).
+  return { secret, won, done, tries: moves.length, last: done ? { ...last, answer: secret } : last };
+}
+
+/** Langkah ronde: dipakai server (seed rahasia) dan klien offline (seed lokal). */
+export const SEALED: SealedSpec = {
+  maxMoves: MAX_MOVES,
+  minStepMs: 1000,
+  async step(seed, _opt, moves, move) {
+    const st = replaySealed(await getData(), seed, [...moves, move]);
+    return st ? { feedback: st.last, done: st.done } : null;
+  },
+};

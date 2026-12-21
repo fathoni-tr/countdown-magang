@@ -1,18 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import CountryInput from "./CountryInput";
-import { fire } from "@/lib/confetti";
 import { byCode, type Country } from "@/lib/geo/countries";
-import { direction8, flagUrl, guessRow } from "@/lib/geo/guess";
-import { MAX_GUESSES, TILES, flagleFromSeed, isOver, isWon, parseFlagle, revealed, type FlagleState } from "@/lib/flagle";
-import { savedTicket } from "@/lib/geo/run";
-import { getTicket, localTicket, submitRun, type RunTicket } from "@/lib/player";
-import { store } from "@/lib/storage";
+import { direction8, flagUrl } from "@/lib/geo/guess";
+import { useGuessRun } from "@/lib/geo/useGuessRun";
+import { FLAGLE, MAX_GUESSES, TILES, flagleFromSeed, isFlagleF } from "@/lib/flagle";
 
-const WINS_KEY = "flagle-wins";
-const BEST_KEY = "flagle-best";
-const GAME_KEY = "flagle-game";
 const GREEN = "#22a55a";
 const GAME = "flagle";
 
@@ -47,76 +41,34 @@ function Flag({ code, name, plain }: { code: string; name: string; plain: boolea
 }
 
 export default function Flagle() {
-  const [game, setGame] = useState<FlagleState | null>(null);
-  const [wins, setWins] = useState(0);
-  const [best, setBest] = useState<number | null>(null);
-  const [msg, setMsg] = useState("");
-  // Tiket ronde: soal = flagleFromSeed(ticket.seed) supaya server bisa memeriksa tebakan.
-  const ticket = useRef<RunTicket>(localTicket(GAME));
-  const req = useRef(0);
-
-  const target = game ? byCode.get(game.code) ?? null : null;
-  const won = !!game && isWon(game);
-  const over = !!game && isOver(game);
-  const exclude = useMemo(() => new Set(game?.guesses ?? []), [game]);
-  const open = useMemo(() => (game ? revealed(game) : new Set<number>()), [game]);
-
-  const start = useCallback(async () => {
-    const id = ++req.current;
-    setWins(Number(store.get(WINS_KEY)) || 0);
-    const rawBest = store.get(BEST_KEY);
-    setBest(rawBest === null ? null : Number(rawBest) || null);
-    setMsg("");
-    const raw = store.get(GAME_KEY);
-    const saved = parseFlagle(raw);
-    // Permainan yang sudah selesai tidak dipulihkan, supaya skor tidak dihitung dua kali.
-    if (saved && !isOver(saved)) {
-      // Tiket hanya dipakai lagi kalau cocok dengan soalnya; kalau tidak, ronde ini tidak dikirim.
-      const t = savedTicket(raw, GAME);
-      ticket.current = t && flagleFromSeed(t.seed).code === saved.code ? t : localTicket(GAME);
-      setGame(saved);
-      return;
-    }
-    // Soal baru menunggu tiket server sebentar (offline/timeout -> tiket lokal, ronde tidak dikirim).
-    setGame(null);
-    const t = await getTicket(GAME);
-    if (id !== req.current) return;
-    ticket.current = t;
-    setGame(flagleFromSeed(t.seed));
-  }, []);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void start();
-  }, [start]);
+  // Ronde tersegel: ubin terbuka (potongan gambar) & umpan balik dari server; bendera utuh baru tampil
+  // setelah ronde selesai (jawaban dari umpan balik terakhir). Tiket lokal: bendera dari seed lokal.
+  const run = useGuessRun(GAME, FLAGLE, isFlagleF);
+  const { ready, turns, over, won, wins, best, msg, setMsg, busy, dead } = run;
+  const target = run.answer ? byCode.get(run.answer) ?? null : null;
+  const localCode = run.local !== null ? flagleFromSeed(run.local).code : null;
+  // Bendera utuh di bawah ubin: setelah selesai, atau selama main offline (soal dari seed lokal).
+  const flag = target ?? (localCode ? byCode.get(localCode) ?? null : null);
+  const exclude = useMemo(() => new Set(turns.map((t) => t.g)), [turns]);
+  const tiles = useMemo(() => {
+    const m = new Map<number, string | null>();
+    for (const t of turns) if (t.fb.f.tile !== undefined) m.set(t.fb.f.tile, t.fb.f.src ?? null);
+    return m;
+  }, [turns]);
+  const hint = over ? undefined : [...turns].reverse().find((t) => t.fb.f.hint)?.fb.f.hint;
 
   const guess = (c: Country) => {
-    if (!game || !target || over) return;
-    if (game.guesses.includes(c.code)) return setMsg(`${c.name} sudah ditebak`);
-    const next: FlagleState = { ...game, guesses: [...game.guesses, c.code] };
-    setGame(next);
-    if (c.code === game.code) {
-      const w = wins + 1;
-      const b = best === null ? next.guesses.length : Math.min(best, next.guesses.length);
-      setWins(w);
-      setBest(b);
-      store.set(WINS_KEY, String(w));
-      store.set(BEST_KEY, String(b));
-      store.set(GAME_KEY, "");
-      void submitRun(ticket.current, { guesses: next.guesses });
-      setMsg(`Benar! Ketemu dalam ${next.guesses.length} tebakan.`);
-      void fire(false, () => {});
-    } else if (next.guesses.length >= MAX_GUESSES) {
-      store.set(GAME_KEY, "");
-      setMsg(`Kesempatan habis. Jawabannya ${target.name}.`);
-    } else {
-      store.set(GAME_KEY, JSON.stringify({ ...next, ticket: ticket.current }));
-      setMsg("");
-    }
+    if (!ready || over || busy) return;
+    if (exclude.has(c.code)) return setMsg(`${c.name} sudah ditebak`);
+    void run.guess(c.code).then((fb) => {
+      if (!fb) return;
+      const name = typeof fb.answer === "string" ? byCode.get(fb.answer)?.name : "";
+      if (fb.won) setMsg(`Benar! Ketemu dalam ${turns.length + 1} tebakan.`);
+      else if (fb.done) setMsg(`Kesempatan habis. Jawabannya ${name}.`);
+    });
   };
 
-  const rows = target ? game?.guesses.map((g) => ({ c: byCode.get(g)!, ...guessRow(byCode.get(g)!, target) })) ?? [] : [];
-  const hint = !over && (game?.guesses.length ?? 0) >= 3;
+  const rows = turns.map((t) => ({ c: byCode.get(t.g)!, hit: t.fb.won, ...t.fb.f }));
 
   return (
     <div className="flex w-[min(94vw,480px)] flex-col items-center gap-3">
@@ -127,7 +79,7 @@ export default function Flagle() {
         </div>
         <div className="shrink-0 text-right text-xs text-[var(--dim)]">
           Menang <b className="font-display text-sm text-[var(--fg)]">{wins}</b>
-          {best !== null && (
+          {best > 0 && (
             <>
               {" · "}Terbaik <b className="font-display text-sm text-[var(--fg)]">{best}</b> tebakan
             </>
@@ -137,27 +89,43 @@ export default function Flagle() {
 
       <div className="w-full rounded-2xl border border-[var(--line)] bg-[var(--card)] p-3 shadow-sm">
         <div className="relative aspect-[3/2] w-full overflow-hidden rounded-xl bg-[var(--bg)]">
-          {target ? <Flag key={target.code} code={target.code} name={target.name} plain={over} /> : null}
-          {target ? (
-            <div className="absolute inset-0 grid grid-cols-2 grid-rows-3" aria-hidden>
-              {Array.from({ length: TILES }, (_, i) =>
-                open.has(i) ? (
-                  <div key={i} />
-                ) : (
-                  <div key={i} className="flex items-center justify-center border border-[var(--line)] bg-[var(--card)]">
-                    <span className="select-none font-display text-xl text-[var(--dim)] opacity-70">?</span>
-                  </div>
-                ),
+          {ready ? (
+            <>
+              {flag && <Flag key={flag.code} code={flag.code} name={flag.name} plain={over} />}
+              {!over && (
+                <div className="absolute inset-0 grid grid-cols-2 grid-rows-3" aria-hidden>
+                  {Array.from({ length: TILES }, (_, i) => {
+                    const src = tiles.get(i);
+                    if (src === undefined)
+                      return (
+                        <div key={i} className="flex items-center justify-center border border-[var(--line)] bg-[var(--card)]">
+                          <span className="select-none font-display text-xl text-[var(--dim)] opacity-70">?</span>
+                        </div>
+                      );
+                    // Tiket lokal: bendera utuh sudah di bawah. Tersegel: potongan dari server (null = gagal dimuat).
+                    if (flag) return <div key={i} />;
+                    return src ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img key={i} src={src} alt="" draggable={false} className="h-full w-full select-none object-fill" />
+                    ) : (
+                      <div key={i} className="flex items-center justify-center text-xs text-[var(--dim)]">
+                        gagal dimuat
+                      </div>
+                    );
+                  })}
+                </div>
               )}
-            </div>
+            </>
           ) : (
-            <div className="absolute inset-0 flex items-center justify-center text-sm text-[var(--dim)]">Memuat bendera…</div>
+            <div className="absolute inset-0 flex items-center justify-center text-sm text-[var(--dim)]">
+              {run.failed ? "Gagal memuat soal. Coba muat ulang." : "Memuat bendera…"}
+            </div>
           )}
         </div>
 
-        {hint && target && (
+        {hint && (
           <div className="mt-2 rounded-lg border border-dashed border-[var(--line)] px-3 py-1.5 text-center text-xs text-[var(--dim)]">
-            Petunjuk: negara ini ada di <b className="text-[var(--fg)]">{target.region}</b>
+            Petunjuk: negara ini ada di <b className="text-[var(--fg)]">{hint}</b>
           </div>
         )}
       </div>
@@ -166,7 +134,7 @@ export default function Flagle() {
         {Array.from({ length: MAX_GUESSES }, (_, i) => {
           const r = rows[i];
           if (!r) return <div key={i} className="h-9 rounded-lg border border-dashed border-[var(--line)]" />;
-          const hit = r.km === 0;
+          const hit = r.hit;
           const cell = "flex h-9 items-center justify-center rounded-lg border text-sm font-semibold tabular-nums";
           const tone = hit ? "border-transparent text-white" : "border-[var(--line)] bg-[var(--card)] text-[var(--fg)]";
           const bg = hit ? { background: GREEN } : undefined;
@@ -197,26 +165,31 @@ export default function Flagle() {
 
       {over && target ? (
         <div className="flex w-full flex-col items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-3 text-center">
-          <div className="text-sm text-[var(--dim)]">{won ? `Benar! ${game?.guesses.length} tebakan.` : "Jawabannya:"}</div>
+          <div className="text-sm text-[var(--dim)]">{won ? `Benar! ${turns.length} tebakan.` : "Jawabannya:"}</div>
           <div className="font-display text-xl text-[var(--fg)]">{target.name}</div>
           <div className="text-xs text-[var(--dim)]">
             Ibu kota {target.capital} · {target.region}
           </div>
           <button
             type="button"
-            onClick={() => void start()}
+            onClick={() => void run.newGame()}
             className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
           >
             Main lagi
           </button>
         </div>
       ) : (
-        <CountryInput onPick={guess} exclude={exclude} disabled={!target} onError={setMsg} placeholder="Ketik nama negara…" />
+        <CountryInput onPick={guess} exclude={exclude} disabled={!ready || busy || dead} onError={setMsg} placeholder="Ketik nama negara…" />
       )}
 
       <p className="min-h-5 text-center text-sm text-[var(--dim)]" aria-live="polite">
-        {msg || (target && !over ? `Tebakan ${(game?.guesses.length ?? 0) + 1} dari ${MAX_GUESSES}` : "")}
+        {msg || (busy ? "Menilai tebakan…" : ready && !over ? `Tebakan ${turns.length + 1} dari ${MAX_GUESSES}` : "")}
       </p>
+      {(dead || run.failed) && (
+        <button type="button" onClick={() => void run.newGame()} className="text-sm text-[var(--accent)] underline underline-offset-4">
+          Mulai ronde baru
+        </button>
+      )}
     </div>
   );
 }

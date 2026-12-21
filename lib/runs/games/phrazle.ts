@@ -1,31 +1,42 @@
-// Verifier papan peringkat untuk "phrazle" (mode add: 1 = menang, best = baris salah).
+// Verifier papan peringkat untuk "phrazle" (mode add: 1 = menang, best = baris salah). TERSEGEL.
 //
-// Klien memilih frasa dengan pickPhrase(rng(ticket.seed)) dan mengirim { rows }: semua baris tebakan
-// (huruf A-Z tanpa spasi), berurutan. Server membuat ulang frasa dari seed dan menilai sendiri:
-// menang = baris terakhir adalah jawaban (UI berhenti saat benar), kalah = ROWS baris tanpa jawaban.
-import { PHRASES, ROWS, lettersOnly, pickPhrase } from "../../phrazle";
+// Frasa dipilih server dari seed rahasia + bank khusus server (lib/runs/data/phrazle.ts); klien hanya
+// menerima view { lens, cat } (panjang tiap kata + kategori). Tiap langkah lewat /api/run/step:
+// baris tebakan -> warna per huruf, HINT ("?") -> satu huruf (maks. MAX_HINTS, tidak memengaruhi skor).
+// Frasa baru dikirim saat ronde selesai. verify() memutar ulang langkah DARI TOKEN.
+import { PHRASES } from "../data/phrazle";
+import { MAX_HINTS, ROWS, phrazleReplay, phrazleStep, pickPhrase, wordLengths } from "../../phrazle";
 import { rng } from "../../rng";
 import type { Verifier } from "../types";
 
-/** Baris tercepat yang masuk akal (mengetik seluruh frasa + ENTER), ms. */
+/** Jeda minimum antar-langkah (mengetik seluruh frasa + ENTER), ms jam server. */
 export const MIN_MS_PER_ROW = 1000;
+
+export const phraseOf = (seed: number) => pickPhrase(PHRASES, rng(seed));
 
 export const verifier: Verifier | null = {
   mode: "add",
   dailyCap: 40,
-  maxBytes: 2048,
+  sealed: {
+    view: (seed) => {
+      const p = phraseOf(seed);
+      return { lens: wordLengths(p.text), cat: p.hint };
+    },
+    step(seed, _opt, moves, move) {
+      const fb = phrazleStep(phraseOf(seed).text, seed, moves, move);
+      if (!fb) return null;
+      return { feedback: fb, ...(fb.k === "row" && fb.done ? { done: true } : {}) };
+    },
+    maxMoves: ROWS + MAX_HINTS,
+    minStepMs: MIN_MS_PER_ROW,
+  },
+  // data = { opt, moves } dari token tersegel, bukan dari klien. Replay menolak petunjuk > MAX_HINTS.
   verify(data, ctx) {
-    if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
-    const rows = (data as { rows?: unknown }).rows;
-    if (!Array.isArray(rows) || rows.length < 1 || rows.length > ROWS) return null;
-    if (ctx.ageMs < rows.length * MIN_MS_PER_ROW) return null;
-    const answer = lettersOnly(PHRASES[pickPhrase(rng(ctx.seed))]!.text);
-    for (const r of rows as unknown[]) {
-      if (typeof r !== "string" || r.length !== answer.length || !/^[A-Z]+$/.test(r)) return null;
-    }
-    const at = rows.indexOf(answer);
-    if (at >= 0 && at !== rows.length - 1) return null; // baris setelah frasa terpecahkan
-    if (at < 0) return rows.length === ROWS ? { score: 0 } : null;
-    return { score: 1, best: rows.length - 1 };
+    if (typeof data !== "object" || data === null) return null;
+    const moves = (data as { moves?: unknown }).moves;
+    if (!Array.isArray(moves) || moves.length > ROWS + MAX_HINTS) return null;
+    const st = phrazleReplay(phraseOf(ctx.seed).text, ctx.seed, moves);
+    if (!st?.done) return null;
+    return st.won ? { score: 1, best: st.rows.length - 1 } : { score: 0 };
   },
 };

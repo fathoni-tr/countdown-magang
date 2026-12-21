@@ -1,9 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { closeOpen, deal, flip, isMismatch, isWon, RANKED_SIZE, SIZES, sizeOf, type MemSize, type MemState } from "@/lib/memory";
+import {
+  closeOpen,
+  deal,
+  flip,
+  hiddenDeal,
+  isMismatch,
+  isWon,
+  RANKED_SIZE,
+  revealTap,
+  SIZES,
+  sizeOf,
+  type MemFeedback,
+  type MemSize,
+  type MemState,
+} from "@/lib/memory";
 import { fire } from "@/lib/confetti";
-import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { getTicket, stepRun, submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 
@@ -12,14 +26,44 @@ const BEST_KEY = "memory-best-"; // + id ukuran -> "langkah,detik"
 const WINS_KEY = "memory-wins"; // menang di 4x4 (dilaporkan ke papan skor)
 /** Lama pasangan salah tetap terbuka sebelum ditutup otomatis. */
 const MISMATCH_MS = 850;
+/** Jarak antar-ketukan yang dikirim ke server; sedikit di atas minStepMs verifier (250 ms). */
+const STEP_GAP_MS = 270;
 
 const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+
+/** Ronde tersegel: gambar kartu hanya dari server, tidak pernah dari seed lokal. */
+const isSealed = (t: RunTicket | null): t is RunTicket & { token: string; sealed: true } => !!t?.sealed && !!t.token;
+
+/** Ketukan yang tidak mengubah papan (kartu cocok / sedang terbuka setelah pasangan salah ditutup). */
+function noOp(s: MemState, i: number): boolean {
+  const c = isMismatch(s) ? closeOpen(s) : s;
+  return !c.cards[i] || c.cards[i].matched || c.open.includes(i);
+}
+
+function stepError(reason: string): string {
+  return reason === "network" || reason === "unavailable" || reason === "slow-down" || reason === "too-fast" || reason === "503"
+    ? "Koneksi ke server terputus, kartu belum dibuka. Ketuk lagi."
+    : "Ronde ini ditolak server. Tekan Kocok ulang untuk main lagi.";
+}
 
 type Best = { moves: number; secs: number } | null;
 function readBest(id: string): Best {
   const [m, s] = (store.get(BEST_KEY + id) ?? "").split(",").map(Number);
   return m > 0 ? { moves: m, secs: s || 0 } : null;
 }
+
+type Run = {
+  round: number;
+  ticket: RunTicket | null;
+  /** Ketukan yang sudah mengubah papan. */
+  taps: number[];
+  /** Ronde tersegel: ketukan yang menunggu giliran dikirim ke server (urut). */
+  queue: number[];
+  busy: boolean;
+  lastAt: number;
+};
+const freshRun = (round: number): Run => ({ round, ticket: null, taps: [], queue: [], busy: false, lastAt: 0 });
 
 export default function MemoryGame() {
   const [size, setSize] = useState<MemSize>(() => sizeOf(store.get(SIZE_KEY)));
@@ -30,37 +74,51 @@ export default function MemoryGame() {
   const [record, setRecord] = useState(false);
   const [focus, setFocus] = useState(0);
   const [popped, setPopped] = useState<number[]>([]);
+  // Ronde tersegel: kartu yang sudah diketuk tapi gambarnya belum datang dari server.
+  const [pending, setPending] = useState<number[]>([]);
+  const [err, setErr] = useState<string | null>(null);
   const btns = useRef<(HTMLButtonElement | null)[]>([]);
-  // Rekaman ronde 4x4 untuk papan peringkat: tiket + index kartu yang diketuk (yang mengubah papan).
-  // `round` naik tiap kocokan supaya tiket yang terlambat untuk kocokan lama diabaikan.
-  const run = useRef<{ round: number; ticket: RunTicket | null; taps: number[] }>({ round: 0, ticket: null, taps: [] });
+  // Cermin state untuk kode async (balasan server datang setelah render lain).
+  const stRef = useRef(st);
+  const msRef = useRef(0);
+  // Rekaman ronde 4x4 untuk papan peringkat. `round` naik tiap kocokan supaya tiket / balasan
+  // server yang terlambat untuk kocokan lama diabaikan.
+  const run = useRef<Run>(freshRun(0));
   const won = isWon(st);
   const secs = Math.floor(ms / 1000);
 
-  /**
-   * Ronde baru. Kartu langsung dibagi dengan seed lokal (semuanya tertutup, jadi tidak terlihat);
-   * ukuran 4x4 lalu meminta tiket dan, selama belum ada kartu yang diketuk, membagi ulang dari
-   * seed tiket -- pemain tidak menunggu dan tidak melihat bedanya.
-   */
-  const arm = useCallback((sz: MemSize) => {
-    const my = run.current.round + 1;
-    run.current = { round: my, ticket: null, taps: [] };
-    if (sz.id !== RANKED_SIZE.id) return;
-    void getTicket("memory").then((t) => {
-      if (run.current.round !== my || run.current.taps.length) return;
-      run.current.ticket = t;
-      setSt(deal(sz, rng(t.seed)));
-    });
+  const put = useCallback((n: MemState) => {
+    stRef.current = n;
+    setSt(n);
   }, []);
+
+  /**
+   * Ronde baru. Kartu langsung dibagi dengan seed lokal (semuanya tertutup); ukuran 4x4 lalu meminta
+   * tiket dan, selama belum ada kartu yang diketuk, mengganti papan: tiket tersegel = kartu tanpa gambar
+   * (gambar datang dari server per ketukan), tiket lokal (offline) = bagi ulang dari seed lokalnya.
+   */
+  const arm = useCallback(
+    (sz: MemSize) => {
+      const my = run.current.round + 1;
+      run.current = freshRun(my);
+      if (sz.id !== RANKED_SIZE.id) return;
+      void getTicket("memory").then((t) => {
+        if (run.current.round !== my || run.current.taps.length) return;
+        run.current.ticket = t;
+        put(isSealed(t) ? hiddenDeal(sz) : deal(sz, rng(t.seed)));
+      });
+    },
+    [put],
+  );
 
   useEffect(() => arm(size), [arm]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Pasangan salah ditutup sendiri setelah sebentar (ketuk kartu lain menutupnya lebih cepat).
   useEffect(() => {
     if (!isMismatch(st)) return;
-    const t = setTimeout(() => setSt(closeOpen), MISMATCH_MS);
+    const t = setTimeout(() => put(closeOpen(stRef.current)), MISMATCH_MS);
     return () => clearTimeout(t);
-  }, [st]);
+  }, [st, put]);
 
   // Timer hanya berjalan saat tab terlihat.
   useEffect(() => {
@@ -68,7 +126,10 @@ export default function MemoryGame() {
     let last = performance.now();
     const id = setInterval(() => {
       const now = performance.now();
-      if (document.visibilityState === "visible") setMs((m) => m + (now - last));
+      if (document.visibilityState === "visible") {
+        msRef.current += now - last;
+        setMs(msRef.current);
+      }
       last = now;
     }, 250);
     return () => clearInterval(id);
@@ -76,11 +137,14 @@ export default function MemoryGame() {
 
   const newGame = (sz: MemSize) => {
     arm(sz);
-    setSt(deal(sz));
+    put(deal(sz));
+    msRef.current = 0;
     setMs(0);
     setRunning(false);
     setRecord(false);
     setPopped([]);
+    setPending([]);
+    setErr(null);
     setBest(readBest(sz.id));
   };
 
@@ -92,35 +156,96 @@ export default function MemoryGame() {
     newGame(sz);
   };
 
-  const tap = (i: number) => {
-    if (won) return;
-    // flip() menutup pasangan salah yang masih terbuka lebih dulu; ketukan yang tidak mengubah papan
-    // diabaikan dan tidak direkam -- sama dengan pemutaran ulang di server (replayTaps).
-    const n = flip(st, i);
-    if (n === st) return;
-    run.current.taps.push(i);
-    setSt(n);
-    if (!running) setRunning(true);
-    const newly = n.cards.flatMap((c, k) => (c.matched && !st.cards[k].matched ? [k] : []));
+  /** Papan berubah dari `prev` ke `n`: animasi pasangan baru + selesai kalau menang. */
+  const after = (prev: MemState, n: MemState) => {
+    const newly = n.cards.flatMap((c, k) => (c.matched && !prev.cards[k].matched ? [k] : []));
     if (newly.length) setPopped(newly);
-    if (!isWon(n)) return;
+    if (isWon(n)) finish(n);
+  };
+
+  const finish = (n: MemState) => {
     setRunning(false);
-    const t = Math.max(1, secs);
+    const t = Math.max(1, Math.floor(msRef.current / 1000));
     const isRecord = !best || n.moves < best.moves || (n.moves === best.moves && t < best.secs);
-    const nb = isRecord ? { moves: n.moves, secs: t } : best;
     if (isRecord) {
       store.set(BEST_KEY + size.id, `${n.moves},${t}`);
-      setBest(nb);
+      setBest({ moves: n.moves, secs: t });
     }
     setRecord(isRecord && !!best);
     void fire(false, () => {});
-    if (size.id === RANKED_SIZE.id) {
-      const w = (Number(store.get(WINS_KEY)) || 0) + 1;
-      store.set(WINS_KEY, String(w));
-      // Server memutar ulang ketukan dari pembagian seed tiket dan menghitung langkahnya sendiri.
-      if (run.current.ticket) void submitRun(run.current.ticket, { taps: run.current.taps });
-      run.current.ticket = null;
+    if (size.id !== RANKED_SIZE.id) return;
+    const w = (Number(store.get(WINS_KEY)) || 0) + 1;
+    store.set(WINS_KEY, String(w));
+    // Server menilai dari ketukan di dalam token tersegel; tiket lokal (offline) tidak dikirim.
+    const tk = run.current.ticket;
+    if (isSealed(tk)) void submitRun(tk, {});
+    run.current.ticket = null;
+  };
+
+  /** Kirim antrean ketukan ke server satu per satu; gambar kartu baru tampil setelah balasan datang. */
+  const pump = async (tk: RunTicket) => {
+    const r = run.current;
+    if (r.busy) return;
+    r.busy = true;
+    try {
+      while (r.queue.length && run.current === r) {
+        const i = r.queue[0];
+        if (isWon(stRef.current) || noOp(stRef.current, i)) {
+          r.queue.shift();
+          setPending([...r.queue]);
+          continue;
+        }
+        const wait = r.lastAt + STEP_GAP_MS - performance.now();
+        if (wait > 0) await sleep(wait);
+        const res = await stepRun(tk, i);
+        if (run.current !== r) return;
+        r.lastAt = performance.now();
+        r.queue.shift();
+        const fb = res.ok ? (res.feedback as MemFeedback | null) : null;
+        if (!res.ok || typeof fb?.f !== "number") {
+          r.queue = [];
+          setPending([]);
+          setErr(stepError(res.ok ? "bad-reply" : res.reason));
+          return;
+        }
+        const prev = stRef.current;
+        const n = revealTap(prev, i, fb.f);
+        r.taps.push(i);
+        put(n);
+        setPending([...r.queue]);
+        after(prev, n);
+        if (isWon(n)) return;
+      }
+    } finally {
+      r.busy = false;
     }
+  };
+
+  const tap = (i: number) => {
+    if (won) return;
+    const r = run.current;
+    const tk = r.ticket;
+    if (isSealed(tk)) {
+      // Tersegel: kartu langsung mulai berbalik (animasi menutupi jeda jaringan), gambarnya diisi saat
+      // balasan server datang. Ketukan cepat masuk antrean dan dikirim berurutan.
+      const s = stRef.current;
+      if (s.cards[i]?.matched || r.queue.includes(i) || (!r.queue.length && noOp(s, i))) return;
+      r.queue.push(i);
+      setPending([...r.queue]);
+      setErr(null);
+      if (!running) setRunning(true);
+      void pump(tk);
+      return;
+    }
+    // Main lokal (ukuran lain / offline): flip() menutup pasangan salah yang masih terbuka lebih dulu;
+    // ketukan yang tidak mengubah papan diabaikan.
+    const prev = stRef.current;
+    const n = flip(prev, i);
+    if (n === prev) return;
+    r.taps.push(i);
+    put(n);
+    if (!running) setRunning(true);
+    after(prev, n);
   };
 
   const onKey = (e: KeyboardEvent) => {
@@ -185,7 +310,8 @@ export default function MemoryGame() {
         style={{ gridTemplateColumns: `repeat(${size.cols}, minmax(0, 1fr))`, maxWidth: size.cols === 4 ? 400 : 520 }}
       >
         {st.cards.map((c, i) => {
-          const up = c.matched || st.open.includes(i);
+          const up = c.matched || st.open.includes(i) || pending.includes(i);
+          const face = c.face >= 0 ? FACES[c.face] : null;
           return (
             <button
               key={`${size.id}-${i}`}
@@ -197,7 +323,7 @@ export default function MemoryGame() {
               tabIndex={i === focus ? 0 : -1}
               onFocus={() => setFocus(i)}
               onClick={() => tap(i)}
-              aria-label={`Kartu ${i + 1}, ${up ? FACES[c.face].name + (c.matched ? ", cocok" : "") : "tertutup"}`}
+              aria-label={`Kartu ${i + 1}, ${up ? (face ? face.name : "membuka") + (c.matched ? ", cocok" : "") : "tertutup"}`}
               aria-disabled={c.matched || won}
               className="mem-card aspect-square rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
             >
@@ -207,7 +333,7 @@ export default function MemoryGame() {
                 </span>
                 <span className={"mem-face mem-front" + (c.matched ? " mem-matched" : "")}>
                   <svg viewBox="0 0 64 64" className="h-[78%] w-[78%]" aria-hidden>
-                    {FACES[c.face].art}
+                    {face?.art}
                   </svg>
                 </span>
               </span>
@@ -218,9 +344,11 @@ export default function MemoryGame() {
 
       <div className="flex min-h-9 items-center justify-between gap-3 text-sm">
         <span role="status" aria-live="polite" className="text-left text-[var(--fg)]">
-          {won
+          {err && !won
+            ? err
+            : won
             ? `${record ? "Rekor baru! " : "Beres! "}${st.moves} langkah · ${fmtTime(secs)}`
-            : st.moves === 0 && st.open.length === 0
+            : st.moves === 0 && st.open.length === 0 && !pending.length
               ? "Ketuk kartu mana saja untuk mulai."
               : ""}
         </span>

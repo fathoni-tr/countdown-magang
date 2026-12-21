@@ -70,3 +70,44 @@ export function makeKotak(seed: number, level: number): Kotak {
 
   return { level: lv, odd, base, oddColor, colors, delta };
 }
+
+/* ---------- ronde tersegel (papan peringkat, lib/runs/sealed.ts) ---------- */
+
+// Satu tiket = satu sesi mulai level 1. Papan tiap level dibuat server dari seed rahasia; tiket berisi
+// warna papan level 1, tiap pilihan (index kotak) dinilai server: benar -> warna papan berikutnya,
+// salah -> posisi kotak yang beda + sesi selesai. Level N mustahil tanpa menyelesaikan 1..N-1.
+// Catatan: kotak yang beda tetap terlihat beda dari warnanya (memang inti game-nya).
+
+/** Level tertinggi satu sesi papan peringkat (plafon GAMES.warnabeda.max). */
+export const MAX_RUN_LEVEL = 200;
+
+/** Warna papan satu level, tanpa menyebut kotak mana yang beda. */
+export type KotakView = { lv: number; c: string[] };
+/** Umpan balik pilihan: benar (+ papan berikutnya, kecuali di plafon) atau salah (+ jawabannya). */
+export type KotakFeedback = { ok: 1; lv?: number; c?: string[] } | { ok: 0; odd: number };
+
+export const kotakView = (seed: number, level: number): KotakView => ({ lv: level, c: makeKotak(boardSeed(seed, level), level).colors });
+
+const isCell = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) < CELLS;
+
+/** Server: nilai pilihan di level picks.length + 1 (pilihan sebelumnya pasti benar: salah = sesi selesai). */
+export function sealedPick(seed: number, picks: readonly unknown[], move: unknown): { feedback: KotakFeedback; done: boolean } | null {
+  if (picks.length >= MAX_RUN_LEVEL || !isCell(move)) return null;
+  const lv = picks.length + 1;
+  const odd = makeKotak(boardSeed(seed, lv), lv).odd;
+  if (move !== odd) return { feedback: { ok: 0, odd }, done: true };
+  if (lv >= MAX_RUN_LEVEL) return { feedback: { ok: 1 }, done: true };
+  return { feedback: { ok: 1, ...kotakView(seed, lv + 1) }, done: false };
+}
+
+/** Server: level tempat sesi berakhir (salah pilih, atau plafon), atau null kalau rekaman tidak sah. */
+export function replayPicks(seed: number, picks: readonly unknown[]): number | null {
+  if (picks.length < 1 || picks.length > MAX_RUN_LEVEL) return null;
+  for (let i = 0; i < picks.length; i++) {
+    const lv = i + 1;
+    if (!isCell(picks[i])) return null;
+    const right = makeKotak(boardSeed(seed, lv), lv).odd === picks[i];
+    if (right !== (i < picks.length - 1 || lv === MAX_RUN_LEVEL)) return null;
+  }
+  return picks.length;
+}

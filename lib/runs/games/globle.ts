@@ -1,8 +1,6 @@
-// Verifier papan peringkat untuk "globle". Klien mengirim { guesses: kode negara[] } (tanpa batas tebakan,
-// jadi batasnya = jumlah negara); jawaban dibuat ulang dari seed tiket (globleAnswer). Menyerah = tidak dikirim.
-import { COUNTRIES, byCode } from "../../geo/countries";
-import { guessVerifier } from "../../geo/run";
-import { globleAnswer } from "../../globle";
+// Verifier papan peringkat untuk "globle": ronde TERSEGEL. Jarak batas tiap tebakan dihitung server (peta
+// dimuat di server); menyerah = langkah GIVE_UP yang membuka jawaban tapi tidak bisa dikirim. Aturan di lib/globle.ts.
+import { GLOBLE } from "../../globle";
 import type { Verifier } from "../types";
 
-export const verifier: Verifier | null = guessVerifier({ max: COUNTRIES.length, valid: (c) => byCode.has(c), answer: globleAnswer });
+export const verifier: Verifier | null = GLOBLE;

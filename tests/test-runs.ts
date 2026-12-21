@@ -159,10 +159,10 @@ async function testRoute() {
       headers: { host: "countdown.test", origin, "x-real-ip": `60.0.0.${++ip}` },
     }));
   const ticket = async (game: string) =>
-    (await runGET(new Request(`http://countdown.test/api/run?game=${game}`)).json()) as { token: string; seed: number };
+    (await (await runGET(new Request(`http://countdown.test/api/run?game=${game}`))).json()) as { token: string; seed: number };
 
-  assert.equal(runGET(new Request("http://countdown.test/api/run?game=nope")).status, 400);
-  assert.equal(runGET(new Request("http://countdown.test/api/run?game=__proto__")).status, 400);
+  assert.equal((await runGET(new Request("http://countdown.test/api/run?game=nope"))).status, 400);
+  assert.equal((await runGET(new Request("http://countdown.test/api/run?game=__proto__"))).status, 400);
 
   const { token } = await ticket("snake");
   // Papan kecil: kepala x=4, apel x=7 -> makan di langkah 3, tabrak dinding di langkah 6. Tanpa belokan.

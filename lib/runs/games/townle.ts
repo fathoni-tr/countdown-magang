@@ -1,8 +1,6 @@
-// Verifier papan peringkat untuk "townle". Klien mengirim { guesses: nama kota[] }; kota misteri dibuat
-// ulang dari seed tiket (townleAnswer), menang/kalah dan jumlah tebakan dinilai server.
-import { cityByName } from "../../geo/cities";
-import { guessVerifier } from "../../geo/run";
-import { MAX_GUESSES, townleAnswer } from "../../townle";
+// Verifier papan peringkat untuk "townle": ronde TERSEGEL. Kota misteri dari seed rahasia; jarak, arah,
+// populasi, negara, benua, dan petunjuk dihitung server. Aturan di lib/townle.ts.
+import { TOWNLE } from "../../townle";
 import type { Verifier } from "../types";
 
-export const verifier: Verifier | null = guessVerifier({ max: MAX_GUESSES, valid: (n) => cityByName.has(n), answer: townleAnswer });
+export const verifier: Verifier | null = TOWNLE;

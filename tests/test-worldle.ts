@@ -14,7 +14,8 @@ import {
   playable,
   proximity,
 } from "../lib/geo/map";
-import { WORLDLE_MIN_AREA, WORLDLE_POOL, MAX_GUESSES, rowFor, worldleAnswer } from "../lib/worldle";
+import { WORLDLE, WORLDLE_MIN_AREA, WORLDLE_POOL, MAX_GUESSES, isRow, isSilhouette, rowFor, silhouette, worldleAnswer, type Row } from "../lib/worldle";
+import type { GuessFeedback } from "../lib/runs/guess";
 
 const topo = JSON.parse(readFileSync("node_modules/world-atlas/countries-50m.json", "utf8")) as Topology;
 const world = buildWorld(topo);
@@ -78,5 +79,43 @@ assert.ok(fr.geometry.type === "MultiPolygon" && fr.geometry.coordinates.every((
 const idAll = world.shapes.get("ID")!;
 const idMain = mainShape(idAll);
 assert.ok(geoArea(idMain) / geoArea(idAll) > 0.97, "Indonesia utuh");
-console.log(`pool Worldle: ${pool.length} negara`);
-console.log("semua tes Worldle lulus");
+
+// Siluet untuk view: path SVG sah, tanpa kode negara, berbeda tiap ronde (goyangan acak) dan berbeda dari
+// gambar tanpa goyangan (pencocokan string persis dengan gambar klien gagal).
+const mid = () => 0.5;
+for (const code of ["ID", "FR", "BR", "CA", "JP"]) {
+  const a = silhouette(world, code)!;
+  const b = silhouette(world, code)!;
+  assert.ok(isSilhouette(a) && isSilhouette(b), code);
+  assert.notEqual(a, b, `${code}: goyangan acak`);
+  assert.notEqual(a, silhouette(world, code, mid), `${code}: beda dari tanpa goyangan`);
+  assert.ok(a.length < 120_000, `${code}: path ${a.length}`);
+}
+assert.equal(isSilhouette("<script>"), false);
+assert.equal(isSilhouette(""), false);
+
+// Ronde (server tersegel & klien offline memakai WORLDLE yang sama).
+async function rounds() {
+  const sp = WORLDLE.sealed!;
+  assert.ok(sp.minStepMs >= 1000 && sp.maxMoves === MAX_GUESSES && WORLDLE.dailyCap === 60);
+  const seed = 8080;
+  const ans = worldleAnswer(seed);
+  const v = await sp.view!(seed, "");
+  assert.ok(isSilhouette(v), "view = siluet saja (tanpa kode negara)");
+  const step = async (moves: string[], m: unknown) => (await sp.step(seed, "", moves, m))?.feedback as GuessFeedback<Row> | undefined;
+  const wrong = WORLDLE_POOL.map((c) => c.code).filter((c) => c !== ans);
+  const a = (await step([], wrong[0]))!;
+  assert.ok(isRow(a.f) && !a.won && !a.done && a.answer === undefined, "jawaban tidak bocor");
+  assert.deepEqual(a.f, rowFor(C(wrong[0]), C(ans)));
+  assert.ok(Number.isInteger(a.f.km) && Number.isInteger(a.f.deg));
+  assert.equal(await step([wrong[0]], wrong[0]), undefined, "tebakan ulang ditolak");
+  assert.equal(await step([], "ZZ"), undefined);
+  const win = (await step([wrong[0]], ans))!;
+  assert.deepEqual([win.won, win.done, win.answer, win.f.km], [true, true, ans, 0]);
+  const lose = (await step(wrong.slice(0, 5), wrong[5]))!;
+  assert.deepEqual([lose.won, lose.done, lose.answer], [false, true, ans]);
+  assert.equal(await step(wrong.slice(0, 6), ans), undefined, "setelah kesempatan habis ditolak");
+  console.log(`pool Worldle: ${pool.length} negara`);
+  console.log("semua tes Worldle lulus");
+}
+void rounds();

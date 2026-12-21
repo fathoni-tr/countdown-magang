@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
 import type { Mark } from "@/lib/games";
-import { LEN, ROWS, checkEquation, makeTarget, scoreGuess, type Check } from "@/lib/numberle";
+import { LEN, ROWS, checkEquation, type Check } from "@/lib/numberle";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
-import { rng } from "@/lib/rng";
+import type { GuessFeedback } from "@/lib/runs/guess";
+import { verifier } from "@/lib/runs/games/numberle";
 import { store } from "@/lib/storage";
+import { playStep, stepError } from "@/lib/wordplay";
 
 const WINS_KEY = "numberle-wins";
 const BEST_KEY = "numberle-best";
@@ -42,11 +44,15 @@ const svg = {
 const BOARD_W = "min(92vw,440px)";
 
 export default function Numberle() {
-  // Target dibuat setelah mount (SSR sama dengan render pertama klien) dari seed tiket server,
-  // supaya server bisa membuat ulang persamaannya saat ronde dikirim.
+  // Persamaan TIDAK ada di klien: tiap tebakan dinilai server (ronde tersegel) atau, kalau offline, oleh
+  // spec yang sama dengan seed lokal (lib/wordplay.ts). Jawaban baru diketahui saat ronde selesai.
   const [answer, setAnswer] = useState("");
   const [ticket, setTicket] = useState<RunTicket | null>(null);
   const [rows, setRows] = useState<string[]>([]);
+  const [marks, setMarks] = useState<Mark[][]>([]);
+  const [won, setWon] = useState(false);
+  const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [cur, setCur] = useState("");
   const [msg, setMsg] = useState("");
   const [shake, setShake] = useState(0);
@@ -54,19 +60,24 @@ export default function Numberle() {
   const [wins, setWins] = useState(0);
   const [best, setBest] = useState(0);
   const req = useRef(0);
+  const sending = useRef(false);
 
   const start = useCallback(() => {
     const id = ++req.current;
+    sending.current = false;
     setWins(Number(store.get(WINS_KEY)) || 0);
     setBest(Number(store.get(BEST_KEY)) || 0);
+    setTicket(null);
     setAnswer("");
     setRows([]);
+    setMarks([]);
+    setWon(false);
+    setOver(false);
+    setBusy(false);
     setCur("");
     setMsg("");
     void getTicket("numberle").then((t) => {
-      if (id !== req.current) return;
-      setTicket(t);
-      setAnswer(makeTarget(rng(t.seed)));
+      if (id === req.current) setTicket(t);
     });
   }, []);
 
@@ -75,51 +86,68 @@ export default function Numberle() {
     start();
   }, [start]);
 
-  const won = rows.length > 0 && rows[rows.length - 1] === answer;
-  const over = won || rows.length >= ROWS;
-
   const type = useCallback(
     (ch: string) => {
       // Boleh mengetik selama soal masih dimuat (tiket biasanya datang sekejap).
-      if (over) return;
+      if (over || busy) return;
       setMsg("");
       setCur((c) => (c.length >= LEN ? c : c + ch));
     },
-    [over],
+    [busy, over],
   );
 
   const back = useCallback(() => {
-    if (over) return;
+    if (over || busy) return;
     setMsg("");
     setCur((c) => c.slice(0, -1));
-  }, [over]);
+  }, [busy, over]);
 
-  const enter = useCallback(() => {
-    if (over) return;
+  const enter = useCallback(async () => {
+    if (over || busy || sending.current) return;
     const res = checkEquation(cur);
     if (res !== "ok") {
       setMsg(REASON[res]);
       setShake((n) => n + 1);
       return;
     }
-    if (!answer) return setMsg("Memuat soal…");
-    const next = [...rows, cur];
+    if (!ticket) return setMsg("Memuat soal…");
+    const eq = cur;
+    const id = req.current;
+    sending.current = true;
+    setBusy(true);
+    const r = await playStep(ticket, verifier.sealed!, "", rows, eq);
+    if (id !== req.current) return;
+    sending.current = false;
+    setBusy(false);
+    if (!r.ok) {
+      setMsg(stepError(r.reason));
+      setShake((n) => n + 1);
+      return;
+    }
+    const fb = r.feedback as GuessFeedback<Mark[]>;
+    const next = [...rows, eq];
     setRows(next);
+    setMarks([...marks, fb.f]);
     setCur("");
-    if (cur === answer) {
+    if (fb.done) {
+      setOver(true);
+      setAnswer(typeof fb.answer === "string" ? fb.answer : "");
+    }
+    if (fb.won) {
       const w = wins + 1;
       const b = best ? Math.min(best, next.length) : next.length;
+      setWon(true);
       setWins(w);
       setBest(b);
       store.set(WINS_KEY, String(w));
       store.set(BEST_KEY, String(b));
-      if (ticket) void submitRun(ticket, { guesses: next });
+      void submitRun(ticket, {});
       setMsg(["Jenius!", "Luar biasa!", "Hebat!", "Mantap!", "Bagus!", "Nyaris!"][next.length - 1]);
       void fire(false, () => {});
-    } else if (next.length >= ROWS) {
+    } else if (fb.done) {
       setMsg("Kesempatan habis");
     }
-  }, [answer, best, cur, over, rows, ticket, wins]);
+  }, [best, busy, cur, marks, over, rows, ticket, wins]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -127,7 +155,7 @@ export default function Numberle() {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === "Enter") {
         e.preventDefault();
-        return enter();
+        return void enter();
       }
       if (e.key === "Backspace") return back();
       const k = e.key === "x" || e.key === "X" ? "*" : e.key === ":" ? "/" : e.key;
@@ -140,7 +168,6 @@ export default function Numberle() {
     return () => window.removeEventListener("keydown", onKey);
   }, [back, enter, type]);
 
-  const marks = rows.map((r) => scoreGuess(r, answer));
   const keyMark = new Map<string, Mark>();
   rows.forEach((r, ri) =>
     [...r].forEach((ch, i) => {
@@ -229,7 +256,7 @@ export default function Numberle() {
         {msg}
         {over && (
           <>
-            {!won && (
+            {!won && answer && (
               <>
                 {" "}
                 · Jawabannya <b className="tabular-nums text-[var(--fg)]">{[...answer].map(show).join("")}</b>
@@ -251,7 +278,7 @@ export default function Numberle() {
           ))}
         </div>
         <div className="flex gap-1">
-          <Key wide label="Enter" onPress={enter} disabled={over}>
+          <Key wide label="Enter" onPress={() => void enter()} disabled={over || busy}>
             Enter
           </Key>
           {[..."+-*/="].map((ch) => (

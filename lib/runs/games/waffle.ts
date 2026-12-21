@@ -1,35 +1,30 @@
-// Verifier papan peringkat untuk "waffle". Kontrak: lib/runs/types.ts; contoh lengkap: lib/runs/games/snake.ts.
+// Verifier papan peringkat untuk "waffle". Kontrak: lib/runs/types.ts.
 //
-// Klien: soal dibuat dengan makePuzzle(rng(ticket.seed)); saat menang klien mengirim { swaps } = daftar
-// pertukaran [a, b] berurutan. Server membuat ulang soal, memutar ulang pertukaran, dan memeriksa grid
-// baru selesai tepat di pertukaran terakhir. Skor 1 = menang, best = jumlah tukar.
+// Ronde TERSEGEL: soal dibuat server dari seed rahasia. Tiket = huruf acak + warnanya (tanpa solusi);
+// tiap tukar [a, b] dikirim ke /api/run/step dan server membalas warna sesudahnya (lib/waffle.ts
+// sealedSwap). Solusi baru dikirim saat kehabisan tukar. Skor 1 = menang, best = jumlah tukar dari token.
 import { rng } from "../../rng";
-import { isHole, isSolved, makePuzzle, MAX_SWAPS, N, swap } from "../../waffle";
+import { MAX_SWAPS, replaySwaps, sealedSwap, waffleView } from "../../waffle";
 import type { Verifier } from "../types";
 
-/** Satu tukar = dua ketukan; tercepat yang masuk akal untuk manusia, ms. */
-const MIN_MS_PER_SWAP = 400;
-
-const cell = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) < N * N && !isHole(x as number);
+/** Satu tukar = dua ketukan; jeda minimum antar-tukar menurut jam server (ms). */
+export const MIN_STEP_MS = 400;
 
 export const verifier: Verifier | null = {
   mode: "add",
   dailyCap: 100,
-  maxBytes: 2048,
+  sealed: {
+    view: (seed) => waffleView(rng(seed)),
+    maxMoves: MAX_SWAPS,
+    minStepMs: MIN_STEP_MS,
+    step: (seed, _opt, moves, move) => sealedSwap(rng(seed), moves, move),
+  },
+  // data = { opt, moves } dari token tersegel (app/api/run), bukan dari klien.
   verify(data, ctx) {
     if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
-    const swaps = (data as { swaps?: unknown }).swaps;
-    if (!Array.isArray(swaps) || swaps.length < 1 || swaps.length > MAX_SWAPS) return null;
-    if (ctx.ageMs + 1000 < swaps.length * MIN_MS_PER_SWAP) return null;
-    const pz = makePuzzle(rng(ctx.seed));
-    let g = pz.grid;
-    for (let i = 0; i < swaps.length; i++) {
-      const s: unknown = swaps[i];
-      if (!Array.isArray(s) || s.length !== 2 || !cell(s[0]) || !cell(s[1]) || s[0] === s[1]) return null;
-      g = swap(g, s[0], s[1]);
-      // UI berhenti begitu grid selesai: selesai harus tepat di tukar terakhir.
-      if (isSolved(g, pz.solution) !== (i === swaps.length - 1)) return null;
-    }
-    return { score: 1, best: swaps.length };
+    const swaps = (data as { moves?: unknown }).moves;
+    if (!Array.isArray(swaps) || ctx.ageMs + 1000 < swaps.length * MIN_STEP_MS) return null;
+    const n = replaySwaps(rng(ctx.seed), swaps);
+    return n === null ? null : { score: 1, best: n };
   },
 };

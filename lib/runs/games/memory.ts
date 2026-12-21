@@ -1,23 +1,29 @@
-// Verifier papan peringkat untuk "memory". Kontrak: lib/runs/types.ts; contoh lengkap: lib/runs/games/snake.ts.
+// Verifier papan peringkat untuk "memory". Kontrak: lib/runs/types.ts.
 //
-// Hanya papan 4x4. Klien membagi kartu dengan deal(4x4, rng(ticket.seed)), merekam index kartu yang
-// diketuk (hanya yang mengubah papan), dan saat menang mengirim { taps }. Server memutar ulang:
-// skor 1 (menang), best = jumlah langkah hasil pemutaran ulang.
-import { RANKED_SIZE, replayTaps } from "../../memory";
+// Ronde TERSEGEL, hanya papan 4x4: kartu dibagi dari seed rahasia di server. Klien mengirim index kartu
+// yang diketuk satu per satu (POST /api/run/step) dan baru menerima gambar kartu itu + hasil cocok.
+// Bot tidak bisa membaca susunan kartu dari seed. Skor 1 (menang), best = jumlah langkah hasil
+// pemutaran ulang ketukan DI DALAM token.
+import { MAX_TAPS, RANKED_SIZE, replayTaps, sealedTap } from "../../memory";
 import { rng } from "../../rng";
 import type { Verifier } from "../types";
 
-/** Ketukan kartu tercepat yang masuk akal, ms per kartu. */
-const MIN_MS_PER_TAP = 150;
+/** Jeda minimum antar-ketukan menurut jam server (ms). */
+export const MIN_STEP_MS = 250;
 
 export const verifier: Verifier | null = {
   mode: "add",
   dailyCap: 100,
-  maxBytes: 8 * 1024,
+  sealed: {
+    maxMoves: MAX_TAPS,
+    minStepMs: MIN_STEP_MS,
+    step: (seed, _opt, moves, move) => sealedTap(RANKED_SIZE, rng(seed), moves, move),
+  },
+  // data = { opt, moves } dari token tersegel (app/api/run), bukan dari klien.
   verify(data, ctx) {
     if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
-    const taps = (data as { taps?: unknown }).taps;
-    if (!Array.isArray(taps) || ctx.ageMs + 1000 < taps.length * MIN_MS_PER_TAP) return null;
+    const taps = (data as { moves?: unknown }).moves;
+    if (!Array.isArray(taps) || ctx.ageMs + 1000 < taps.length * MIN_STEP_MS) return null;
     const moves = replayTaps(RANKED_SIZE, taps, rng(ctx.seed));
     return moves === null ? null : { score: 1, best: moves };
   },

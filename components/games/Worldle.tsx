@@ -1,119 +1,36 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { geoCentroid, geoMercator, geoPath } from "d3-geo";
+import { useMemo } from "react";
 import CountryInput from "./CountryInput";
-import { fire } from "@/lib/confetti";
 import { byCode, type Country } from "@/lib/geo/countries";
-import { direction8, loadWorld, mainShape, type World } from "@/lib/geo/map";
-import { savedTicket } from "@/lib/geo/run";
-import { getTicket, localTicket, submitRun, type RunTicket } from "@/lib/player";
-import { store } from "@/lib/storage";
-import { MAX_GUESSES, parseSaved, rowFor, worldleAnswer } from "@/lib/worldle";
+import { direction8 } from "@/lib/geo/map";
+import { useGuessRun } from "@/lib/geo/useGuessRun";
+import { MAX_GUESSES, SIL_H as H, SIL_W as W, WORLDLE, isRow, isSilhouette } from "@/lib/worldle";
 
-const WINS_KEY = "worldle-wins";
-const BEST_KEY = "worldle-best";
-const GAME_KEY = "worldle-game";
-const W = 300;
-const H = 200;
 const GREEN = "#22a55a";
 const GAME = "worldle";
 
 const km = (n: number) => `${Math.round(n).toLocaleString("id-ID")} km`;
 
 export default function Worldle() {
-  const [world, setWorld] = useState<World | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [code, setCode] = useState<string | null>(null);
-  const [guesses, setGuesses] = useState<string[]>([]);
-  const [wins, setWins] = useState(0);
-  const [best, setBest] = useState(0);
-  const [msg, setMsg] = useState("");
-  // Tiket ronde: soal = worldleAnswer(ticket.seed) supaya server bisa memeriksa tebakan.
-  const ticket = useRef<RunTicket>(localTicket(GAME));
-  const req = useRef(0);
-
-  const target = code ? byCode.get(code) ?? null : null;
-  const won = !!code && guesses.includes(code);
-  const over = won || guesses.length >= MAX_GUESSES;
-  const exclude = useMemo(() => new Set(guesses), [guesses]);
-
-  const save = (c: string, g: string[]) => store.set(GAME_KEY, JSON.stringify({ code: c, guesses: g, ticket: ticket.current }));
-
-  // Soal baru menunggu tiket server sebentar (offline/timeout -> tiket lokal, ronde tidak dikirim).
-  const newGame = useCallback(async () => {
-    const id = ++req.current;
-    setCode(null);
-    setGuesses([]);
-    setMsg("");
-    const t = await getTicket(GAME);
-    if (id !== req.current) return;
-    ticket.current = t;
-    const c = worldleAnswer(t.seed);
-    setCode(c);
-    save(c, []);
-  }, []);
-
-  // Peta dimuat setelah mount (chunk terpisah); soal dibuat di klien.
-  useEffect(() => {
-    let alive = true;
-    loadWorld()
-      .then((w) => {
-        if (!alive) return;
-        setWorld(w);
-        setWins(Number(store.get(WINS_KEY)) || 0);
-        setBest(Number(store.get(BEST_KEY)) || 0);
-        const raw = store.get(GAME_KEY);
-        const saved = parseSaved(raw, (c) => byCode.has(c));
-        if (saved && w.shapes.has(saved.code) && saved.guesses.length <= MAX_GUESSES) {
-          // Tiket hanya dipakai lagi kalau cocok dengan soalnya; kalau tidak, ronde ini tidak dikirim.
-          const t = savedTicket(raw, GAME);
-          ticket.current = t && worldleAnswer(t.seed) === saved.code ? t : localTicket(GAME);
-          setCode(saved.code);
-          setGuesses(saved.guesses);
-        } else void newGame();
-      })
-      .catch(() => alive && setFailed(true));
-    return () => {
-      alive = false;
-    };
-  }, [newGame]);
-
-  // Siluet: bentuk utama negara, diproyeksikan Mercator dengan meridian tengah di negara itu.
-  const silhouette = useMemo(() => {
-    const shape = world && code ? world.shapes.get(code) : null;
-    if (!shape) return null;
-    const s = mainShape(shape);
-    const proj = geoMercator()
-      .rotate([-geoCentroid(s)[0], 0])
-      .fitExtent([[14, 14], [W - 14, H - 14]], s);
-    return geoPath(proj)(s);
-  }, [world, code]);
+  // Ronde tersegel: siluet (view) & umpan balik dari server; jawaban hanya dari umpan balik terakhir.
+  const run = useGuessRun(GAME, WORLDLE, isRow, isSilhouette);
+  const { ready, failed, turns, over, won, wins, best, msg, setMsg, busy, dead } = run;
+  const silhouette = ready && isSilhouette(run.view) ? run.view : null;
+  const target = run.answer ? byCode.get(run.answer) ?? null : null;
+  const exclude = useMemo(() => new Set(turns.map((t) => t.g)), [turns]);
 
   const guess = (c: Country) => {
-    if (!target || over) return;
-    if (guesses.includes(c.code)) return setMsg(`${c.name} sudah ditebak`);
-    const next = [...guesses, c.code];
-    setGuesses(next);
-    save(target.code, next);
-    if (c.code === target.code) {
-      const w = wins + 1;
-      const b = best ? Math.min(best, next.length) : next.length;
-      setWins(w);
-      setBest(b);
-      store.set(WINS_KEY, String(w));
-      store.set(BEST_KEY, String(b));
-      void submitRun(ticket.current, { guesses: next });
-      setMsg(`Benar! Ketemu dalam ${next.length} tebakan.`);
-      void fire(false, () => {});
-    } else if (next.length >= MAX_GUESSES) {
-      setMsg("Kesempatan habis.");
-    } else {
-      setMsg("");
-    }
+    if (!ready || over || busy) return;
+    if (exclude.has(c.code)) return setMsg(`${c.name} sudah ditebak`);
+    void run.guess(c.code).then((fb) => {
+      if (!fb) return;
+      if (fb.won) setMsg(`Benar! Ketemu dalam ${turns.length + 1} tebakan.`);
+      else if (fb.done) setMsg("Kesempatan habis.");
+    });
   };
 
-  const rows = target ? guesses.map((g) => ({ c: byCode.get(g)!, ...rowFor(byCode.get(g)!, target) })) : [];
+  const rows = turns.map((t) => ({ c: byCode.get(t.g)!, hit: t.fb.won, ...t.fb.f }));
 
   return (
     <div className="flex w-[min(94vw,480px)] flex-col items-center gap-3">
@@ -138,7 +55,7 @@ export default function Worldle() {
             <path d={silhouette} fill={won ? GREEN : "var(--fg)"} stroke={won ? GREEN : "var(--fg)"} strokeWidth={0.6} strokeLinejoin="round" />
           ) : (
             <text x={W / 2} y={H / 2} textAnchor="middle" dominantBaseline="middle" fontSize={13} fill="var(--dim)">
-              {failed ? "Gagal memuat peta. Coba muat ulang." : world ? "Menyiapkan soal…" : "Memuat peta…"}
+              {failed ? "Gagal memuat soal. Coba muat ulang." : "Menyiapkan soal…"}
             </text>
           )}
         </svg>
@@ -150,7 +67,7 @@ export default function Worldle() {
           if (!r) {
             return <div key={i} className="h-9 rounded-lg border border-dashed border-[var(--line)]" />;
           }
-          const hit = r.km === 0;
+          const hit = r.hit;
           const cell = "flex h-9 items-center justify-center rounded-lg border text-sm font-semibold tabular-nums";
           const tone = hit ? "border-transparent text-white" : "border-[var(--line)] bg-[var(--card)] text-[var(--fg)]";
           const bg = hit ? { background: GREEN } : undefined;
@@ -188,19 +105,24 @@ export default function Worldle() {
           </div>
           <button
             type="button"
-            onClick={() => void newGame()}
+            onClick={() => void run.newGame()}
             className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
           >
             Main lagi
           </button>
         </div>
       ) : (
-        <CountryInput onPick={guess} exclude={exclude} disabled={!target} onError={setMsg} />
+        <CountryInput onPick={guess} exclude={exclude} disabled={!ready || busy || dead} onError={setMsg} />
       )}
 
       <p className="min-h-5 text-sm text-[var(--dim)]" aria-live="polite">
-        {msg || (target && !over ? `Tebakan ${guesses.length + 1} dari ${MAX_GUESSES}` : "")}
+        {msg || (busy ? "Menilai tebakan…" : ready && !over ? `Tebakan ${turns.length + 1} dari ${MAX_GUESSES}` : "")}
       </p>
+      {(dead || failed) && (
+        <button type="button" onClick={() => void run.newGame()} className="text-sm text-[var(--accent)] underline underline-offset-4">
+          Mulai ronde baru
+        </button>
+      )}
     </div>
   );
 }

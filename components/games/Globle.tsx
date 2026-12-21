@@ -3,18 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { geoDistance, geoOrthographic, geoPath } from "d3-geo";
 import CountryInput from "./CountryInput";
-import { fire } from "@/lib/confetti";
 import { byCode, type Country } from "@/lib/geo/countries";
 import { heatColor, loadWorld, loadWorldLite, type World } from "@/lib/geo/map";
-import { savedTicket } from "@/lib/geo/run";
-import { addGuess, globleAnswer, kmLabel, type Guess } from "@/lib/globle";
-import { getTicket, localTicket, submitRun, type RunTicket } from "@/lib/player";
-import { store } from "@/lib/storage";
-import { parseSaved } from "@/lib/worldle";
+import { useGuessRun } from "@/lib/geo/useGuessRun";
+import { GIVE_UP, GLOBLE, addGuess, isGlobleF, kmLabel, type Guess } from "@/lib/globle";
 
-const WINS_KEY = "globle-wins";
-const BEST_KEY = "globle-best";
-const GAME_KEY = "globle-game";
 const GREEN = "#22a55a";
 const GAME = "globle";
 const MIN_ZOOM = 1;
@@ -29,13 +22,10 @@ export default function Globle() {
   const [world, setWorld] = useState<World | null>(null);
   const [lite, setLite] = useState<World | null>(null);
   const [failed, setFailed] = useState(false);
-  const [code, setCode] = useState<string | null>(null);
-  const [order, setOrder] = useState<string[]>([]); // urutan kronologis
-  const [guesses, setGuesses] = useState<Guess[]>([]); // terurut terdekat
-  const [gaveUp, setGaveUp] = useState(false);
-  const [wins, setWins] = useState(0);
-  const [best, setBest] = useState(0);
-  const [msg, setMsg] = useState("");
+  // Ronde tersegel: jarak batas dihitung server; jawaban hanya dari umpan balik terakhir (menang/menyerah).
+  const run = useGuessRun(GAME, GLOBLE, isGlobleF);
+  const { ready, turns, over, won, wins, best, msg, setMsg, busy, dead } = run;
+  const code = run.answer;
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const data = useRef<Data>({ world: null, lite: null, guesses: [], code: null, reveal: false });
@@ -44,13 +34,14 @@ export default function Globle() {
   const anim = useRef(0);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{ x: number; y: number; rot: [number, number]; dist: number; zoom: number } | null>(null);
-  // Tiket ronde: soal = globleAnswer(ticket.seed) supaya server bisa memeriksa tebakan.
-  const ticket = useRef<RunTicket>(localTicket(GAME));
-  const req = useRef(0);
 
   const target = code ? byCode.get(code) ?? null : null;
-  const won = !!code && order.includes(code);
-  const over = won || gaveUp;
+  const order = useMemo(() => turns.map((t) => t.g).filter((g) => g !== GIVE_UP), [turns]); // urutan kronologis
+  // Terurut terdekat.
+  const guesses = useMemo(
+    () => turns.reduce<Guess[]>((l, t) => (t.g === GIVE_UP || t.fb.f === null ? l : addGuess(l, t.g, t.fb.f)), []),
+    [turns],
+  );
   const exclude = useMemo(() => new Set(order), [order]);
 
   // ---------- gambar globe (canvas, dibaca dari ref supaya drag tidak memicu render React) ----------
@@ -201,86 +192,39 @@ export default function Globle() {
   }, [requestDraw]);
 
   // ---------- data & soal ----------
-  // Soal baru menunggu tiket server sebentar (offline/timeout -> tiket lokal, ronde tidak dikirim).
-  const newGame = useCallback(async () => {
-    const id = ++req.current;
-    setCode(null);
-    setOrder([]);
-    setGuesses([]);
-    setGaveUp(false);
-    setMsg("");
-    const t = await getTicket(GAME);
-    if (id !== req.current) return;
-    ticket.current = t;
-    const c = globleAnswer(t.seed);
-    setCode(c);
-    store.set(GAME_KEY, JSON.stringify({ code: c, guesses: [], ticket: t }));
-  }, []);
-
   useEffect(() => {
     let alive = true;
     loadWorldLite()
       .then((w) => alive && setLite(w))
       .catch(() => {});
     loadWorld()
-      .then((w) => {
-        if (!alive) return;
-        setWorld(w);
-        setWins(Number(store.get(WINS_KEY)) || 0);
-        setBest(Number(store.get(BEST_KEY)) || 0);
-        const raw = store.get(GAME_KEY);
-        const saved = parseSaved(raw, (c) => byCode.has(c));
-        // Permainan yang sudah menang tidak dipulihkan (menghindari skor ganda).
-        if (saved && w.shapes.has(saved.code) && !saved.guesses.includes(saved.code)) {
-          // Tiket hanya dipakai lagi kalau cocok dengan soalnya; kalau tidak, ronde ini tidak dikirim.
-          const t = savedTicket(raw, GAME);
-          ticket.current = t && globleAnswer(t.seed) === saved.code ? t : localTicket(GAME);
-          const list = saved.guesses.reduce<Guess[]>((l, g) => addGuess(w, l, g, saved.code), []);
-          setCode(saved.code);
-          setOrder(saved.guesses);
-          setGuesses(list);
-          const last = byCode.get(saved.guesses[saved.guesses.length - 1] ?? "");
-          if (last) flyTo(last);
-        } else void newGame();
-      })
+      .then((w) => alive && setWorld(w))
       .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
-  }, [flyTo, newGame]);
+  }, []);
 
   const guess = (c: Country) => {
-    if (!world || !target || over) return;
-    if (order.includes(c.code)) return setMsg(`${c.name} sudah ditebak`);
-    const nextOrder = [...order, c.code];
-    const list = addGuess(world, guesses, c.code, target.code);
-    setOrder(nextOrder);
-    setGuesses(list);
-    flyTo(c);
-    if (c.code === target.code) {
-      store.set(GAME_KEY, "");
-      const w = wins + 1;
-      const b = best ? Math.min(best, nextOrder.length) : nextOrder.length;
-      setWins(w);
-      setBest(b);
-      store.set(WINS_KEY, String(w));
-      store.set(BEST_KEY, String(b));
-      void submitRun(ticket.current, { guesses: nextOrder });
-      setMsg(`Benar! ${target.name} ketemu dalam ${nextOrder.length} tebakan.`);
-      void fire(false, () => {});
-      return;
-    }
-    store.set(GAME_KEY, JSON.stringify({ code: target.code, guesses: nextOrder, ticket: ticket.current }));
-    const km = list.find((g) => g.code === c.code)!.km;
-    setMsg(km < 1 ? `${c.name} berbatasan dengan negara misteri!` : `${c.name}: ${kmLabel(km, false)} dari negara misteri`);
+    if (!ready || over || busy) return;
+    if (exclude.has(c.code)) return setMsg(`${c.name} sudah ditebak`);
+    void run.guess(c.code).then((fb) => {
+      if (!fb) return;
+      flyTo(c);
+      if (fb.won) return setMsg(`Benar! ${c.name} ketemu dalam ${order.length + 1} tebakan.`);
+      const km = fb.f ?? 0;
+      setMsg(km < 1 ? `${c.name} berbatasan dengan negara misteri!` : `${c.name}: ${kmLabel(km, false)} dari negara misteri`);
+    });
   };
 
   const giveUp = () => {
-    if (!target || over) return;
-    setGaveUp(true);
-    store.set(GAME_KEY, "");
-    setMsg(`Jawabannya: ${target.name}`);
-    flyTo(target);
+    if (!ready || over || busy) return;
+    void run.guess(GIVE_UP).then((fb) => {
+      const t = typeof fb?.answer === "string" ? byCode.get(fb.answer) : undefined;
+      if (!t) return;
+      setMsg(`Jawabannya: ${t.name}`);
+      flyTo(t);
+    });
   };
 
   // ---------- interaksi globe ----------
@@ -411,19 +355,25 @@ export default function Globle() {
               <div className="font-display text-xl text-[var(--fg)]">{target.name}</div>
               <button
                 type="button"
-                onClick={() => void newGame()}
+                onClick={() => void run.newGame()}
                 className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
               >
                 Main lagi
               </button>
             </div>
           ) : (
-            <CountryInput onPick={guess} exclude={exclude} disabled={!target || !world} onError={setMsg} />
+            <CountryInput onPick={guess} exclude={exclude} disabled={!ready || busy || dead} onError={setMsg} />
           )}
 
           <p className="min-h-5 text-sm text-[var(--dim)]" aria-live="polite">
-            {msg || (target && !over ? (order.length ? `${order.length} tebakan` : "Tebak negara mana saja untuk mulai") : world && !code ? "Menyiapkan soal…" : "")}
+            {msg ||
+              (busy ? "Menilai tebakan…" : ready && !over ? (order.length ? `${order.length} tebakan` : "Tebak negara mana saja untuk mulai") : !ready ? "Menyiapkan soal…" : "")}
           </p>
+          {(dead || run.failed) && (
+            <button type="button" onClick={() => void run.newGame()} className="self-start text-sm text-[var(--accent)] underline underline-offset-4">
+              Mulai ronde baru
+            </button>
+          )}
 
           {guesses.length > 0 && (
             <ol className="flex max-h-72 flex-col gap-1 overflow-auto pr-1 text-left" aria-label="Tebakan, terdekat di atas">
@@ -450,8 +400,8 @@ export default function Globle() {
             </ol>
           )}
 
-          {!over && target && (
-            <button type="button" onClick={giveUp} className={`${btn} self-start px-3 py-1.5 text-xs text-[var(--dim)]`}>
+          {!over && ready && (
+            <button type="button" onClick={giveUp} disabled={busy || dead} className={`${btn} self-start px-3 py-1.5 text-xs text-[var(--dim)]`}>
               Menyerah
             </button>
           )}

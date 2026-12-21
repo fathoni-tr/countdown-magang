@@ -1,17 +1,21 @@
 // Papan peringkat terverifikasi grup G4: connect, phrazle, strands, wordsearch, cryptarithm, mothshot.
 // Tiap game: bot memainkan ronde jujur lewat logika yang sama dengan komponen, verify() harus
 // memberi skor yang benar; kecurangan (data dipalsukan/digelembungkan, terlalu cepat, rusak, seed
-// lain) harus ditolak. Jalankan: npx tsx tests/test-runs-g4.ts
+// lain) harus ditolak. connect/phrazle/strands TERSEGEL: verify() menerima { opt, moves } dari token
+// (alur HTTP lengkapnya di tests/test-runs-sealed-g4.ts). Jalankan: npx tsx tests/test-runs-g4.ts
 import assert from "node:assert/strict";
 import { rng } from "../lib/rng";
 import type { RunCtx, RunResult, Verifier } from "../lib/runs/types";
 import { VERIFIERS } from "../lib/runs/registry";
 import { GAMES } from "../lib/leaderboard";
 import { GET as runGET, POST as runPOST } from "../app/api/run/route";
-import { MAX_MISTAKES, PUZZLES as CONNECT, judge as connectJudge } from "../lib/connect";
-import { PHRASES, ROWS as PHRAZLE_ROWS, lettersOnly, pickPhrase } from "../lib/phrazle";
-import { dailyPuzzle, randomPuzzle } from "../lib/strands";
-import { liveDays } from "../lib/runs/games/strands";
+import { HINT as C_HINT, encodeUsed, judge as connectJudge } from "../lib/connect";
+import { PUZZLES as CONNECT } from "../lib/runs/data/connect";
+import { puzzleIndex } from "../lib/runs/games/connect";
+import { HINT as P_HINT, ROWS as PHRAZLE_ROWS, lettersOnly } from "../lib/phrazle";
+import { phraseOf } from "../lib/runs/games/phrazle";
+import { HINT as S_HINT, dailyPuzzle } from "../lib/strands";
+import { liveDays, puzzleFor } from "../lib/runs/games/strands";
 import { HINT_PENALTY, LEVELS, makeBoard, type Difficulty } from "../lib/wordsearch";
 import { PUZZLES as CRYPTO, lettersOf, solve } from "../lib/cryptarithm";
 import { FACTS, MAX_POINTS, ROUND, judge as mothJudge, ln, pickRound } from "../lib/mothshot";
@@ -28,74 +32,86 @@ for (const g of ["connect", "phrazle", "strands", "wordsearch", "cryptarithm", "
   assert.ok(VERIFIERS[g], `${g}: verifier terpasang`);
 }
 
-/* ---------------------------------------------------------------- connect */
-{
-  const pi = 3;
+/* ---------------------------------------------------------------- connect (tersegel) */
+for (const seed of seeds.slice(0, 4)) {
+  const pi = puzzleIndex(seed, "");
   const p = CONNECT[pi]!;
-  // Satu salah (3 dari kuning + 1 dari hijau = "tinggal satu"), lalu keempat grup.
+  const d = (moves: unknown[], opt = "") => ({ opt, moves });
+  // Satu salah (3 dari kuning + 1 dari hijau = "tinggal satu"), satu petunjuk, lalu keempat grup.
   const wrong = [...p[0]!.words.slice(0, 3), p[1]!.words[0]!];
   assert.equal(connectJudge(p, wrong, []).kind, "oneaway");
-  const moves = [wrong, ...p.map((g) => [...g.words].reverse())];
-  assert.deepEqual(run("connect", { puzzle: pi, moves }, ctx(1)), { score: 1, best: 1, round: "p3" });
-  const lose = Array.from({ length: MAX_MISTAKES }, () => wrong);
-  assert.deepEqual(run("connect", { puzzle: pi, moves: lose }, ctx(1)), { score: 0, round: "p3" }, "kalah tetap tercatat");
-  assert.equal(run("connect", { puzzle: pi, moves: moves.slice(0, 3) }, ctx(1)), null, "belum selesai");
-  assert.equal(run("connect", { puzzle: pi, moves: [...moves, wrong] }, ctx(1)), null, "langkah setelah menang");
-  assert.equal(run("connect", { puzzle: pi, moves: [...lose, p[0]!.words] }, ctx(1)), null, "langkah setelah kalah");
-  assert.equal(run("connect", { puzzle: pi, moves: [p[0]!.words, p[0]!.words, ...p.slice(1).map((g) => g.words)] }, ctx(1)), null, "grup terpecahkan dipakai lagi");
-  assert.equal(run("connect", { puzzle: pi, moves: [["A", "B", "C", "D"], ...moves] }, ctx(1)), null, "kata asing");
-  assert.equal(run("connect", { puzzle: pi, moves: [[p[0]!.words[0], p[0]!.words[0], p[0]!.words[1], p[0]!.words[2]], ...moves] }, ctx(1)), null, "kata kembar");
-  assert.equal(run("connect", { puzzle: pi, moves }, ctx(1, 3000)), null, "terlalu cepat");
-  assert.equal(run("connect", { puzzle: 999, moves }, ctx(1)), null, "soal asing");
-  assert.equal(run("connect", { puzzle: "__proto__", moves }, ctx(1)), null, "kunci prototipe");
-  assert.equal(run("connect", { puzzle: pi, moves: "x" }, ctx(1)), null, "rusak");
-  assert.equal(run("connect", null, ctx(1)), null);
-  assert.equal(run("connect", { puzzle: pi, moves, score: 99 }, ctx(1))?.score, 1, "field score diabaikan");
+  const moves = [wrong, C_HINT, ...p.map((g) => [...g.words].reverse())];
+  assert.deepEqual(run("connect", d(moves), ctx(seed)), { score: 1, best: 1, round: `s${pi}` });
+  const lose = p[1]!.words.map((w) => [...p[0]!.words.slice(0, 3), w]);
+  assert.deepEqual(run("connect", d(lose), ctx(seed)), { score: 0, round: `s${pi}` }, "kalah tetap tercatat");
+  assert.equal(run("connect", d(moves.slice(0, 3)), ctx(seed)), null, "belum selesai");
+  assert.equal(run("connect", d([...moves, wrong]), ctx(seed)), null, "langkah setelah menang");
+  assert.equal(run("connect", d([wrong, wrong, ...p.map((g) => g.words)]), ctx(seed)), null, "tebakan sama dua kali");
+  assert.equal(run("connect", d([...lose, p[0]!.words]), ctx(seed)), null, "langkah setelah kalah");
+  assert.equal(run("connect", d([p[0]!.words, p[0]!.words, ...p.slice(1).map((g) => g.words)]), ctx(seed)), null, "grup terpecahkan dipakai lagi");
+  assert.equal(run("connect", d([["A", "B", "C", "D"], ...moves]), ctx(seed)), null, "kata asing");
+  assert.equal(run("connect", d(Array(5).fill(C_HINT)), ctx(seed)), null, "petunjuk kebanyakan");
+  const other = seeds.find((s) => puzzleIndex(s, "") !== pi)!;
+  assert.equal(run("connect", d(moves), ctx(other)), null, "seed lain = soal lain");
+  assert.equal(run("connect", { opt: 5, moves }, ctx(seed)), null, "rusak");
+  assert.equal(run("connect", null, ctx(seed)), null);
+}
+{
+  // Pilihan ronde = soal yang sudah dimainkan: server memilih yang belum.
+  const all = CONNECT.map((_, i) => i);
+  for (const seed of seeds) assert.equal(puzzleIndex(seed, encodeUsed(all.filter((i) => i !== 5))), 5, "satu-satunya soal tersisa");
+  const opt = VERIFIERS.connect!.sealed!.opt!;
+  assert.equal(opt("zz"), null, "pilihan asing");
+  assert.equal(opt("f".repeat(40)), null, "pilihan kepanjangan");
+  assert.equal(opt("F"), null, "huruf besar ditolak (kanonik)");
+  assert.equal(opt("f0"), "f", "kanonik");
+  assert.equal(opt(""), "");
 }
 
-/* ---------------------------------------------------------------- phrazle */
+/* ---------------------------------------------------------------- phrazle (tersegel) */
 for (const seed of seeds) {
-  // Bot: frasa dari seed tiket (jalur kode komponen), satu tebakan salah lalu benar.
-  const answer = lettersOnly(PHRASES[pickPhrase(rng(seed))]!.text);
+  const answer = lettersOnly(phraseOf(seed).text);
   const miss = "Z".repeat(answer.length);
-  assert.deepEqual(run("phrazle", { rows: [miss, answer] }, ctx(seed)), { score: 1, best: 1 });
-  assert.deepEqual(run("phrazle", { rows: [answer] }, ctx(seed)), { score: 1, best: 0 });
-  assert.deepEqual(run("phrazle", { rows: Array(PHRAZLE_ROWS).fill(miss) }, ctx(seed)), { score: 0 }, "kalah");
-  assert.equal(run("phrazle", { rows: [miss] }, ctx(seed)), null, "belum selesai");
-  assert.equal(run("phrazle", { rows: [answer, answer] }, ctx(seed)), null, "baris setelah menang");
-  assert.equal(run("phrazle", { rows: Array(PHRAZLE_ROWS + 1).fill(miss) }, ctx(seed)), null, "baris kebanyakan");
-  assert.equal(run("phrazle", { rows: [answer.toLowerCase()] }, ctx(seed)), null, "huruf kecil");
-  assert.equal(run("phrazle", { rows: [answer + "A"] }, ctx(seed)), null, "panjang salah");
-  assert.equal(run("phrazle", { rows: [miss, answer] }, ctx(seed, 1500)), null, "terlalu cepat");
-  const other = seeds.find((s) => lettersOnly(PHRASES[pickPhrase(rng(s))]!.text) !== answer)!;
-  assert.equal(run("phrazle", { rows: [answer] }, ctx(other)), null, "seed lain");
+  const d = (moves: unknown[]) => ({ opt: "", moves });
+  assert.deepEqual(run("phrazle", d([miss, answer]), ctx(seed)), { score: 1, best: 1 });
+  assert.deepEqual(run("phrazle", d([answer]), ctx(seed)), { score: 1, best: 0 });
+  assert.deepEqual(run("phrazle", d([P_HINT, miss, P_HINT, answer]), ctx(seed)), { score: 1, best: 1 }, "petunjuk tidak mengubah skor");
+  assert.deepEqual(run("phrazle", d(Array(PHRAZLE_ROWS).fill(miss)), ctx(seed)), { score: 0 }, "kalah");
+  assert.equal(run("phrazle", d([miss]), ctx(seed)), null, "belum selesai");
+  assert.equal(run("phrazle", d([answer, answer]), ctx(seed)), null, "baris setelah menang");
+  assert.equal(run("phrazle", d([P_HINT, P_HINT, P_HINT, answer]), ctx(seed)), null, "petunjuk kebanyakan");
+  assert.equal(run("phrazle", d(Array(PHRAZLE_ROWS + 1).fill(miss)), ctx(seed)), null, "baris kebanyakan");
+  assert.equal(run("phrazle", d([answer.toLowerCase()]), ctx(seed)), null, "huruf kecil");
+  assert.equal(run("phrazle", d([answer + "A"]), ctx(seed)), null, "panjang salah");
+  const other = seeds.find((s) => lettersOnly(phraseOf(s).text) !== answer)!;
+  assert.equal(run("phrazle", d([answer]), ctx(other)), null, "seed lain");
 }
-assert.equal(run("phrazle", { rows: [["A"]] }, ctx(1)), null, "rusak");
+assert.equal(run("phrazle", { opt: "", moves: [["A"]] }, ctx(1)), null, "rusak");
 
-/* ---------------------------------------------------------------- strands */
+/* ---------------------------------------------------------------- strands (tersegel) */
 for (const seed of seeds.slice(0, 6)) {
-  const p = randomPuzzle(rng(seed));
+  const p = puzzleFor(seed, "");
   // Bot: seret tiap kata tema sesuai jalurnya di papan (sama seperti pemain di komponen).
   const paths = p.words.map((w) => w.cells);
-  assert.deepEqual(run("strands", { paths, hints: 2 }, ctx(seed)), { score: 1, best: 2 });
-  assert.equal(run("strands", { paths: paths.slice(1), hints: 0 }, ctx(seed)), null, "kata kurang");
-  assert.equal(run("strands", { paths: [...paths.slice(1), paths[1]], hints: 0 }, ctx(seed)), null, "kata ganda");
-  assert.equal(run("strands", { paths: [[...paths[0]!].reverse(), ...paths.slice(1)], hints: 0 }, ctx(seed)), null, "dieja terbalik");
-  assert.equal(run("strands", { paths, hints: 0 }, ctx(seed, 3000)), null, "terlalu cepat");
-  assert.equal(run("strands", { paths, hints: -1 }, ctx(seed)), null, "petunjuk negatif");
-  assert.equal(run("strands", { paths, hints: 0 }, ctx(seed ^ 0x5bd1e995)), null, "seed lain");
+  const d = (moves: unknown[]) => ({ opt: "", moves });
+  assert.deepEqual(run("strands", d(paths), ctx(seed)), { score: 1, best: 0 });
+  assert.equal(run("strands", d(paths.slice(1)), ctx(seed)), null, "kata kurang");
+  assert.equal(run("strands", d([...paths.slice(1), paths[1]]), ctx(seed)), null, "kata ganda");
+  assert.equal(run("strands", d([[...paths[0]!].reverse(), ...paths.slice(1)]), ctx(seed)), null, "dieja terbalik");
+  assert.equal(run("strands", d([S_HINT, ...paths]), ctx(seed)), null, "petunjuk tanpa 3 kata lain");
+  assert.equal(run("strands", d(paths), ctx((seed ^ 0x5bd1e995) >>> 0)), null, "seed lain");
 }
 {
   const day = liveDays(NOW)[0]!;
-  const p = dailyPuzzle(day);
+  const p = puzzleFor(0, day);
+  assert.deepEqual(puzzleFor(12345, day).grid, p.grid, "Harian: papan sama untuk semua tiket");
+  assert.notDeepEqual(p.grid, dailyPuzzle(day).grid, "Harian berperingkat tidak sama dengan papan publik");
   const paths = p.words.map((w) => w.cells);
-  assert.deepEqual(run("strands", { day, paths, hints: 0 }, ctx(7)), { score: 1, best: 0, round: `d${day}` }, "harian");
-  assert.equal(run("strands", { day: "2020-01-01", paths: dailyPuzzle("2020-01-01").words.map((w) => w.cells), hints: 0 }, ctx(7)), null, "tanggal lama");
-  assert.equal(run("strands", { day: "__proto__", paths, hints: 0 }, ctx(7)), null);
-  assert.equal(run("strands", { paths: [[0, 2, 3, 4]], hints: 0 }, ctx(7)), null, "tidak bertetangga");
-  assert.equal(run("strands", { paths: [[0, 1, 0, 1]], hints: 0 }, ctx(7)), null, "sel dipakai ulang");
-  assert.equal(run("strands", { paths: [[0, 1, 2, 99]], hints: 0 }, ctx(7)), null, "sel di luar papan");
-  assert.equal(run("strands", { paths: "x", hints: 0 }, ctx(7)), null, "rusak");
+  assert.deepEqual(run("strands", { opt: day, moves: paths }, ctx(7)), { score: 1, best: 0, round: `d${day}` }, "harian");
+  assert.equal(run("strands", { opt: "2020-01-01", moves: puzzleFor(0, "2020-01-01").words.map((w) => w.cells) }, ctx(7)), null, "tanggal lama");
+  assert.equal(run("strands", { opt: "__proto__", moves: paths }, ctx(7)), null);
+  assert.equal(run("strands", { opt: "", moves: [[0, 2, 3, 4]] }, ctx(7)), null, "tidak bertetangga");
+  assert.equal(run("strands", { opt: "", moves: "x" }, ctx(7)), null, "rusak");
 }
 
 /* ---------------------------------------------------------------- wordsearch */
@@ -181,7 +197,7 @@ async function testRoute() {
     }));
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   };
-  const ticket = async (game: string) => (await runGET(new Request(`http://countdown.test/api/run?game=${game}`)).json()) as { token: string; seed: number };
+  const ticket = async (game: string) => (await (await runGET(new Request(`http://countdown.test/api/run?game=${game}`))).json()) as { token: string; seed: number };
   // Ronde "berlangsung" 60 detik: geser jam server sesudah tiket dibuat.
   const later = () => {
     const t0 = realNow();
@@ -205,20 +221,6 @@ async function testRoute() {
       assert.deepEqual(r, { status: 200, body: { ok: true, score: 1000 } }, "mothshot");
       Date.now = realNow;
     }
-    {
-      const t = await ticket("strands");
-      later();
-      const r = await post("strands", t.token, { paths: randomPuzzle(rng(t.seed)).words.map((w) => w.cells), hints: 1 });
-      assert.deepEqual(r, { status: 200, body: { ok: true, score: 1, best: 1 } }, "strands");
-      Date.now = realNow;
-    }
-    {
-      const t = await ticket("phrazle");
-      later();
-      const r = await post("phrazle", t.token, { rows: [lettersOnly(PHRASES[pickPhrase(rng(t.seed))]!.text)] });
-      assert.deepEqual(r, { status: 200, body: { ok: true, score: 1, best: 0 } }, "phrazle");
-      Date.now = realNow;
-    }
     for (const [k, pi] of [0, 0].entries()) {
       const t = await ticket("cryptarithm");
       later();
@@ -227,17 +229,11 @@ async function testRoute() {
       if (k === 0) assert.deepEqual(r, { status: 200, body: { ok: true, score: 1 } }, "cryptarithm");
       else assert.equal(r.status, 409, "soal yang sama tidak dihitung dua kali");
     }
-    {
-      const t = await ticket("connect");
-      later();
-      const r = await post("connect", t.token, { puzzle: 0, moves: CONNECT[0]!.map((g) => g.words) });
-      assert.deepEqual(r, { status: 200, body: { ok: true, score: 1, best: 0 } }, "connect");
-      Date.now = realNow;
-    }
-    {
-      const t = await ticket("connect");
-      const r = await post("connect", t.token, { puzzle: 1, moves: CONNECT[1]!.map((g) => g.words) });
-      assert.equal(r.status, 400, "connect terlalu cepat");
+    // Game tersegel: tiket tanpa seed (soal & penilaian di server, lihat test-runs-sealed-g4.ts).
+    for (const g of ["connect", "phrazle", "strands"]) {
+      const t = (await ticket(g)) as Record<string, unknown>;
+      assert.equal(t.sealed, true, `${g}: tersegel`);
+      assert.ok(!("seed" in t), `${g}: seed tidak dikirim`);
     }
   } finally {
     Date.now = realNow;

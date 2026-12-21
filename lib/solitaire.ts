@@ -160,10 +160,11 @@ export function moveCard(game: Game, from: Loc, to: Dst): Game | null {
   if (from.zone === "waste") g.waste.pop();
   else if (from.zone === "foundation") g.foundations[from.pile].pop();
   else {
-    g.tableau[from.pile].splice(from.index, run.length);
-    const exposed = top(g.tableau[from.pile]);
-    // Membuka kartu tertutup di bawah deretan yang pergi.
-    if (exposed && !exposed.up) exposed.up = true;
+    const pile = g.tableau[from.pile];
+    pile.splice(from.index, run.length);
+    const exposed = top(pile);
+    // Membuka kartu tertutup di bawah deretan yang pergi. Salinan, bukan mutasi: papan lama (undo) tetap tertutup.
+    if (exposed && !exposed.up) pile[pile.length - 1] = { ...exposed, up: true };
   }
 
   if (to.zone === "foundation") g.foundations[to.pile].push(...run);
@@ -186,11 +187,7 @@ export function drawStock(game: Game): Game {
     g.waste = [];
   }
   const n = Math.min(g.draw, g.stock.length);
-  for (let i = 0; i < n; i++) {
-    const c = g.stock.pop()!;
-    c.up = true;
-    g.waste.push(c);
-  }
+  for (let i = 0; i < n; i++) g.waste.push({ ...g.stock.pop()!, up: true });
   return g;
 }
 
@@ -343,16 +340,140 @@ export function findHint(game: Game): Hint | null {
   return null;
 }
 
-/* ---------- rekaman ronde (papan peringkat) ---------- */
+/* ---------- ronde tersegel (papan peringkat, lib/runs/sealed.ts) ---------- */
 
-// Satu langkah pemain = satu bilangan: 0 = tarik stock, selain itu 1 + asal * 11 + tujuan.
+// Satu langkah pemain = satu bilangan: 0 = tarik stock, 1 + asal * 11 + tujuan = pindah kartu,
 //   asal:   0 waste, 1..4 fondasi 0..3, 5 + tumpukan * 20 + index (tableau)
 //   tujuan: 0..3 fondasi, 4..10 tableau 0..6
-// Langkah selesai-otomatis tidak direkam: server menjalankan autoFinish() sendiri dengan syarat
-// yang sama seperti klien (semua kartu tableau terbuka dan sisanya pasti tuntas).
+// atau kode negatif UNDO / AUTO / RESET di bawah. Server menilai tiap langkah dengan seed rahasia.
+//
+// Kartu tertutup (tableau + stock) hanya ada di server. Kartu terbuka dikirim sebagai id 0..51 (jenis
+// SUITS[id / 13], angka id % 13 + 1); kartu tertutup diganti "pegangan" HANDLE + urutan posisinya di
+// pembagian (tableau kiri ke kanan, bawah ke atas, lalu stock). Pegangan hanya posisi, bukan isi kartu.
+// Umpan balik tiap langkah = pasangan [pegangan, id] kartu yang baru terbuka (kartu tableau yang terbalik,
+// kartu yang ditarik dari stock). Yang sudah pernah terlihat boleh terlihat lagi (undo).
 
-/** Plafon langkah per ronde (termasuk tarik stock). */
-export const MAX_LOG = 4000;
+/** Batalkan langkah terakhir: server memutar ulang dengan tumpukan papan. */
+export const UNDO = -1;
+/** Selesai otomatis: semua kartu tableau terbuka dan sisanya pasti tuntas (autoFinish). Ronde selesai. */
+export const AUTO = -2;
+/** Ulang dari pembagian yang sama (undo semua). */
+export const RESET = -3;
+/** Plafon langkah satu ronde tersegel (tarik + undo ikut). 2000 kode <= 5 karakter: token < 24 KB. */
+export const MAX_SEALED_MOVES = 2000;
+/** Kartu dengan id >= HANDLE = kartu tertutup yang isinya belum dikirim server. */
+export const HANDLE = 52;
+
+/** Tiket: tableau (id kartu terbuka / pegangan) + stock (pegangan, urut bawah ke atas). */
+export type SolView = { t: number[][]; s: number[] };
+/** Umpan balik: [pegangan, id] kartu yang baru terbuka. */
+export type SolFeedback = { r: [number, number][] };
+
+/** Kartu dari id (0..51) atau pegangan (tanpa jenis/angka: rank 0, tidak cocok ke mana pun). */
+export const cardOf = (n: number, up: boolean): Card =>
+  n < HANDLE ? { id: n, suit: SUITS[Math.floor(n / 13)], rank: (n % 13) + 1, up } : { id: n, suit: "S", rank: 0, up };
+
+/** Kartu yang isinya belum diketahui klien. */
+export const isHidden = (c: Card): boolean => c.id >= HANDLE;
+
+function handles(g0: Game): Map<number, number> {
+  const h = new Map<number, number>();
+  for (const pile of g0.tableau) for (const c of pile) h.set(c.id, HANDLE + h.size);
+  for (const c of g0.stock) h.set(c.id, HANDLE + h.size);
+  return h;
+}
+
+/** Server: data tiket ronde tersegel, tanpa isi kartu tertutup. */
+export function sealedView(seed: number, draw: 1 | 3): SolView {
+  const g = deal(seed, draw);
+  const h = handles(g);
+  return { t: g.tableau.map((p) => p.map((c) => (c.up ? c.id : h.get(c.id)!))), s: g.stock.map((c) => h.get(c.id)!) };
+}
+
+const isCode = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) < HANDLE * 2;
+
+/** Klien: papan dari tiket tersegel. null = bentuk salah. */
+export function viewGame(v: unknown, draw: 1 | 3): Game | null {
+  const x = v as Partial<SolView> | null;
+  if (!x || !Array.isArray(x.t) || x.t.length !== 7 || !Array.isArray(x.s)) return null;
+  if (!x.t.every((p) => Array.isArray(p) && p.length > 0 && p.every(isCode)) || !x.s.every(isCode)) return null;
+  return {
+    stock: x.s.map((n) => cardOf(n, false)),
+    waste: [],
+    foundations: [[], [], [], []],
+    tableau: x.t.map((p) => p.map((n) => cardOf(n, n < HANDLE))),
+    draw,
+    moves: 0,
+  };
+}
+
+/** Klien: ganti pegangan dengan kartu asli (`known`: pegangan -> id). Papan sama kalau tidak ada yang berubah. */
+export function revealCards(g: Game, known: ReadonlyMap<number, number>): Game {
+  let changed = false;
+  const fix = (p: Pile): Pile => {
+    if (!p.some((c) => known.has(c.id))) return p;
+    changed = true;
+    return p.map((c) => (known.has(c.id) ? cardOf(known.get(c.id)!, c.up) : c));
+  };
+  const next = { ...g, stock: fix(g.stock), waste: fix(g.waste), foundations: g.foundations.map(fix), tableau: g.tableau.map(fix) };
+  return changed ? next : g;
+}
+
+type SealedRun = { base: Game; stack: Game[]; cardMoves: number; won: boolean };
+
+/** Terapkan satu langkah ke tumpukan papan. false = tidak sah / tanpa efek / setelah selesai. */
+function applySealed(r: SealedRun, m: unknown): boolean {
+  if (r.won || typeof m !== "number" || !Number.isInteger(m)) return false;
+  const g = r.stack[r.stack.length - 1];
+  if (m === UNDO || m === RESET) {
+    if (r.stack.length < 2) return false;
+    if (m === UNDO) r.stack.pop();
+    else r.stack = [r.base];
+    return true;
+  }
+  let next: Game | null;
+  if (m === AUTO) {
+    next = allFaceUp(g) ? autoFinish(g) : null;
+    if (!next || !isWon(next)) return false;
+  } else if (m === 0) {
+    next = drawStock(g);
+    if (next === g) return false;
+  } else {
+    const mv = decodeMove(m);
+    next = mv && moveCard(g, mv.from, mv.to);
+    if (!next) return false;
+    r.cardMoves++;
+  }
+  r.stack.push(next);
+  r.won = isWon(next);
+  return true;
+}
+
+/** Putar ulang langkah yang sudah diterima server. null = ada langkah tidak sah. */
+export function sealedReplay(seed: number, draw: 1 | 3, moves: readonly unknown[]): SealedRun | null {
+  if (moves.length > MAX_SEALED_MOVES) return null;
+  const base = deal(seed, draw);
+  const r: SealedRun = { base, stack: [base], cardMoves: 0, won: false };
+  for (const m of moves) if (!applySealed(r, m)) return null;
+  return r;
+}
+
+const faceUp = (g: Game): Card[] => [...g.waste, ...g.foundations.flat(), ...g.tableau.flat()].filter((c) => c.up);
+
+/** Server: nilai satu langkah. Umpan balik = kartu yang baru terbuka; AUTO membuka semuanya (ronde selesai). */
+export function sealedStep(seed: number, draw: 1 | 3, moves: readonly unknown[], move: unknown): { feedback: SolFeedback; done: boolean } | null {
+  if (moves.length >= MAX_SEALED_MOVES) return null;
+  const r = sealedReplay(seed, draw, moves);
+  if (!r || r.won) return null;
+  const prev = r.stack[r.stack.length - 1];
+  if (!applySealed(r, move)) return null;
+  const next = r.stack[r.stack.length - 1];
+  const h = handles(r.base);
+  const seen = new Set(faceUp(prev).map((c) => c.id));
+  const shown = move === AUTO ? r.base.tableau.flat().concat(r.base.stock) : faceUp(next).filter((c) => !seen.has(c.id));
+  return { feedback: { r: shown.map((c) => [h.get(c.id)!, c.id]) }, done: r.won };
+}
+
 const MAX_CODE = 1 + (5 + 6 * 20 + 19) * 11 + 10;
 
 export function encodeMove(from: Loc, to: Dst): number {
@@ -371,29 +492,3 @@ export function decodeMove(code: number): { from: Loc; to: Dst } | null {
   return { from: { zone: "tableau", pile: p, index: (f - 5) % 20 }, to };
 }
 
-/**
- * Putar ulang rekaman dari pembagian seed tiket. Tiap langkah harus legal (tarik stock harus
- * mengubah papan). Sah = menang tepat di akhir rekaman, atau di akhir rekaman selesai-otomatis
- * berlaku dan menuntaskannya. Hasil: jumlah perpindahan kartu oleh pemain, atau null.
- */
-export function replayLog(seed: number, draw: 1 | 3, log: unknown): { cardMoves: number } | null {
-  if (!Array.isArray(log) || log.length < 1 || log.length > MAX_LOG) return null;
-  let g = deal(seed, draw);
-  let cardMoves = 0;
-  for (const m of log) {
-    if (typeof m !== "number" || isWon(g)) return null;
-    if (m === 0) {
-      const next = drawStock(g);
-      if (next === g) return null;
-      g = next;
-      continue;
-    }
-    const mv = decodeMove(m);
-    const next = mv && moveCard(g, mv.from, mv.to);
-    if (!next) return null;
-    g = next;
-    cardMoves++;
-  }
-  if (isWon(g)) return { cardMoves };
-  return allFaceUp(g) && isWon(autoFinish(g)) ? { cardMoves } : null;
-}

@@ -1,6 +1,11 @@
 // Phrazle: Wordle untuk frasa. Tiap baris = satu tebakan seluruh frasa (spasi
-// tetap), dinilai per huruf terhadap seluruh frasa. Logika murni + data.
+// tetap), dinilai per huruf terhadap seluruh frasa. Logika murni + bank latihan.
+//
+// Ronde berperingkat TERSEGEL (lib/runs/games/phrazle.ts): frasa dipilih server dari seed rahasia
+// dan bank lib/runs/data/phrazle.ts (hanya server); klien cuma dapat bentuk frasa + kategori, tiap
+// baris & petunjuk dinilai server (phrazleStep). PRACTICE di sini hanya untuk main offline.
 import { scoreGuess, type Mark } from "./games";
+import { rng } from "./rng";
 
 /** Jumlah baris tebakan; juga batas "salah" di leaderboard. */
 export const MAX_WRONG = 6;
@@ -9,93 +14,32 @@ export const MAX_HINTS = 2;
 
 export type Phrase = { text: string; hint: string };
 
-const L = (hint: string, ...texts: string[]): Phrase[] => texts.map((text) => ({ text, hint }));
+export const phrases = (hint: string, ...texts: string[]): Phrase[] => texts.map((text) => ({ text, hint }));
 
-export const PHRASES: Phrase[] = [
-  ...L("Peribahasa",
-    "AIR BERIAK TANDA TAK DALAM",
-    "SEDIA PAYUNG SEBELUM HUJAN",
-    "NASI SUDAH MENJADI BUBUR",
-    "TAK ADA GADING YANG TAK RETAK",
-    "BIAR LAMBAT ASAL SELAMAT",
-    "BERSATU KITA TEGUH BERCERAI KITA RUNTUH",
-    "GAJAH DI PELUPUK MATA TAK KELIHATAN",
-    "SEPANDAI PANDAI TUPAI MELOMPAT",
-    "MALU BERTANYA SESAT DI JALAN",
-    "BAGAI KUCING DENGAN ANJING",
+/** Bank latihan offline (publik, tidak berperingkat; tidak beririsan dengan bank server). */
+export const PRACTICE: Phrase[] = [
+  ...phrases("Peribahasa",
     "ADA GULA ADA SEMUT",
-    "LAIN LADANG LAIN BELALANG",
-    "LAIN LUBUK LAIN IKANNYA",
-    "DI MANA BUMI DIPIJAK",
-    "BUAH JATUH TAK JAUH DARI POHONNYA",
-    "SEKALI DAYUNG DUA PULAU TERLAMPAUI",
-    "TONG KOSONG NYARING BUNYINYA",
-    "ANJING MENGGONGGONG KAFILAH BERLALU",
-    "KACANG LUPA AKAN KULITNYA",
-    "BAGAI AUR DENGAN TEBING",
-    "SEPERTI KATAK DALAM TEMPURUNG",
-    "AIR TENANG MENGHANYUTKAN",
-    "ADA UDANG DI BALIK BATU",
-    "TIDAK ADA ASAP TANPA API",
-    "BERMAIN API AKHIRNYA TERBAKAR",
-    "SAMBIL MENYELAM MINUM AIR",
-    "BAGAI PUNGGUK MERINDUKAN BULAN",
-    "HUJAN BATU DI NEGERI SENDIRI",
-    "MENCARI JARUM DALAM JERAMI",
-    "DUDUK SAMA RENDAH BERDIRI SAMA TINGGI",
     "RAJIN PANGKAL PANDAI",
     "HEMAT PANGKAL KAYA",
-    "BERKACA DI AIR KERUH",
-    "BERAT SAMA DIPIKUL RINGAN SAMA DIJINJING",
-    "BERDIRI BULU ROMA",
   ),
-  ...L("Sapaan & ucapan",
+  ...phrases("Sapaan & ucapan",
     "SELAMAT PAGI DUNIA",
     "TERIMA KASIH BANYAK",
-    "SELAMAT ULANG TAHUN",
-    "SAMPAI JUMPA LAGI",
-    "MAAF LAHIR DAN BATIN",
-    "SELAMAT MAKAN SIANG",
-    "TIDAK APA APA",
-    "APA KABAR HARI INI",
-    "SELAMAT HARI RAYA",
-    "SELAMAT TIDUR NYENYAK",
   ),
-  ...L("Makanan & minuman",
+  ...phrases("Makanan & minuman",
     "NASI GORENG SPESIAL",
-    "SOTO AYAM LAMONGAN",
-    "GADO GADO BETAWI",
-    "BAKSO URAT PEDAS",
     "ES TEH MANIS",
-    "MIE AYAM BAKSO",
-    "AYAM GORENG KREMES",
-    "SATE AYAM MADURA",
-    "BUBUR AYAM KUAH KUNING",
-    "KOPI SUSU GULA AREN",
   ),
-  ...L("Tempat di Indonesia",
-    "MONUMEN NASIONAL JAKARTA",
+  ...phrases("Tempat di Indonesia",
     "PANTAI KUTA BALI",
     "KEBUN RAYA BOGOR",
-    "DANAU TOBA SUMATERA UTARA",
-    "CANDI BOROBUDUR MAGELANG",
-    "GUNUNG BROMO JAWA TIMUR",
-    "TAMAN MINI INDONESIA INDAH",
-    "RAJA AMPAT PAPUA BARAT",
   ),
-  ...L("Kebangsaan",
-    "INDONESIA TANAH AIR BETA",
-    "BHINNEKA TUNGGAL IKA",
+  ...phrases("Kebangsaan",
     "BENDERA MERAH PUTIH",
-    "HARI KEMERDEKAAN INDONESIA",
-    "SATU NUSA SATU BANGSA",
   ),
-  ...L("Kehidupan sehari-hari",
-    "MAKAN TIDUR LALU KERJA",
+  ...phrases("Kehidupan sehari-hari",
     "LAMPU LALU LINTAS MERAH",
-    "PERGI KE KANTOR PAGI HARI",
-    "HUJAN TURUN DI SORE HARI",
-    "BELAJAR DI PERPUSTAKAAN KAMPUS",
     "SEGELAS KOPI HANGAT",
   ),
 ];
@@ -115,7 +59,7 @@ export function pickHintLetter(text: string, guessed: readonly string[], rnd: ()
   return left.length ? left[Math.floor(rnd() * left.length)] : null;
 }
 
-export const pickPhrase = (rnd: () => number = Math.random): number => Math.floor(rnd() * PHRASES.length);
+export const pickPhrase = <T,>(bank: readonly T[], rnd: () => number = Math.random): T => bank[Math.floor(rnd() * bank.length)]!;
 
 /** Huruf frasa tanpa spasi: inilah yang diisi pemain per baris. */
 export const lettersOnly = (text: string): string => text.replace(/[^A-Z]/g, "");
@@ -139,4 +83,59 @@ export function pickHintPos(
   const ans = lettersOnly(text);
   const left = [...ans].map((_, i) => i).filter((i) => !revealed.includes(i) && !rows.some((g) => g[i] === ans[i]));
   return left.length ? left[Math.floor(rnd() * left.length)] : null;
+}
+
+/** Langkah ronde: baris tebakan (huruf A-Z tanpa spasi) atau HINT (buka satu huruf). */
+export const HINT = "?";
+
+export type PhrazleFeedback =
+  /** Baris dinilai. `answer` (frasa lengkap) hanya saat ronde selesai. */
+  | { k: "row"; f: Mark[]; won: boolean; done: boolean; answer?: string }
+  /** Petunjuk: huruf `ch` di posisi `i` (indeks lettersOnly). */
+  | { k: "hint"; i: number; ch: string };
+
+export type PhrazleState = { rows: string[]; revealed: number[]; won: boolean; done: boolean };
+
+// Acak petunjuk ke-n dari seed ronde: deterministik supaya bisa diputar ulang.
+const hintRnd = (seed: number, n: number) => rng((seed ^ Math.imul(n + 1, 0x9e3779b1)) >>> 0);
+
+/**
+ * Nilai satu langkah terhadap frasa `text`. `moves` = langkah sebelumnya yang sudah diterima.
+ * null = langkah tidak sah (bentuk salah, ronde selesai, petunjuk habis). Dipakai server (seed
+ * rahasia) dan klien offline (seed lokal, bank latihan).
+ */
+export function phrazleStep(text: string, seed: number, moves: readonly unknown[], move: unknown): PhrazleFeedback | null {
+  const st = phrazleReplay(text, seed, moves);
+  if (!st || st.done) return null;
+  return judgeMove(text, seed, st, moves.length, move);
+}
+
+/** Putar ulang langkah; null kalau ada langkah tidak sah. */
+export function phrazleReplay(text: string, seed: number, moves: readonly unknown[]): PhrazleState | null {
+  const st: PhrazleState = { rows: [], revealed: [], won: false, done: false };
+  for (let n = 0; n < moves.length; n++) {
+    if (st.done) return null;
+    const fb = judgeMove(text, seed, st, n, moves[n]);
+    if (!fb) return null;
+    if (fb.k === "hint") st.revealed.push(fb.i);
+    else {
+      st.rows.push(moves[n] as string);
+      st.won = fb.won;
+      st.done = fb.done;
+    }
+  }
+  return st;
+}
+
+function judgeMove(text: string, seed: number, st: PhrazleState, n: number, move: unknown): PhrazleFeedback | null {
+  const answer = lettersOnly(text);
+  if (move === HINT) {
+    if (st.revealed.length >= MAX_HINTS) return null;
+    const i = pickHintPos(text, st.rows, st.revealed, hintRnd(seed, n));
+    return i === null ? null : { k: "hint", i, ch: answer[i]! };
+  }
+  if (typeof move !== "string" || move.length !== answer.length || !/^[A-Z]+$/.test(move)) return null;
+  const won = move === answer;
+  const done = won || st.rows.length + 1 >= ROWS;
+  return { k: "row", f: scoreGuess(move, answer), won, done, ...(done ? { answer: text } : {}) };
 }

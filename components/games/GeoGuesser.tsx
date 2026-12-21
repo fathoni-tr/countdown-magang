@@ -8,20 +8,9 @@ import { geoEquirectangular, geoPath } from "d3-geo";
 import { fire } from "@/lib/confetti";
 import { byCode } from "@/lib/geo/countries";
 import { loadWorldLite, type World } from "@/lib/geo/map";
-import {
-  MAX_ROUND_POINTS,
-  MAX_TOTAL,
-  ROUNDS,
-  commonsPage,
-  fmtCoord,
-  placesFromSeed,
-  scoreGuess,
-  totalPoints,
-  type Answer,
-  type Guess,
-  type Place,
-} from "@/lib/geoguesser";
-import { getTicket, localTicket, submitRun, type RunTicket } from "@/lib/player";
+import { playStep, stepError } from "@/lib/geo/run";
+import { GEOGUESSER, MAX_ROUND_POINTS, MAX_TOTAL, ROUNDS, fmtCoord, isRoundF, placesFromSeed, type Guess, type RoundF } from "@/lib/geoguesser";
+import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 
 const GREEN = "#22a55a";
 const SPHERE = { type: "Sphere" } as const;
@@ -33,28 +22,42 @@ const GAME = "geoguesser";
 /** Peta bisa digeser & di-zoom: skala k dan geseran (x, y) dalam piksel. */
 type View = { zoom: number; x: number; y: number };
 
-type CanvasData = { world: World | null; pin: Guess | null; answer: Answer | null; place: Place | null };
+/** Satu ronde selesai: pin pemain + hasil dari server (poin, lokasi asli). */
+type Answer = { pin: Guess; f: RoundF };
+
+type CanvasData = { world: World | null; pin: Guess | null; answer: Answer | null };
+
+/**
+ * Foto ronde k. Tersegel: lewat proxy server (URL Wikimedia menyebut nama tempatnya, jadi tidak dikirim);
+ * token saat ronde dimulai memuat k langkah, cukup untuk membuka foto ronde k. Lokal: langsung dari seed.
+ */
+const photoFor = (t: RunTicket, k: number) =>
+  t.sealed && t.token ? `/api/run/photo?k=${k}&t=${encodeURIComponent(t.token)}` : placesFromSeed(t.seed)[k].photo;
 
 /** Proyeksi ekuirektangular yang pas di kotak w x h. */
 const projectionFor = (w: number, h: number) => geoEquirectangular().fitExtent([[0, 0], [w, h]], SPHERE);
 
 export default function GeoGuesser() {
   const [world, setWorld] = useState<World | null>(null);
-  const [places, setPlaces] = useState<Place[] | null>(null);
+  const [photo, setPhoto] = useState<string | null>(null);
   const [i, setI] = useState(0);
   const [pin, setPin] = useState<Guess | null>(null);
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [imgError, setImgError] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [dead, setDead] = useState(false);
+  const [msg, setMsg] = useState("");
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frame = useRef(0);
-  const data = useRef<CanvasData>({ world: null, pin: null, answer: null, place: null });
+  const data = useRef<CanvasData>({ world: null, pin: null, answer: null });
   const view = useRef<View>({ zoom: 1, x: 0, y: 0 });
   const pan = useRef<{ id: number; x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
   const [zoom, setZoom] = useState(1);
-  // Tiket permainan: 5 tempat = placesFromSeed(ticket.seed); server menghitung ulang poin dari pin.
-  const ticket = useRef<RunTicket>(localTicket(GAME));
+  // Tiket permainan. Tersegel: tempat & poin hanya di server (pin dinilai lewat stepRun). Lokal: GEOGUESSER di klien.
+  const ticket = useRef<RunTicket | null>(null);
+  const busyRef = useRef(false);
   const req = useRef(0);
 
   /** Jaga peta tetap menutup kanvas: geseran dibatasi oleh ukuran peta yang sudah diskalakan. */
@@ -65,11 +68,11 @@ export default function GeoGuesser() {
     setZoom(v.zoom);
   };
 
-  const done = !!places && i >= ROUNDS;
-  const place = places && i < ROUNDS ? places[i] : null;
+  const done = !!photo && i >= ROUNDS;
+  const playing = !!photo && i < ROUNDS;
   const answer = answers[i] ?? null;
-  const total = totalPoints(answers);
-  const countryName = place ? byCode.get(place.country)?.name ?? place.country : "";
+  const total = answers.reduce((n, a) => n + a.f.points, 0);
+  const countryName = answer ? byCode.get(answer.f.country)?.name ?? answer.f.country : "";
 
   // ---------- gambar peta (canvas) ----------
   const draw = useCallback(() => {
@@ -149,9 +152,9 @@ export default function GeoGuesser() {
     };
 
     if (hit) {
-      const a = at(hit);
+      const a = at(hit.pin);
       if (!a) return;
-      const b = data.current.place ? at(data.current.place) : a;
+      const b = at(hit.f);
       if (!b) return;
       // Garis tebakan -> jawaban.
       ctx.beginPath();
@@ -189,9 +192,9 @@ export default function GeoGuesser() {
   }, [draw]);
 
   useEffect(() => {
-    data.current = { world, pin, answer, place };
+    data.current = { world, pin, answer };
     requestDraw();
-  }, [world, pin, answer, place, requestDraw]);
+  }, [world, pin, answer, requestDraw]);
 
   // Ukuran kanvas & tema berubah -> gambar ulang. Bersihkan frame saat unmount.
   useEffect(() => {
@@ -232,10 +235,11 @@ export default function GeoGuesser() {
   /** Permainan baru menunggu tiket server sebentar (offline/timeout -> tiket lokal, tidak dikirim). */
   const deal = useCallback(async () => {
     const id = ++req.current;
+    ticket.current = null;
     const t = await getTicket(GAME);
     if (id !== req.current) return;
     ticket.current = t;
-    setPlaces(placesFromSeed(t.seed));
+    setPhoto(photoFor(t, 0));
   }, []);
 
   // Soal & peta dimuat setelah mount (Math.random saat render = hydration mismatch).
@@ -250,38 +254,55 @@ export default function GeoGuesser() {
     };
   }, [deal]);
 
-  const submit = () => {
-    if (!place || !pin || answer) return;
-    const a = scoreGuess(place, pin);
+  /** Nilai pin ronde ini (server untuk tiket tersegel). Gagal -> pesan, ronde tidak maju. */
+  const submit = async () => {
+    const t = ticket.current;
+    if (!t || !playing || !pin || answer || dead || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setMsg("");
+    const r = await playStep(t, GEOGUESSER.sealed!, answers.map((a) => [a.pin.lat, a.pin.lng]), [pin.lat, pin.lng]);
+    if (t !== ticket.current) return;
+    busyRef.current = false;
+    setBusy(false);
+    if (!r.ok || !isRoundF(r.feedback)) {
+      const e = stepError(r.ok ? "bad-reply" : r.reason);
+      setDead(e.dead);
+      return setMsg(e.msg);
+    }
+    const f = r.feedback;
     setAnswers((prev) => {
       const next = [...prev];
-      next[i] = a;
+      next[i] = { pin, f };
       return next;
     });
-    if (a.points >= 4500) void fire(false, () => {});
+    if (f.points >= 4500) void fire(false, () => {});
   };
 
   const next = () => {
-    if (!places || i >= ROUNDS) return;
+    const t = ticket.current;
+    if (!t || !playing || !answer) return;
     if (i + 1 >= ROUNDS) {
-      // Skor total dikirim sekali, saat ronde terakhir selesai.
-      // Server menghitung ulang poin dari pin ini (lib/runs/games/geoguesser.ts).
-      void submitRun(ticket.current, { pins: answers.map((a) => [a.lat, a.lng]) });
+      // Skor dikirim sekali, saat ronde terakhir selesai; server menilai dari pin di token (data diabaikan).
+      void submitRun(t, {});
       setI(ROUNDS);
       return;
     }
     setI(i + 1);
+    setPhoto(photoFor(t, i + 1));
     setPin(null);
     setImgError(false);
   };
 
   const restart = () => {
-    setPlaces(null);
+    setPhoto(null);
     void deal();
     setI(0);
     setPin(null);
     setAnswers([]);
     setImgError(false);
+    setMsg("");
+    setDead(false);
     resetZoom();
   };
 
@@ -317,7 +338,7 @@ export default function GeoGuesser() {
     if (!p || e.pointerId !== p.id) return;
     pan.current = null;
     if (p.moved) return;
-    if (!place || answer) return;
+    if (!playing || answer || busy) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const k = view.current.zoom;
     const proj = projectionFor(rect.width, rect.height);
@@ -356,10 +377,10 @@ export default function GeoGuesser() {
   };
 
   const onMapKey = (e: React.KeyboardEvent) => {
-    if (!place || answer) return;
+    if (!playing || answer || busy) return;
     if (e.key === "Enter") {
       e.preventDefault();
-      submit();
+      void submit();
       return;
     }
     const d = e.shiftKey ? 10 : 4;
@@ -400,7 +421,7 @@ export default function GeoGuesser() {
         </div>
       </div>
 
-      {done && places ? (
+      {done ? (
         <div className="flex w-full flex-col gap-2 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-4">
           <div className="text-center">
             <div className="text-sm text-[var(--dim)]">Skor akhir</div>
@@ -409,10 +430,10 @@ export default function GeoGuesser() {
           </div>
           <ol className="mt-1 flex flex-col gap-1 text-sm">
             {answers.map((a, k) => (
-              <li key={places[k].id} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-2.5 py-1.5">
-                <span className="min-w-0 truncate text-[var(--fg)]">{places[k].name}</span>
+              <li key={k} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-2.5 py-1.5">
+                <span className="min-w-0 truncate text-[var(--fg)]">{a.f.name}</span>
                 <span className="shrink-0 tabular-nums text-[var(--dim)]">
-                  {Math.round(a.km).toLocaleString("id-ID")} km · <b className="text-[var(--fg)]">+{a.points}</b>
+                  {Math.round(a.f.km).toLocaleString("id-ID")} km · <b className="text-[var(--fg)]">+{a.f.points}</b>
                 </span>
               </li>
             ))}
@@ -429,11 +450,11 @@ export default function GeoGuesser() {
         <>
           <div className="flex w-full flex-col gap-3 md:flex-row md:items-start">
             <div className="relative w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--card)] md:flex-1">
-              {place ? (
-                // Foto eksternal (Wikimedia Commons), bukan aset lokal.
+              {photo ? (
+                // Foto Wikimedia Commons (tiket lokal) atau lewat proxy /api/run/photo (tersegel).
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={place.photo}
+                  src={photo}
                   alt="Foto tempat misteri"
                   width={960}
                   height={640}
@@ -449,12 +470,12 @@ export default function GeoGuesser() {
                   Foto gagal dimuat. Kamu masih bisa menebak dari namanya nanti — atau coba muat ulang halaman.
                 </div>
               )}
-              {answer && place && (
+              {answer && (
                 <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-black/75 to-transparent px-3 pb-2 pt-8 text-white">
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold">{place.name}</div>
+                    <div className="truncate text-sm font-semibold">{answer.f.name}</div>
                     <div className="truncate text-[11px] text-white/80">
-                      {countryName} · <a className="underline" href={commonsPage(place.photo)} target="_blank" rel="noopener noreferrer">Foto: Wikimedia</a>
+                      {countryName} · <a className="underline" href={answer.f.page} target="_blank" rel="noopener noreferrer">Foto: Wikimedia</a>
                     </div>
                   </div>
                 </div>
@@ -509,15 +530,15 @@ export default function GeoGuesser() {
                 )}
               </div>
 
-              {answer && place ? (
+              {answer ? (
                 <div className="flex flex-col gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-3 text-sm">
                   <div className="text-[var(--fg)]">
-                    Tebakanmu <b>{Math.round(answer.km).toLocaleString("id-ID")} km</b> dari lokasi aslinya.
+                    Tebakanmu <b>{Math.round(answer.f.km).toLocaleString("id-ID")} km</b> dari lokasi aslinya.
                   </div>
                   <div className="text-xs text-[var(--dim)]">
-                    {place.name} — {countryName} · {fmtCoord(place.lat, place.lng)}
+                    {answer.f.name} — {countryName} · {fmtCoord(answer.f.lat, answer.f.lng)}
                   </div>
-                  <div className="font-display text-lg text-[var(--accent)]">+{answer.points} poin</div>
+                  <div className="font-display text-lg text-[var(--accent)]">+{answer.f.points} poin</div>
                   <button
                     type="button"
                     onClick={next}
@@ -534,8 +555,8 @@ export default function GeoGuesser() {
                   </div>
                   <button
                     type="button"
-                    onClick={submit}
-                    disabled={!pin}
+                    onClick={() => void submit()}
+                    disabled={!pin || busy || dead}
                     className="rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--bg)] disabled:opacity-50"
                   >
                     Tebak lokasi
@@ -550,12 +571,20 @@ export default function GeoGuesser() {
           </div>
 
           <p className="min-h-5 w-full text-sm text-[var(--dim)]" aria-live="polite">
-            {answer
-              ? ""
-              : pin
-                ? "Pin siap. Tekan “Tebak lokasi” kalau sudah yakin."
-                : "Tempatkan pin di peta, lalu tekan “Tebak lokasi”."}
+            {msg ||
+              (answer
+                ? ""
+                : busy
+                  ? "Menilai tebakan…"
+                  : pin
+                    ? "Pin siap. Tekan “Tebak lokasi” kalau sudah yakin."
+                    : "Tempatkan pin di peta, lalu tekan “Tebak lokasi”.")}
           </p>
+          {dead && (
+            <button type="button" onClick={restart} className="self-start text-sm text-[var(--accent)] underline underline-offset-4">
+              Mulai permainan baru
+            </button>
+          )}
         </>
       )}
     </div>

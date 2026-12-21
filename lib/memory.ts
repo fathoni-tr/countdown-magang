@@ -81,14 +81,55 @@ export const MAX_TAPS = 600;
  */
 export function replayTaps(size: MemSize, taps: unknown, rand: () => number): number | null {
   if (!Array.isArray(taps) || taps.length < 2 || taps.length > MAX_TAPS) return null;
-  let s = deal(size, rand);
-  for (let k = 0; k < taps.length; k++) {
-    const t = taps[k];
-    if (typeof t !== "number" || !Number.isInteger(t) || t < 0 || t >= s.cards.length) return null;
+  const s = applyTaps(deal(size, rand), taps);
+  return s && isWon(s) ? s.moves : null;
+}
+
+/** Terapkan ketukan berurutan; null = ada ketukan rusak / tanpa efek / setelah menang. */
+function applyTaps(s0: MemState, taps: readonly unknown[]): MemState | null {
+  let s = s0;
+  for (const t of taps) {
+    if (isWon(s) || typeof t !== "number" || !Number.isInteger(t) || t < 0 || t >= s.cards.length) return null;
     const n = flip(s, t);
     if (n === s) return null;
     s = n;
-    if (isWon(s) !== (k === taps.length - 1)) return null;
   }
-  return s.moves;
+  return s;
+}
+
+/* ---------- ronde tersegel (lib/runs/sealed.ts) ---------- */
+
+// Gambar kartu hanya ada di server. Klien mengirim index kartu satu per satu (POST /api/run/step) dan
+// baru tahu gambarnya dari umpan balik, jadi "ingatan sempurna" dari seed tidak mungkin.
+
+/** Gambar kartu yang belum pernah dibuka (klien tersegel). */
+export const HIDDEN = -1;
+
+/** Umpan balik satu ketukan: f = gambar kartu itu, m = cocok (1/0, hanya kartu kedua), n = langkah. */
+export type MemFeedback = { f: number; m?: 0 | 1; n: number };
+
+/** Papan tertutup tanpa gambar, untuk klien ronde tersegel. */
+export const hiddenDeal = (size: MemSize): MemState => ({
+  cards: Array.from({ length: size.cols * size.rows }, () => ({ face: HIDDEN, matched: false })),
+  open: [],
+  moves: 0,
+});
+
+/** Nilai satu ketukan di server. `taps` = ketukan yang sudah diterima. null = tidak sah / tanpa efek. */
+export function sealedTap(size: MemSize, rand: () => number, taps: readonly unknown[], tap: unknown): { feedback: MemFeedback; done: boolean } | null {
+  if (taps.length >= MAX_TAPS) return null;
+  const s0 = applyTaps(deal(size, rand), taps);
+  if (!s0 || isWon(s0) || typeof tap !== "number" || !Number.isInteger(tap) || tap < 0 || tap >= s0.cards.length) return null;
+  // Ketukan yang hanya menutup pasangan salah (kartu cocok / sedang terbuka) tidak dikirim klien: tolak.
+  const s = isMismatch(s0) ? closeOpen(s0) : s0;
+  const n = flip(s, tap);
+  if (n === s) return null;
+  const pair = n.moves > s.moves;
+  return { feedback: { f: n.cards[tap].face, n: n.moves, ...(pair ? { m: n.cards[tap].matched ? 1 : 0 } : {}) }, done: isWon(n) };
+}
+
+/** Klien: pasang gambar dari umpan balik server ke kartu i, lalu balik seperti biasa. */
+export function revealTap(s: MemState, i: number, face: number): MemState {
+  const cards = s.cards.map((c, k) => (k === i ? { ...c, face } : c));
+  return flip({ ...s, cards }, i);
 }
