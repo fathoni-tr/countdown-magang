@@ -15,7 +15,7 @@ import {
   shapeOf,
   type PieceType,
 } from "@/lib/tetris";
-import { ticketPool } from "@/lib/arcaderun";
+import { NextTicket } from "@/lib/nextticket";
 import { InputLog } from "@/lib/inputlog";
 import { submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
@@ -25,7 +25,7 @@ const BEST_KEY = "tetris-best";
 /** Delayed Auto Shift & Auto Repeat Rate (detik). */
 const DAS = 0.17;
 const ARR = 0.05;
-const tickets = ticketPool("tetris");
+const tickets = new NextTicket("tetris");
 
 /** Ronde yang sedang berjalan: tiket + rekaman aksi per langkah tetap. */
 type Run = {

@@ -3,13 +3,14 @@
 // Kunci: RUN_SECRET kalau ada, kalau tidak diturunkan dari SUPABASE_SERVICE_ROLE_KEY (sudah rahasia
 // dan sama di semua instance). Tanpa keduanya (dev lokal) = kunci acak per proses.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { shared } from "../shared";
 
 export const runSecret: Buffer = (() => {
   const own = process.env.RUN_SECRET;
   if (own) return Buffer.from(own);
   const sk = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (sk) return createHmac("sha256", sk).update("leaderboard-run-v1").digest();
-  return randomBytes(32);
+  return shared("run-secret", () => randomBytes(32));
 })();
 
 /**

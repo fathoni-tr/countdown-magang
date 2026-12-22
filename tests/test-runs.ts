@@ -72,6 +72,12 @@ async function testStore() {
   assert.deepEqual(await top(boardId("connectfour", "mudah")), [{ name: "Dodi", score: 1, best: null }]);
   assert.deepEqual(await top(boardId("connectfour", "sulit")), [{ name: "Dodi", score: 1, best: null }]);
   assert.deepEqual(await top(boardId("connectfour", "sedang")), []);
+  // Memory: langkah tidak sebanding antar ukuran, jadi hanya ada di papan ukurannya, bukan di total.
+  const mm = { game: "memory", mode: "add" as const, cap: 100, key: "k" };
+  await recordRun({ ...mm, name: "Eka", round: "e1", nonce: "e1", score: 1, best: 30, level: "6x4" });
+  await recordRun({ ...mm, name: "Feri", round: "f1", nonce: "f1", score: 1, best: 6, level: "4x3" });
+  assert.deepEqual((await top("memory")).map((e) => [e.name, e.score, e.best]), [["Eka", 1, null], ["Feri", 1, null]], "seri total: yang duluan");
+  assert.deepEqual(await top(boardId("memory", "4x3")), [{ name: "Feri", score: 1, best: 6 }]);
   assert.ok(isLevel("wordsearch", "normal") && !isLevel("wordsearch", "sedang") && !isLevel("snake", "mudah"));
   assert.ok(!isLevel("connectfour", "constructor"), "kunci prototipe bukan tingkat");
 }
@@ -164,9 +170,12 @@ async function testRoute() {
   assert.equal((await runGET(new Request("http://countdown.test/api/run?game=nope"))).status, 400);
   assert.equal((await runGET(new Request("http://countdown.test/api/run?game=__proto__"))).status, 400);
 
-  const { token } = await ticket("snake");
+
   // Papan kecil: kepala x=4, apel x=7 -> makan di langkah 3, tabrak dinding di langkah 6. Tanpa belokan.
   const honest = { size: "kecil", wrap: false, ticks: 6, turns: [] as number[] };
+  // Seed tiket acak: ambil yang apel keduanya tidak kebetulan jatuh di jalur lurus itu.
+  let { token, seed } = await ticket("snake");
+  while (replay(honest, seed) !== 1) ({ token, seed } = await ticket("snake"));
   assert.equal((await post("snake", { token, name: "jujur", data: honest }, "https://evil.example")).status, 403, "lintas situs");
   const r = await post("snake", { token, name: "jujur", data: honest, score: 999 });
   assert.equal(r.status, 200);

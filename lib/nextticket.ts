@@ -1,7 +1,8 @@
 // Tiket ronde yang diambil lebih awal (saat game dibuka dan saat ronde dimulai), supaya ronde
 // berikutnya bisa langsung mulai dari seed server tanpa menunggu jaringan. Dipakai game real-time
-// grup dinorun, flappyrupiah, snowrider, driftboss, gardengnomes.
-import { getTicket, type RunTicket } from "./player";
+// (dinorun, flappyrupiah, snowrider, driftboss, gardengnomes, pacman, blockbreaker, spaceinvaders,
+// tetris, blockblast, colortiles, simon). Seed tiket wajib dipakai untuk ronde itu.
+import { announceTicket, fetchTicket, type RunTicket } from "./player";
 
 /** Tiket yang lebih tua dari ini diganti baru (TTL server 4 jam). */
 const STALE_MS = 60 * 60 * 1000;
@@ -16,15 +17,19 @@ export class NextTicket {
   warm(): void {
     if (this.p && Date.now() - this.at < STALE_MS) return;
     this.at = Date.now();
-    this.p = getTicket(this.game);
+    this.p = fetchTicket(this.game);
   }
 
   /** Tiket untuk ronde baru (sekali pakai); tiket ronde berikutnya langsung disiapkan. */
-  take(): Promise<RunTicket> {
+  async take(): Promise<RunTicket> {
     this.warm();
     const p = this.p!;
     this.p = null;
     this.warm();
-    return p;
+    let t = await p;
+    // Cadangan yang gagal diambil (jaringan putus waktu itu) jangan menggugurkan ronde ini: minta lagi sekarang.
+    if (!t.token) t = await fetchTicket(this.game);
+    announceTicket(t);
+    return t;
   }
 }

@@ -15,6 +15,6 @@ export const verifier: Verifier = {
   verify(data, ctx) {
     const d = sealedData(data);
     const st = d && replay(ctx.seed, d.opt, d.moves);
-    return st?.won ? { score: 1, best: st.guesses.length - st.mode.boards } : null;
+    return st?.won ? { score: 1, best: st.guesses.length - st.mode.boards, level: st.mode.name.toLowerCase() } : null;
   },
 };

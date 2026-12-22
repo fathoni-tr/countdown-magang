@@ -34,6 +34,6 @@ export const verifier: Verifier | null = {
     if (!draw || !Array.isArray(d.moves) || !d.moves.length) return null;
     const res = sealedReplay(ctx.seed, draw, d.moves);
     if (!res?.won || ctx.ageMs + 1000 < res.cardMoves * MIN_STEP_MS) return null;
-    return { score: 1, best: Math.max(1, Math.floor(ctx.ageMs / 1000)) };
+    return { score: 1, best: Math.max(1, Math.floor(ctx.ageMs / 1000)), level: String(draw) };
   },
 };

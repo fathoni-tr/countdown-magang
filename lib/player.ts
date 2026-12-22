@@ -23,11 +23,17 @@ function playerKey(): string {
 
 export const RANK_EVENT = "player-rank-status";
 let rank: { game: string; reason: string } | null = null;
-/** Alasan ronde terakhir tidak masuk papan; null = tidak ada masalah. */
+/** Nasib ronde terakhir di papan: "ok" = masuk, "sending", atau alasan tidak masuk; null = belum ada kabar. */
 export const getRankStatus = () => rank;
 function setRankStatus(game: string, reason?: string): void {
   rank = reason ? { game, reason } : null;
   window.dispatchEvent(new Event(RANK_EVENT));
+}
+
+/** Tiket ronde baru sudah di tangan: bilang di AWAL kalau ronde ini lokal, atau hapus kabar ronde lama. */
+export function announceTicket(t: RunTicket): void {
+  if (!t.token) setRankStatus(t.game, "offline");
+  else if (rank && ["ok", "sending", "offline", "failed"].includes(rank.reason)) setRankStatus(t.game);
 }
 
 export function setName(n: string): void {
@@ -63,22 +69,40 @@ export const localTicket = (game: string): RunTicket => ({
   seed: Math.floor(Math.random() * 2 ** 32) >>> 0,
 });
 
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+
 /** `opt` = pilihan ronde untuk game tersegel (mis. panjang kata / tingkat), dikirim sebagai ?o=. */
 export async function getTicket(game: string, timeoutMs = 4000, opt?: string): Promise<RunTicket> {
+  const t = await fetchTicket(game, timeoutMs, opt);
+  announceTicket(t);
+  return t;
+}
+
+/** getTicket tanpa pemberitahuan, untuk tiket cadangan yang diambil sebelum rondenya dimulai (lib/nextticket.ts). */
+export async function fetchTicket(game: string, timeoutMs = 4000, opt?: string): Promise<RunTicket> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  const q = `game=${encodeURIComponent(game)}${opt ? `&o=${encodeURIComponent(opt)}` : ""}`;
   try {
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), timeoutMs);
-    const q = `game=${encodeURIComponent(game)}${opt ? `&o=${encodeURIComponent(opt)}` : ""}`;
-    const r = await fetch(`/api/run?${q}`, { cache: "no-store", signal: ac.signal });
-    clearTimeout(timer);
-    if (!r.ok) return localTicket(game);
-    const t = (await r.json()) as { token?: unknown; seed?: unknown; sealed?: unknown; view?: unknown };
-    if (typeof t.token !== "string") return localTicket(game);
-    if (t.sealed === true) return { ...localTicket(game), token: t.token, sealed: true, view: t.view };
-    if (typeof t.seed !== "number") return localTicket(game);
-    return { game, token: t.token, seed: t.seed >>> 0 };
-  } catch {
+    // Gangguan sesaat dicoba sekali lagi, masih di dalam batas waktu yang sama.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) await sleep(300);
+      try {
+        const r = await fetch(`/api/run?${q}`, { cache: "no-store", signal: ac.signal });
+        if (r.status >= 500) continue;
+        if (!r.ok) break;
+        const t = (await r.json()) as { token?: unknown; seed?: unknown; sealed?: unknown; view?: unknown };
+        if (typeof t.token !== "string") break;
+        if (t.sealed === true) return { ...localTicket(game), token: t.token, sealed: true, view: t.view };
+        if (typeof t.seed !== "number") break;
+        return { game, token: t.token, seed: t.seed >>> 0 };
+      } catch {
+        if (ac.signal.aborted) break;
+      }
+    }
     return localTicket(game);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -123,29 +147,55 @@ export async function stepRun(t: RunTicket, move: unknown): Promise<StepReply> {
 /** Balasan server untuk satu ronde: skor HASIL HITUNGAN SERVER, atau alasan penolakan. */
 export type RunReply = { ok: true; score: number; best?: number } | { ok: false; reason: string };
 
+/** Jeda sebelum tiap percobaan kirim (ms). Yang terakhir melewati jendela rate limit 10 detik server. */
+const SUBMIT_DELAYS = [0, 1500, 4000, 10_000];
+
 /**
- * Kirim rekaman satu ronde (`data` = format yang diharapkan lib/runs/games/<game>.ts).
- * Tanpa nama pemain atau tanpa token (tiket lokal) -> tidak dikirim, hasil null.
+ * Kirim rekaman satu ronde (`data` = format yang diharapkan lib/runs/games/<game>.ts). Jaringan putus /
+ * server sibuk dicoba ulang; aman karena server menghitung satu ronde hanya sekali. Hasilnya selalu
+ * diberitahukan ke pemain (RankNotice). Tanpa nama atau tanpa token (tiket lokal) -> tidak dikirim, null.
  */
 export async function submitRun(t: RunTicket, data: unknown): Promise<RunReply | null> {
   const name = getName();
-  if (!name || !t.token) return null;
-  const body = JSON.stringify({ token: t.token, name, key: playerKey(), data });
-  try {
-    const r = await fetch(`/api/run?game=${encodeURIComponent(t.game)}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body,
-      // Browser menolak keepalive untuk body > 64 KB; rekaman sepanjang itu dikirim biasa.
-      keepalive: body.length < 60_000,
-    });
-    const reply = (await r.json().catch(() => ({}))) as { score?: number; best?: number; reason?: string };
-    window.dispatchEvent(new Event(SCORE_EVENT));
-    setRankStatus(t.game, r.ok ? undefined : reply.reason);
-    return r.ok ? { ok: true, score: reply.score ?? 0, best: reply.best } : { ok: false, reason: reply.reason ?? String(r.status) };
-  } catch {
+  if (!name || !t.token) {
+    setRankStatus(t.game, t.token ? "noname" : "offline");
     return null;
   }
+  // Disusun sekali: token di `t` bisa berganti (langkah berikutnya) selagi percobaan ulang menunggu.
+  const body = JSON.stringify({ token: t.token, name, key: playerKey(), data });
+  setRankStatus(t.game, "sending");
+  let reason = "network";
+  for (const [attempt, delay] of SUBMIT_DELAYS.entries()) {
+    if (delay) await sleep(delay);
+    try {
+      const r = await fetch(`/api/run?game=${encodeURIComponent(t.game)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        // Browser menolak keepalive untuk body > 64 KB; rekaman sepanjang itu dikirim biasa.
+        keepalive: body.length < 60_000,
+      });
+      const reply = (await r.json().catch(() => ({}))) as { score?: number; best?: number; reason?: string };
+      if (r.ok) {
+        window.dispatchEvent(new Event(SCORE_EVENT));
+        // Skor 0 = ronde kalah yang tetap dicatat (mis. Connect); tidak ada yang perlu dikabarkan.
+        setRankStatus(t.game, reply.score ? "ok" : undefined);
+        return { ok: true, score: reply.score ?? 0, best: reply.best };
+      }
+      reason = reply.reason ?? String(r.status);
+      if (reason === "used") {
+        // Percobaan sebelumnya sudah tersimpan, hanya balasannya yang hilang.
+        window.dispatchEvent(new Event(SCORE_EVENT));
+        setRankStatus(t.game, attempt ? "ok" : undefined);
+        return { ok: false, reason };
+      }
+      if (r.status < 500 && reason !== "slow-down") break;
+    } catch {
+      reason = "network";
+    }
+  }
+  setRankStatus(t.game, ["taken", "capped", "banned", "noname", "expired"].includes(reason) ? reason : "failed");
+  return { ok: false, reason };
 }
 
 /**

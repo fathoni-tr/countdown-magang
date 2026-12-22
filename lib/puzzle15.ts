@@ -108,8 +108,6 @@ export function placed(b: Board): number {
 
 /* ---------- rekaman ronde (papan peringkat) ---------- */
 
-/** Ukuran yang masuk papan peringkat. */
-export const RANKED_SIZE = 4;
 /** Plafon ketukan per ronde. */
 export const MAX_TAPS = 5000;
 

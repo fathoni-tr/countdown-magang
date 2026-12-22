@@ -94,7 +94,7 @@ for (const seed of seeds.slice(0, 6)) {
   // Bot: seret tiap kata tema sesuai jalurnya di papan (sama seperti pemain di komponen).
   const paths = p.words.map((w) => w.cells);
   const d = (moves: unknown[]) => ({ opt: "", moves });
-  assert.deepEqual(run("strands", d(paths), ctx(seed)), { score: 1, best: 0 });
+  assert.deepEqual(run("strands", d(paths), ctx(seed)), { score: 1, best: 0, level: "bebas" });
   assert.equal(run("strands", d(paths.slice(1)), ctx(seed)), null, "kata kurang");
   assert.equal(run("strands", d([...paths.slice(1), paths[1]]), ctx(seed)), null, "kata ganda");
   assert.equal(run("strands", d([[...paths[0]!].reverse(), ...paths.slice(1)]), ctx(seed)), null, "dieja terbalik");
@@ -107,7 +107,7 @@ for (const seed of seeds.slice(0, 6)) {
   assert.deepEqual(puzzleFor(12345, day).grid, p.grid, "Harian: papan sama untuk semua tiket");
   assert.notDeepEqual(p.grid, dailyPuzzle(day).grid, "Harian berperingkat tidak sama dengan papan publik");
   const paths = p.words.map((w) => w.cells);
-  assert.deepEqual(run("strands", { opt: day, moves: paths }, ctx(7)), { score: 1, best: 0, round: `d${day}` }, "harian");
+  assert.deepEqual(run("strands", { opt: day, moves: paths }, ctx(7)), { score: 1, best: 0, level: "harian", round: `d${day}` }, "harian");
   assert.equal(run("strands", { opt: "2020-01-01", moves: puzzleFor(0, "2020-01-01").words.map((w) => w.cells) }, ctx(7)), null, "tanggal lama");
   assert.equal(run("strands", { opt: "__proto__", moves: paths }, ctx(7)), null);
   assert.equal(run("strands", { opt: "", moves: [[0, 2, 3, 4]] }, ctx(7)), null, "tidak bertetangga");

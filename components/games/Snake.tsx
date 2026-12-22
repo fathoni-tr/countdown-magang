@@ -242,6 +242,9 @@ type Sim = {
   rnd: () => number;
   /** Tiket /api/run; null = ronde ini tidak dikirim ke papan peringkat. */
   ticket: RunTicket | null;
+  /** Tiket masih diminta: arah pertama dicatat (`go`), ular baru jalan setelah tiket datang. */
+  waiting: boolean;
+  go: boolean;
   /** Rekaman untuk diputar ulang server: jumlah langkah + belokan yang dipakai tiap langkah. */
   ticks: number;
   turns: number[];
@@ -255,6 +258,8 @@ const newSim = (p: Prefs): Sim => ({
   appleBorn: -1e9,
   rnd: Math.random,
   ticket: null,
+  waiting: false,
+  go: false,
   ticks: 0,
   turns: [],
   lastTurn: -1,
@@ -323,15 +328,26 @@ export default function Snake() {
   const bestRef = useRef(0);
   const sim = useRef<Sim>(newSim(DEFAULT_PREFS));
 
+  const run = useCallback((s: Sim) => {
+    // Langkah pertama langsung terjadi di bingkai berikutnya: terasa responsif.
+    s.acc = SPEEDS[prefsRef.current.speed].ms;
+    phaseRef.current = "running";
+    setPhase("running");
+  }, []);
+
   const reset = useCallback((p: Prefs = prefsRef.current) => {
     const s = newSim(p);
+    s.waiting = true;
     sim.current = s;
-    // Tiket diambil di awal; seed baru dipakai saat apel pertama dimakan, jadi tiket yang
-    // tiba sebelum itu tetap sah. Gagal = ronde dimainkan biasa tanpa dikirim.
+    // Gagal = ronde dimainkan biasa tanpa dikirim.
     void getTicket("snake").then((t) => {
-      if (!t.token || sim.current !== s || s.game.apples > 0) return;
-      s.ticket = t;
-      s.rnd = seededRandom(t.seed);
+      if (sim.current !== s) return;
+      s.waiting = false;
+      if (t.token) {
+        s.ticket = t;
+        s.rnd = seededRandom(t.seed);
+      }
+      if (s.go) run(s);
     });
     const b = Number(store.get(bestKey(p))) || 0;
     bestRef.current = b;
@@ -339,7 +355,7 @@ export default function Snake() {
     setApples(0);
     phaseRef.current = "ready";
     setPhase("ready");
-  }, []);
+  }, [run]);
 
   // Preferensi & rekor dibaca setelah mount (hidrasi harus identik dengan server).
   useEffect(() => {
@@ -392,15 +408,13 @@ export default function Snake() {
     if (ph === "over") return;
     enqueue(s.game, d);
     if (ph === "ready") {
-      // Langkah pertama langsung terjadi di bingkai berikutnya: terasa responsif.
-      s.acc = SPEEDS[prefsRef.current.speed].ms;
-      phaseRef.current = "running";
-      setPhase("running");
+      if (s.waiting) s.go = true;
+      else run(s);
     } else if (ph === "paused") {
       phaseRef.current = "running";
       setPhase("running");
     }
-  }, []);
+  }, [run]);
 
   const togglePause = useCallback(() => {
     if (phaseRef.current === "running") {

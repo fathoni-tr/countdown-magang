@@ -48,7 +48,7 @@ for (const seed of [1, 1234, 0xdead_beef]) {
   for (const levels of [1, 5, 12]) {
     const honest = playHonest(seed, levels);
     const r = v.verify({ levels: honest }, ctx(seed));
-    assert.deepEqual(r, { score: levels }, `ronde jujur ${seed} ${levels} level`);
+    assert.deepEqual(r, { score: levels, level: "biasa" }, `ronde jujur ${seed} ${levels} level`);
     // Determinisme: data yang sama, seed yang sama -> skor yang sama.
     assert.deepEqual(v.verify({ levels: honest }, ctx(seed)), r);
   }
@@ -58,8 +58,8 @@ for (const seed of [1, 1234, 0xdead_beef]) {
 {
   const seed = 77;
   const levels = 3;
-  assert.deepEqual(v.verify({ levels: playHonest(seed, levels, "timeout") }, ctx(seed)), { score: levels });
-  assert.deepEqual(v.verify({ levels: playHonest(seed, levels, "partial") }, ctx(seed)), { score: levels });
+  assert.deepEqual(v.verify({ levels: playHonest(seed, levels, "timeout") }, ctx(seed)), { score: levels, level: "biasa" });
+  assert.deepEqual(v.verify({ levels: playHonest(seed, levels, "partial") }, ctx(seed)), { score: levels, level: "biasa" });
 }
 
 // Level 1 gagal total (skor 0) tetap sah: hanya level terakhir yang tidak lolos.
@@ -68,7 +68,11 @@ for (const seed of [1, 1234, 0xdead_beef]) {
   const rand = rng(seed);
   const seq = extend([], rand);
   const data = [[[((seq[0]! + 1) % 4) as Pad]]];
-  assert.deepEqual(v.verify({ levels: data }, ctx(seed)), { score: 0 });
+  assert.deepEqual(v.verify({ levels: data }, ctx(seed)), { score: 0, level: "biasa" });
+  // Mode ketat: satu percobaan per level. Ronde dengan percobaan ulang tidak bisa mengaku ketat.
+  assert.deepEqual(v.verify({ levels: data, strict: true }, ctx(seed)), { score: 0, level: "ketat" });
+  assert.equal(v.verify({ levels: playHonest(seed, 3), strict: true }, ctx(seed)), null, "percobaan ulang bukan mode ketat");
+  assert.equal(v.verify({ levels: data, strict: 1 }, ctx(seed)), null);
 }
 
 /* ---------------------------------------------------------------- curang */

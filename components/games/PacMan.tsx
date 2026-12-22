@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { ticketPool } from "@/lib/arcaderun";
+import { NextTicket } from "@/lib/nextticket";
 import { InputLog } from "@/lib/inputlog";
 import { submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
@@ -37,7 +37,7 @@ import {
 } from "@/lib/pacman";
 
 const BEST_KEY = "pacman-best";
-const tickets = ticketPool("pacman");
+const tickets = new NextTicket("pacman");
 
 /** Rekaman ronde untuk papan peringkat: langkah tetap + tekanan arah per langkah. */
 type Run = { ticket: RunTicket; log: InputLog; vals: number[]; steps: number; queue: Dir[]; acc: number };

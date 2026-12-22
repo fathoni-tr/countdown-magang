@@ -70,8 +70,13 @@ export function UsernamePrompt({ forceOpen, onClose }: { forceOpen?: boolean; on
   );
 }
 
-/** Alasan ronde tidak masuk papan yang bisa ditindaklanjuti pemain (alasan lain tidak ditampilkan). */
+/** Kabar ronde terakhir di papan (lib/player.ts getRankStatus). */
 const RANK_MSG: Record<string, string> = {
+  sending: "Mengirim skor…",
+  ok: "Skor masuk peringkat.",
+  offline: "Server tidak terjangkau. Ronde ini tidak masuk papan.",
+  failed: "Skor ronde ini gagal masuk papan.",
+  expired: "Ronde ini terlalu lama dibiarkan, jadi tidak masuk papan.",
   taken: "Nama ini sudah dipakai pemain lain. Skormu tidak masuk papan.",
   capped: "Batas ronde harian untuk game ini sudah habis. Ronde ini tidak masuk papan.",
   banned: "Nama ini diblokir dari papan peringkat.",
@@ -83,13 +88,13 @@ const subscribeRank = (cb: () => void) => {
   return () => window.removeEventListener(RANK_EVENT, cb);
 };
 
-/** Pemberitahuan kalau ronde game ini tidak masuk papan; tampil walau panel peringkat tertutup. */
+/** Pemberitahuan apakah ronde game ini masuk papan; tampil walau panel peringkat tertutup. */
 export function RankNotice({ game, onRename }: { game: string; onRename: () => void }) {
   const s = useSyncExternalStore(subscribeRank, getRankStatus, () => null);
   const msg = s?.game === game ? RANK_MSG[s.reason] : undefined;
   if (!s || !msg) return null;
   return (
-    <p role="status" className="w-[min(94vw,420px)] text-center text-xs text-red-500">
+    <p role="status" className={"w-[min(94vw,420px)] text-center text-xs " + (s.reason === "ok" || s.reason === "sending" ? "text-[var(--dim)]" : "text-red-500")}>
       {msg}{" "}
       {s.reason === "taken" && (
         <button type="button" onClick={onRename} className="underline underline-offset-4">
@@ -144,7 +149,7 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
         </button>
       </div>
       {tabs.length > 0 && (
-        <div role="radiogroup" aria-label="Papan tingkat" className="mb-2 flex w-fit rounded-full border border-[var(--line)] p-0.5">
+        <div role="radiogroup" aria-label="Papan tingkat" className="mb-2 flex w-fit flex-wrap rounded-2xl border border-[var(--line)] p-0.5">
           {tabs.map(([id, label]) => (
             <button
               key={id ?? "total"}

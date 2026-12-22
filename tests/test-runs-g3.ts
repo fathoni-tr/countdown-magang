@@ -357,10 +357,10 @@ async function testKrillion() {
   }
   assert.ok(expected > 0);
   const age = 60_000;
-  assert.deepEqual(await run("krillion", { daily: false, answers }, ctx(seed, age)), { score: expected }, "skor = penilaian ulang server");
+  assert.deepEqual(await run("krillion", { daily: false, answers }, ctx(seed, age)), { score: expected, level: "latihan" }, "skor = penilaian ulang server");
   // Klien mengirim ejaan lain: server membakukan sendiri.
   const loud = answers.map((a) => a.toUpperCase());
-  assert.deepEqual(await run("krillion", { daily: false, answers: loud }, ctx(seed, age)), { score: expected });
+  assert.deepEqual(await run("krillion", { daily: false, answers: loud }, ctx(seed, age)), { score: expected, level: "latihan" });
   // Jawaban yang tidak resmi tidak berpoin walau klien mengaku.
   assert.equal((await standing(prompts[1]!.id, "jawabanbarusekali")).approved, false);
 
@@ -370,7 +370,7 @@ async function testKrillion() {
   const daily = dailyRound(day);
   const dAnswers = daily.map((p) => Object.keys(p.seeds)[0]!);
   const dExp = (await Promise.all(daily.map(async (p, i) => { const s = await standing(p.id, dAnswers[i]!); return points(s.count, s.total); }))).reduce((a, b) => a + b, 0);
-  assert.deepEqual(await run("krillion", { daily: true, day, answers: dAnswers }, ctx(seed, age, issuedAt)), { score: dExp, round: `d${day}` });
+  assert.deepEqual(await run("krillion", { daily: true, day, answers: dAnswers }, ctx(seed, age, issuedAt)), { score: dExp, level: "harian", round: `d${day}` });
   assert.ok(await run("krillion", { daily: true, day: day - 1, answers: dailyRound(day - 1).map((p) => Object.keys(p.seeds)[0]!) }, ctx(seed, age, issuedAt)), "jam klien meleset sehari");
   assert.equal(await run("krillion", { daily: true, day: day - 5, answers: dAnswers }, ctx(seed, age, issuedAt)), null, "hari lama");
   assert.equal(await run("krillion", { daily: true, answers: dAnswers }, ctx(seed, age, issuedAt)), null, "harian tanpa hari");

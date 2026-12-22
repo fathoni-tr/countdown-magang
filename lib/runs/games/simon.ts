@@ -7,6 +7,8 @@
 // persis urutannya, percobaan yang gagal harus benar sampai satu tekanan salah lalu berhenti (itu
 // tekanan terakhirnya). Skor = jumlah level yang lolos = level tertinggi yang jelas.
 //
+// data.strict = mode ketat (sekali salah selesai): hanya sah kalau tiap level dicoba paling banyak sekali.
+//
 // Ronde tidak bisa lebih cepat dari total waktu pemutaran urutan tiap percobaan (klien benar-benar
 // memutar urutan itu), jadi kiriman "instan" ditolak.
 import { rng } from "../../rng";
@@ -30,14 +32,16 @@ export const verifier: Verifier | null = {
   maxBytes: 512 * 1024,
   verify(data, ctx) {
     if (typeof data !== "object" || data === null) return null;
-    const levels = (data as { levels?: unknown }).levels;
+    const { levels, strict = false } = data as { levels?: unknown; strict?: unknown };
+    if (typeof strict !== "boolean") return null;
+    const tries = strict ? 1 : CHANCES;
     if (!Array.isArray(levels) || levels.length < 1 || levels.length > MAX_LEVEL) return null;
 
     // Bentuk dulu (murah) + batas waktu: tiap percobaan butuh satu kali putar urutan.
     let minMs = 0;
     for (let i = 0; i < levels.length; i++) {
       const attempts = levels[i];
-      if (!Array.isArray(attempts) || attempts.length > CHANCES) return null;
+      if (!Array.isArray(attempts) || attempts.length > tries) return null;
       if (attempts.length === 0 && i < levels.length - 1) return null;
       for (const a of attempts) if (!isPadList(a) || a.length === 0) return null;
       minMs += Math.max(attempts.length, 1) * playbackDuration(i + 1) * MIN_MS_PER_LEVEL;
@@ -79,6 +83,6 @@ export const verifier: Verifier | null = {
     }
     // Level terakhir yang lolos (dan bukan level maksimum) berarti ronde masih berlanjut.
     if (completed === levels.length && completed !== MAX_LEVEL) return null;
-    return { score: completed };
+    return { score: completed, level: strict ? "ketat" : "biasa" };
   },
 };

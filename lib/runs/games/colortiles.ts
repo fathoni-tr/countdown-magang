@@ -63,6 +63,6 @@ export const verifier: Verifier | null = {
       if (ms < taps.length * MIN_MS_PER_TAP) return null;
       score += clearBonus(DURATION_MS - ms - PENALTY_MS * misses);
     }
-    return { score };
+    return { score, level: d.size as string };
   },
 };

@@ -10,7 +10,7 @@ import {
   bbRotate,
   type Piece,
 } from "@/lib/games";
-import { ticketPool } from "@/lib/arcaderun";
+import { NextTicket } from "@/lib/nextticket";
 import { fire } from "@/lib/confetti";
 import { submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
@@ -19,7 +19,7 @@ import { store } from "@/lib/storage";
 const BEST_KEY = "blockblast-best";
 
 /** Tiket ronde: diambil di awal main (dan disiapkan lagi untuk ronde berikutnya). */
-const pool = ticketPool("blockblast");
+const pool = new NextTicket("blockblast");
 
 /** Durasi animasi ledakan, ikut combo. Dipasang juga sebagai --bb-clear-dur di
     globals.css supaya CSS dan timeout pembersih tidak bisa berbeda. */

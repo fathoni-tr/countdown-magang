@@ -148,7 +148,7 @@ async function testColorTiles() {
   assert.ok(!stuck.clear);
   const stuckAge = stuck.taps.length * 100 + 500;
   const stuckRun = await verify("colortiles", { size: "besar", taps: stuck.taps, ms: stuckAge }, stuckSeed, stuckAge);
-  assert.ok(stuckRun && stuckRun.score === stuck.score, `skor papan buntu = ${stuck.score}`);
+  assert.ok(stuckRun && stuckRun.score === stuck.score && stuckRun.level === "besar", `skor papan buntu = ${stuck.score}`);
 
   // Papan bersih: skor = petak terhapus + bonus waktu dari ms (sama dengan timer klien).
   const clearSeed = 17;
@@ -157,7 +157,7 @@ async function testColorTiles() {
   const ms = cleared.taps.length * 100 + 500; // >= batas kecepatan (80 ms/klik)
   const expected = cleared.score + clearBonus(DURATION_MS - ms);
   const clearRun = await verify("colortiles", { size: "ringkas", taps: cleared.taps, ms }, clearSeed, ms + 1000);
-  assert.ok(clearRun && clearRun.score === expected, `skor papan bersih = ${expected}`);
+  assert.ok(clearRun && clearRun.score === expected && clearRun.level === "ringkas", `skor papan bersih = ${expected}`);
   // Bonus waktu ditekan kalau waktu mainnya lebih lama.
   const slow = await verify("colortiles", { size: "ringkas", taps: cleared.taps, ms: ms + 60_000 }, clearSeed, ms + 61_000);
   assert.ok(slow && slow.score === cleared.score + clearBonus(DURATION_MS - ms - 60_000), "bonus mengikuti waktu");

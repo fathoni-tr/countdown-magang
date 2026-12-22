@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { RANKED_SIZE, SIZES, isSolved, shuffle, slideAt, solved, tileForDir, type Board, type Dir } from "@/lib/puzzle15";
+import { SIZES, isSolved, shuffle, slideAt, solved, tileForDir, type Board, type Dir } from "@/lib/puzzle15";
 import { fire } from "@/lib/confetti";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
@@ -43,7 +43,7 @@ export default function Puzzle15() {
   const timer = useRef<{ acc: number; since: number | null }>({ acc: 0, since: null });
   const swiped = useRef(false);
   const tray = useRef<HTMLDivElement>(null);
-  // Rekaman ronde 4x4 untuk papan peringkat: tiket (papan diacak dari seed-nya) + index ubin yang
+  // Rekaman ronde untuk papan peringkat: tiket (papan diacak dari seed-nya) + index ubin yang
   // digeser. `round` naik tiap papan baru supaya tiket yang terlambat untuk papan lama diabaikan.
   const run = useRef<{ round: number; ticket: RunTicket | null; taps: number[] }>({ round: 0, ticket: null, taps: [] });
 
@@ -59,12 +59,7 @@ export default function Puzzle15() {
     setRecord({ moves: false, ms: false });
     setBest(readBest(size));
     timer.current = { acc: 0, since: null };
-    if (size !== RANKED_SIZE) {
-      setBoard(shuffle(size));
-      setReady(true);
-      return;
-    }
-    // 4x4 masuk papan peringkat: tunggu tiket sebentar, papan diacak dari seed-nya.
+    // Tunggu tiket sebentar, papan diacak dari seed-nya supaya bisa masuk papan peringkat.
     setReady(false);
     setBoard(solved(size));
     void getTicket("puzzle15").then((t) => {
@@ -128,13 +123,11 @@ export default function Puzzle15() {
       });
       setBest(next);
       store.set(bestKey(n), JSON.stringify(next));
-      if (n === RANKED_SIZE) {
-        const wins = (Number(store.get(WINS_KEY)) || 0) + 1;
-        store.set(WINS_KEY, String(wins));
-        // Server memutar ulang ketukan dari papan seed tiket dan menghitung langkahnya sendiri.
-        if (run.current.ticket) void submitRun(run.current.ticket, { taps: run.current.taps });
-        run.current.ticket = null;
-      }
+      const wins = (Number(store.get(WINS_KEY)) || 0) + 1;
+      store.set(WINS_KEY, String(wins));
+      // Server memutar ulang ketukan dari papan seed tiket dan menghitung langkahnya sendiri.
+      if (run.current.ticket) void submitRun(run.current.ticket, { size: n, taps: run.current.taps });
+      run.current.ticket = null;
       void fire(false, () => {});
     },
     [n],
