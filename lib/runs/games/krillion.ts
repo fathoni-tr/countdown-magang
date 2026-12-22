@@ -1,7 +1,8 @@
 // Verifier papan peringkat untuk "krillion". Kontrak: lib/runs/types.ts; contoh lengkap: lib/runs/games/snake.ts.
 //
 // Klien: ronde harian = dailyRound(day) (sama untuk semua pemain), ronde latihan = pickRound(rng(ticket.seed)).
-// Tiap jawaban tetap dicatat lewat /api/krillion seperti biasa (umpan balik langsung). Di akhir ronde klien
+// Tiap jawaban tetap dicatat lewat /api/krillion seperti biasa (umpan balik langsung; kata yang belum ada
+// ditolak di sana, dan di sini pun tidak pernah berpoin). Di akhir ronde klien
 // mengirim { daily, day, answers } (7 jawaban baku, "" = dilewati). Server membuat ulang daftar soal lalu
 // MENILAI ULANG tiap jawaban dari hitungan di store (standing: count/total saat ini, hanya jawaban resmi
 // berpoin), jadi angka poin dari klien tidak pernah dipakai. Ronde harian dihitung sekali per pemain per hari.

@@ -22,7 +22,8 @@ import {
   tierOf,
   validKey,
 } from "../lib/krillion";
-import { _resetMemory, submit, top } from "../lib/krillion-store";
+import { _resetMemory, known, standing, submit, top } from "../lib/krillion-store";
+import { POST } from "../app/api/krillion/route";
 
 // normalisasi
 assert.equal(normalize("  Kucing  "), "kucing");
@@ -111,7 +112,8 @@ assert.equal(dayIndex(Date.UTC(2025, 0, 1, 0, 0)), 0);
 assert.equal(dayIndex(Date.UTC(2025, 0, 1, 16, 59)), 0);
 assert.equal(dayIndex(Date.UTC(2025, 0, 1, 17, 0)), 1); // 00:00 WIB
 
-// integritas seedassert.deepEqual(SEED_DUPES, []);
+// integritas seed
+assert.deepEqual(SEED_DUPES, []);
 assert.deepEqual(ALIAS_ERRORS, []);
 // "kupu2" ditulis ulang jadi "kupu kupu"; varian berawalan kategori jatuh ke jawaban baku.
 assert.equal(normalize("Kupu2"), "kupu kupu");
@@ -157,6 +159,62 @@ async function main() {
   const t = await top(id, 10);
   assert.equal(t.length, 10);
   assert.equal(t[0].display, "kucing");
+  await route();
   console.log("krillion ok");
+}
+
+// POST /api/krillion: hanya jawaban persis + resmi yang diterima; sisanya ditahan di server.
+async function route() {
+  _resetMemory();
+  let n = 0;
+  const post = async (answer: string, extra: { decline?: boolean; ip?: string } = {}, prompt = "buah") => {
+    const res = await POST(
+      new Request("http://countdown.test/api/krillion", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": extra.ip ?? `10.0.0.${++n}` },
+        body: JSON.stringify({ prompt, answer, decline: extra.decline }),
+      }),
+    );
+    return { code: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  const count = async (key: string) => (await standing("buah", key)).count;
+  const seed = PROMPTS.find((p) => p.id === "buah")!.seeds;
+
+  // persis -> langsung diterima
+  const ok = await post("Apel");
+  assert.deepEqual([ok.body.status, ok.body.key, ok.body.count], ["ok", "apel", seed.apel + 1]);
+  assert.ok((ok.body.points as number) >= 5);
+
+  // koreksi -> ditawarkan dulu, tidak dicatat, tanpa poin; setelah disetujui baru dihitung
+  const fix = await post("semangkaa");
+  assert.deepEqual(fix.body, { status: "confirm", suggestion: "semangka" });
+  assert.equal(await count("semangka"), seed.semangka);
+  assert.equal(await count("semangkaa"), 0);
+  assert.equal((await post("semangka")).body.status, "ok");
+  assert.equal(await count("semangka"), seed.semangka + 1);
+
+  // koreksi ditolak -> ketikan asli dicatat, tidak diterima
+  assert.deepEqual((await post("semangkaa", { decline: true })).body, { status: "unknown", key: "semangkaa" });
+  assert.equal((await known("buah", "semangkaa")).known, false);
+  assert.equal(await count("semangka"), seed.semangka + 1);
+
+  // belum ada -> ditolak tapi dicatat; pemain yang sama tidak bisa meresmikannya sendiri
+  const me = { ip: "10.9.9.9" };
+  for (let i = 0; i < 3; i++) assert.deepEqual((await post("buahkhayal", me)).body, { status: "unknown", key: "buahkhayal" });
+  assert.deepEqual(await standing("buah", "buahkhayal").then((s) => [s.count, s.approved]), [1, false]);
+  assert.ok(!(await top("buah", 999)).some((e) => e.display === "buahkhayal"));
+  // batas laju: tembakan ke-4 dalam 3 detik ditolak
+  assert.equal((await post("apel", me)).code, 429);
+
+  // resmi setelah 3 orang berbeda (desain lama); yang ke-3 masih diperingatkan, sesudahnya diterima
+  assert.equal((await post("buahkhayal")).body.status, "unknown");
+  assert.equal((await post("buahkhayal")).body.status, "unknown");
+  assert.equal((await known("buah", "buahkhayal")).known, true);
+  assert.equal((await post("buahkhayal")).body.status, "ok");
+
+  // kata kasar / tidak sah tidak disimpan
+  assert.equal((await post("anjing")).body.reason, "bad-word");
+  assert.equal(await count("anjing"), 0);
+  assert.equal((await post("x")).body.reason, "invalid");
 }
 main();

@@ -36,15 +36,15 @@ const yOf = (m: number) => SURF + m * PX;
 const diveMs = (m: number) => Math.round(1500 + (m / MAX_DEPTH) * 1000);
 const EASE_OUT = "cubic-bezier(0.33, 1, 0.68, 1)"; // = easeOutCubic di DepthCounter
 const GREY = "#94a3b8";
+/** Sisa waktu minimum (ms) sesudah peringatan/koreksi muncul, sekali per soal, supaya sempat diperbaiki. */
+const GRACE_MS = 5000;
 
 type Result = {
   prompt: Prompt;
   key: string;
   points: number;
-  approved: boolean;
   skipped: boolean;
-  count: number;
-  /** Tambahan kedalaman (m) dari poin; 0 untuk jawaban baru/dilewati. Menentukan tingkat kelangkaan. */
+  /** Tambahan kedalaman (m) dari poin; 0 untuk dilewati. Menentukan tingkat kelangkaan. */
   depth: number;
   /** Kedalaman total sebelum dan sesudah jawaban ini (m). */
   from: number;
@@ -66,7 +66,7 @@ function clearAll(ids: Set<number>) {
   ids.clear();
 }
 
-const colorOf = (r: Result) => (r.approved ? tierOf(r.depth).color : GREY);
+const colorOf = (r: Result) => (r.skipped ? GREY : tierOf(r.depth).color);
 
 /* Hiasan statis (deterministik: aman untuk hidrasi). */
 const BUBBLES = [
@@ -172,6 +172,8 @@ export default function Krillion() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  /** Koreksi yang menunggu persetujuan pemain sebelum dikirim. */
+  const [suggest, setSuggest] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
   const [best, setBest] = useState(0);
   const [newBest, setNewBest] = useState(false);
@@ -182,6 +184,8 @@ export default function Krillion() {
   const [left, setLeft] = useState(ANSWER_SECONDS);
   const submitRef = useRef<(skip?: boolean) => Promise<void>>(async () => {});
   const busyRef = useRef(false);
+  const endRef = useRef(0);
+  const graceRef = useRef(-1);
   // Set tetap (tidak pernah diganti) -> aman dipakai di cleanup efek.
   const timers = useRef(new Set<number>());
   // Tiket ronde ini + hari soal harian; di akhir ronde server menilai ulang jawaban dari hitungan store.
@@ -217,6 +221,8 @@ export default function Krillion() {
     setCur(0);
     setText("");
     setErr("");
+    setSuggest(null);
+    graceRef.current = -1;
     setTops({});
     setNewBest(false);
     setBest(Number(store.get(BEST_KEY)) || 0);
@@ -240,22 +246,23 @@ export default function Krillion() {
   }, [ready]);
 
   useEffect(() => {
-    if (phase === "input") inputRef.current?.focus({ preventScroll: true });
-  }, [phase, idx]);
+    // `busy`: input nonaktif selama menunggu server, fokus dikembalikan supaya bisa langsung diubah.
+    if (phase === "input" && !busy) inputRef.current?.focus({ preventScroll: true });
+  }, [phase, idx, busy]);
 
   // Hitung mundur 25 detik per soal; habis -> otomatis dilewati.
   useEffect(() => {
     if (!ready || phase !== "input") return;
-    let end = Date.now() + ANSWER_SECONDS * 1000;
+    endRef.current = Date.now() + ANSWER_SECONDS * 1000;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setLeft(ANSWER_SECONDS);
     const id = window.setInterval(() => {
       if (busyRef.current) {
         // Menunggu server: waktu dibekukan supaya jawaban yang sudah dikirim tidak hangus.
-        end += 100;
+        endRef.current += 100;
         return;
       }
-      const s = Math.max(0, (end - Date.now()) / 1000);
+      const s = Math.max(0, (endRef.current - Date.now()) / 1000);
       setLeft(s);
       if (s <= 0 && !busyRef.current) {
         window.clearInterval(id);
@@ -271,6 +278,7 @@ export default function Krillion() {
     setDive(r);
     setText("");
     setErr("");
+    setSuggest(null);
     setPhase("diving");
     setMs(t);
     // Tag dirender dulu di permukaan, lalu target diubah supaya transisi berjalan.
@@ -281,27 +289,29 @@ export default function Krillion() {
     }, 60 + t + 80);
   }
 
-  async function submit(skip = false) {
+  /** `answer` = koreksi yang disetujui; `decline` = koreksi ditolak (ketikan asli dicatat sebagai kata baru). */
+  async function submit(skip = false, { answer, decline }: { answer?: string; decline?: boolean } = {}) {
     if (!round || busy || phase !== "input") return;
     const prompt = round[idx];
     const from = cur;
-    if (skip) return launch({ prompt, key: "", points: 0, approved: false, skipped: true, count: 0, depth: 0, from, to: from });
-    const key = normalize(text);
+    if (skip) return launch({ prompt, key: "", points: 0, skipped: true, depth: 0, from, to: from });
+    const key = normalize(answer ?? text);
     if (!validKey(key)) return setErr(ERR.invalid);
     setBusy(true);
     busyRef.current = true;
     setErr("");
+    setSuggest(null);
     try {
       const res = await fetch("/api/krillion", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ prompt: prompt.id, answer: key }),
+        body: JSON.stringify({ prompt: prompt.id, answer: key, decline }),
       });
       const d = (await res.json().catch(() => ({}))) as {
+        status?: "ok" | "confirm" | "unknown";
         key?: string;
-        approved?: boolean;
+        suggestion?: string;
         points?: number;
-        count?: number;
         offline?: boolean;
         reason?: string;
       };
@@ -310,10 +320,20 @@ export default function Krillion() {
         return;
       }
       if (d.offline) setOffline(true);
-      const approved = !!d.approved;
-      const pts = approved ? (d.points ?? 0) : 0;
-      const gain = approved ? depthOf(pts) : 0;
-      launch({ prompt, key: d.key || key, points: pts, approved, skipped: false, count: d.count ?? 0, depth: gain, from, to: from + gain });
+      if (d.status !== "ok") {
+        if (graceRef.current !== idx) {
+          graceRef.current = idx;
+          endRef.current = Math.max(endRef.current, Date.now() + GRACE_MS);
+        }
+        if (d.status === "confirm" && d.suggestion) setSuggest(d.suggestion);
+        else if (d.status === "unknown")
+          setErr(`“${key}” belum ada di daftar jawaban, jadi belum bisa dipakai. Ganti jawabanmu.${d.offline ? "" : " Katamu sudah dicatat."}`);
+        else setErr(ERR.unavailable);
+        return;
+      }
+      const pts = d.points ?? 0;
+      const gain = depthOf(pts);
+      launch({ prompt, key: d.key || key, points: pts, skipped: false, depth: gain, from, to: from + gain });
     } catch {
       setErr(ERR.unavailable);
     } finally {
@@ -371,7 +391,7 @@ export default function Krillion() {
   const pins = results
     .filter((r) => r !== dive && !r.skipped)
     .map((r, i, all) => ({ r, stack: all.slice(0, i).filter((o) => o.to === r.to).length }));
-  const passedFact = landed?.approved ? [...DEPTH_FACTS].reverse().find((f) => f.m > landed.from && f.m <= landed.to) : undefined;
+  const passedFact = landed && !landed.skipped ? [...DEPTH_FACTS].reverse().find((f) => f.m > landed.from && f.m <= landed.to) : undefined;
   const hudDepth = cur;
 
   const btn =
@@ -490,7 +510,7 @@ export default function Krillion() {
             >
               <div className="-translate-y-1/2">
                 <div
-                  className={`krillion-tag font-display flex items-center gap-2 rounded-md px-3 py-1.5 text-sm uppercase tracking-wider sm:text-base ${dive.approved ? "" : "krillion-tag-new"}`}
+                  className={`krillion-tag font-display flex items-center gap-2 rounded-md px-3 py-1.5 text-sm uppercase tracking-wider sm:text-base ${dive.skipped ? "krillion-tag-new" : ""}`}
                   style={{ "--t": colorOf(dive) } as CSSProperties}
                 >
                   <span className="max-w-[60vw] truncate">{dive.skipped ? "dilewati" : dive.key}</span>
@@ -570,7 +590,7 @@ export default function Krillion() {
         {/* hasil penyelaman */}
         {landed && (
           <div className="krillion-card krillion-rise-in absolute inset-x-2.5 bottom-2.5 z-20 rounded-xl p-3 text-sm text-sky-50">
-            {landed.approved ? (
+            {!landed.skipped ? (
               <>
                 <div className="flex items-baseline justify-between gap-2">
                   <span
@@ -586,13 +606,8 @@ export default function Krillion() {
                   {passedFact && <> · lebih dalam dari “{passedFact.text.toLowerCase()}”</>}
                 </div>
               </>
-            ) : landed.skipped ? (
-              <div className="text-xs text-sky-100/80">Soal dilewati · 0 poin</div>
             ) : (
-              <div className="text-xs text-sky-100/85">
-                Jawaban baru tercatat — jadi resmi setelah 3 orang menjawabnya
-                {landed.count > 0 && <> (sekarang {Math.min(landed.count, 3)}/3)</>}. 0 poin untuk saat ini.
-              </div>
+              <div className="text-xs text-sky-100/80">Soal dilewati · 0 poin</div>
             )}
             <button
               autoFocus
@@ -630,7 +645,7 @@ export default function Krillion() {
                       </span>
                       <span className="shrink-0 text-xs">
                         <span style={{ color }}>
-                          {r.approved ? tierOf(r.depth).name : r.skipped ? "DILEWATI" : "BARU"}
+                          {r.skipped ? "DILEWATI" : tierOf(r.depth).name}
                         </span>{" "}
                         <span className="font-display text-white">+{r.points}</span>
                       </span>
@@ -669,7 +684,11 @@ export default function Krillion() {
         <input
           ref={inputRef}
           value={text}
-          onChange={(e) => setText(e.target.value.slice(0, 30))}
+          onChange={(e) => {
+            setText(e.target.value.slice(0, 30));
+            setErr("");
+            setSuggest(null);
+          }}
           placeholder={phase === "input" ? "Ketik jawaban lalu Enter" : "…"}
           aria-label={prompt.text}
           maxLength={30}
@@ -683,9 +702,22 @@ export default function Krillion() {
           Lewati
         </button>
       </form>
+      {suggest && phase === "input" && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--fg)]">
+          <span>
+            Maksud kamu <b className="uppercase">{suggest}</b>?
+          </span>
+          <button type="button" onClick={() => void submit(false, { answer: suggest })} disabled={busy} className={btn}>
+            Ya, kirim
+          </button>
+          <button type="button" onClick={() => void submit(false, { decline: true })} disabled={busy} className={btn}>
+            Bukan itu
+          </button>
+        </div>
+      )}
       {(err || offline) && (
         <div className="flex justify-between gap-2 text-xs">
-          <span className="text-[var(--accent)]">{err}</span>
+          <span role="alert" className="text-[var(--accent)]">{err}</span>
           {offline && <span className="text-[var(--dim)]">mode offline: database belum siap</span>}
         </div>
       )}

@@ -1,7 +1,7 @@
 "use client";
 
 import createGlobe, { COBEOptions } from "cobe";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -46,79 +46,57 @@ export function Globe({
   className?: string;
   config?: COBEOptions;
 }) {
-  let phi = 0;
-  let width = 0;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
-  const globeRef = useRef<ReturnType<typeof createGlobe> | null>(null);
-  const pointerInteracting = useRef<number | null>(null);
-  const pointerInteractionMovement = useRef(0);
-  const [r, setR] = useState(0);
 
-  const updatePointerInteraction = (value: number | null) => {
-    pointerInteracting.current = value;
-    if (canvasRef.current) {
-      canvasRef.current.style.cursor = value ? "grabbing" : "grab";
-    }
-  };
-
-  const updateMovement = (clientX: number) => {
-    if (pointerInteracting.current !== null) {
-      const delta = clientX - pointerInteracting.current;
-      pointerInteractionMovement.current = delta;
-      setR(delta / 200);
-    }
-  };
-
-  const onRender = useCallback(
-    (state: Record<string, number>) => {
-      if (!pointerInteracting.current) phi += 0.005;
-      state.phi = phi + r;
-      state.width = width;
-      state.height = width;
-    },
-    [r],
-  );
-
-  const onResize = () => {
-    if (canvasRef.current) {
-      width = canvasRef.current.offsetWidth;
-    }
-  };
-
-  useEffect(() => {
-    window.addEventListener("resize", onResize);
-    onResize();
-
-    const globe = createGlobe(canvasRef.current!, {
-      ...config,
-      width,
-      height: width,
-      onRender,
-    });
-
-    globeRef.current = globe;
-    setTimeout(() => (canvasRef.current!.style.opacity = "1"));
-    return () => {
-      globeRef.current = null;
-      globe.destroy();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // cobe menggambar ulang kanvas ~1460x1460 tiap frame dan tidak berhenti
-  // sendiri saat elemennya disembunyikan (display:none tidak menghentikan
-  // requestAnimationFrame), jadi halaman ikut tersendat selama mode game.
-  // toggle() milik phenomenon menjeda loop-nya tanpa membuang konteks WebGL,
-  // jadi kembali terlihat tidak perlu membangun ulang globe (yang makan ~1
-  // detik karena mapSamples 16000).
+  // Globe baru dibuat saat kotaknya pertama kali terlihat. Kalau halaman dibuka langsung ke sebuah game,
+  // kotaknya display:none (ukuran 0) dan globe yang dibuat saat itu tetap kosong setelah game ditutup.
+  //
+  // cobe menggambar ulang kanvas tiap frame dan tidak berhenti sendiri saat elemennya disembunyikan, jadi
+  // halaman ikut tersendat selama mode game. toggle() milik phenomenon menjeda loop-nya tanpa membuang
+  // konteks WebGL, jadi kembali terlihat tidak perlu membangun ulang globe (yang makan ~1 detik karena
+  // mapSamples 16000).
   useEffect(() => {
     const box = boxRef.current;
-    if (!box) return;
-    const io = new IntersectionObserver(([e]) => globeRef.current?.toggle(e.isIntersecting));
+    const canvas = canvasRef.current;
+    if (!box || !canvas) return;
+    let globe: ReturnType<typeof createGlobe> | null = null;
+    let phi = 0;
+    let width = 0;
+    const measure = () => {
+      width = canvas.offsetWidth;
+    };
+    const io = new IntersectionObserver((entries) => {
+      const visible = entries[entries.length - 1].isIntersecting;
+      if (!visible) return globe?.toggle(false);
+      measure();
+      if (globe) {
+        // Jendela yang berubah ukuran selama tersembunyi membuat kanvas jadi 0x0: ukur ulang.
+        globe.resize();
+        globe.toggle(true);
+        return;
+      }
+      globe = createGlobe(canvas, {
+        ...config,
+        width,
+        height: width,
+        onRender: (state) => {
+          phi += 0.005;
+          state.phi = phi;
+          state.width = width;
+          state.height = width;
+        },
+      });
+      canvas.style.opacity = "1";
+    });
     io.observe(box);
-    return () => io.disconnect();
-  }, []);
+    window.addEventListener("resize", measure);
+    return () => {
+      io.disconnect();
+      window.removeEventListener("resize", measure);
+      globe?.destroy();
+    };
+  }, [config]);
 
   return (
     <div
@@ -133,17 +111,6 @@ export function Globe({
           "size-full opacity-0 transition-opacity duration-500 [contain:layout_paint_size]",
         )}
         ref={canvasRef}
-        onPointerDown={(e) =>
-          updatePointerInteraction(
-            e.clientX - pointerInteractionMovement.current,
-          )
-        }
-        onPointerUp={() => updatePointerInteraction(null)}
-        onPointerOut={() => updatePointerInteraction(null)}
-        onMouseMove={(e) => updateMovement(e.clientX)}
-        onTouchMove={(e) =>
-          e.touches[0] && updateMovement(e.touches[0].clientX)
-        }
       />
     </div>
   );

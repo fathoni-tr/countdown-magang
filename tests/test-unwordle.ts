@@ -1,7 +1,9 @@
 // Self-check logika Unwordle. Jalankan: npx tsx tests/test-unwordle.ts
 import assert from "node:assert/strict";
 import { scoreGuess } from "../lib/games";
-import { LEN, PATTERN_ROWS, checkGuess, fmtTime, isWord, makePuzzle, samePattern } from "../lib/unwordle";
+import { rng } from "../lib/rng";
+import { LEN, MIN_SOLUTIONS, PATTERN_ROWS, checkGuess, fmtTime, isWord, makePuzzle, samePattern } from "../lib/unwordle";
+import { ANSWERS } from "../lib/words";
 
 // RNG deterministik supaya kegagalan bisa diulang.
 let seed = 42;
@@ -24,6 +26,16 @@ for (let t = 0; t < 200; t++) {
 }
 
 // Validasi isian.
+// Regresi "kata pertama tidak bisa dimasukkan": banyak seed, tiap baris punya beberapa kata UMUM.
+// Dua jenis seed: angka (offline) dan teks (ronde tersegel).
+for (let s = 0; s < 3000; s++) {
+  const pz = makePuzzle(rng(s % 2 ? s : `ronde-${s}`));
+  pz.patterns.forEach((pat, r) => {
+    const n = ANSWERS[LEN].filter((w) => checkGuess(w, pz.answer, pat, []) === "ok").length;
+    assert.ok(n >= MIN_SOLUTIONS, `seed ${s} baris ${r} (${pz.answer}): hanya ${n} kata umum`);
+  });
+}
+
 const answer = "abadi";
 const word = "abang";
 assert.ok(isWord(word));

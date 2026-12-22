@@ -95,7 +95,7 @@ async function main() {
 
   // Main sampai menang (coba beberapa pembagian kalau petunjuk buntu).
   let win: { token: string; steps: number } | null = null;
-  for (let seed = 0; seed < 8 && !win; seed++) {
+  for (let seed = 0; seed < 40 && !win; seed++) {
     const tk = await ticket("1");
     assert.equal(tk.status, 200);
     const b = viewGame(tk.body.view, 1);

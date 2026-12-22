@@ -11,6 +11,8 @@ export const PATTERN_ROWS = 3;
 export const MAX_HINTS = 3;
 /** Detik tambahan ke catatan waktu tiap kali petunjuk dipakai. */
 export const HINT_PENALTY = 10;
+/** Tiap baris pola harus bisa diisi sekurang-kurangnya oleh sebanyak ini kata UMUM (ANSWERS). */
+export const MIN_SOLUTIONS = 8;
 
 export type Puzzle = { answer: string; patterns: Mark[][]; /** Satu solusi per baris (dipakai petunjuk). */ hidden: string[] };
 
@@ -33,17 +35,35 @@ export function checkGuess(word: string, answer: string, pattern: readonly Mark[
 
 const weight = (m: readonly Mark[]) => m.reduce((s, x) => s + (x === "hit" ? 2 : x === "near" ? 1 : 0), 0);
 
+const counts = new Map<string, Map<string, number>>();
+/** Untuk satu jawaban: jumlah kata umum (selain jawaban) per pola warna. Disimpan per jawaban. */
+export function commonPerPattern(answer: string): Map<string, number> {
+  let m = counts.get(answer);
+  if (!m) {
+    m = new Map();
+    for (const w of ANSWERS[LEN]) {
+      if (w === answer) continue;
+      const k = patKey(scoreGuess(w, answer));
+      m.set(k, (m.get(k) ?? 0) + 1);
+    }
+    counts.set(answer, m);
+  }
+  return m;
+}
+
 /**
- * Jawaban acak + `rows` kata kamus sungguhan sebagai tebakan tersembunyi, jadi
- * tiap pola pasti punya solusi. Pola dibuat berbeda satu sama lain, tidak
- * semuanya abu-abu dan tidak semuanya hijau, lalu diurutkan dari yang paling
- * sedikit warnanya (atas) ke yang paling dekat jawaban (bawah).
+ * Jawaban acak + `rows` kata umum sebagai tebakan tersembunyi. Tiap pola bisa diisi
+ * minimal MIN_SOLUTIONS kata umum (bukan cuma satu kata langka di kamus). Pola dibuat
+ * berbeda satu sama lain (jadi baris tidak berebut kata), tidak semuanya abu-abu dan
+ * tidak semuanya hijau, lalu diurutkan dari yang paling sedikit warnanya (atas) ke
+ * yang paling dekat jawaban (bawah).
  */
 export function makePuzzle(rnd: () => number = Math.random, rows = PATTERN_ROWS): Puzzle {
   const pool = ANSWERS[LEN].filter(isWord);
   const pick = () => pool[Math.floor(rnd() * pool.length)];
   for (;;) {
     const answer = pick();
+    const common = commonPerPattern(answer);
     const chosen: { word: string; pat: Mark[] }[] = [];
     for (let tries = 0; tries < 400 && chosen.length < rows; tries++) {
       const word = pick();
@@ -51,6 +71,7 @@ export function makePuzzle(rnd: () => number = Math.random, rows = PATTERN_ROWS)
       const pat = scoreGuess(word, answer);
       const w = weight(pat);
       if (w === 0 || pat.every((m) => m === "hit")) continue;
+      if ((common.get(patKey(pat)) ?? 0) < MIN_SOLUTIONS) continue;
       if (chosen.some((c) => samePattern(c.pat, pat))) continue;
       chosen.push({ word, pat });
     }
