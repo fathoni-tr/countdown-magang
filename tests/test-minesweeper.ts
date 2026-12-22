@@ -14,7 +14,15 @@ import {
   msFlag,
   msReveal,
   msWon,
+  NEIGHBOURS,
+  applyFeedback,
+  chordMask,
+  msEmpty,
   rng,
+  sealedMove,
+  sealedStep,
+  type MineCell,
+  type SealedFeedback,
 } from "../lib/minesweeper";
 
 let n = 0;
@@ -123,6 +131,91 @@ check("rekor: hanya waktu lebih cepat yang menggantikan", () => {
   assert.equal(isBetter(0, 50), true);
   assert.equal(isBetter(40, 50), false);
   assert.equal(isBetter(60, 50), true);
+});
+
+check("ronde tersegel: langkah server = aturan msReveal/msChord, papan klien dari umpan balik saja", () => {
+  let chords = 0, deaths = 0, wins = 0;
+  for (let s = 0; s < 120; s++) {
+    const lv = LEVELS[s % 2];
+    const pick = rng(s * 7919 + 1);
+    const r0 = Math.floor(pick() * lv.h), c0 = Math.floor(pick() * lv.w);
+    let ref = msReveal(generate(lv, r0, c0, rng(s)), r0, c0).grid;
+    const moves: number[] = [sealedMove(lv, r0, c0)];
+    const first = sealedStep(lv, s, [], moves[0]);
+    assert.ok(first && first.feedback.m === undefined === !first.done);
+    let client: MineCell[][] = applyFeedback(msEmpty({ ...lv }), first.feedback).grid;
+    let over = first.done;
+    for (let k = 0; k < 400 && !over; k++) {
+      const closed: [number, number][] = [], nums: [number, number][] = [];
+      ref.forEach((row, r) => row.forEach((x, c) => (x.revealed ? x.adjacent && nums.push([r, c]) : closed.push([r, c]))));
+      let mv: number, next: { grid: MineCell[][]; dead: boolean };
+      if (nums.length && pick() < 0.4) {
+        // Chord dengan bendera acak di tetangga tertutup (kadang pas, kadang salah, kadang kurang).
+        const [r, c] = nums[Math.floor(pick() * nums.length)];
+        let mask = 0, flagged = ref;
+        NEIGHBOURS.forEach(([dr, dc], b) => {
+          const y = ref[r + dr]?.[c + dc];
+          if (y && !y.revealed && (y.mine ? pick() < 0.85 : pick() < 0.1)) {
+            mask |= 1 << b;
+            flagged = msFlag(flagged, r + dr, c + dc);
+          }
+        });
+        mv = sealedMove(lv, r, c, mask);
+        const res = msChord(flagged, r, c);
+        if (res.grid === flagged) {
+          assert.equal(sealedStep(lv, s, moves, mv), null, "chord tanpa efek ditolak");
+          continue;
+        }
+        // chordMask di papan klien (bendera sama) setuju chord ini berlaku.
+        let cf = client;
+        NEIGHBOURS.forEach(([dr, dc], b) => mask & (1 << b) && (cf = msFlag(cf, r + dr, c + dc)));
+        assert.equal(chordMask(cf, r, c), mask);
+        next = { grid: res.grid.map((row) => row.map((x) => ({ ...x, flagged: false }))), dead: res.dead };
+        chords++;
+      } else {
+        // Kebanyakan sel aman (seperti pemain yang berpikir), sesekali asal pilih.
+        const safe = closed.filter(([r, c]) => !ref[r][c].mine);
+        const from = safe.length && pick() < 0.97 ? safe : closed;
+        const [r, c] = from[Math.floor(pick() * from.length)];
+        mv = sealedMove(lv, r, c);
+        next = msReveal(ref, r, c);
+      }
+      const got = sealedStep(lv, s, moves, mv);
+      assert.ok(got, "aksi sah diterima");
+      moves.push(mv);
+      ref = next.grid;
+      over = next.dead || msWon(ref);
+      assert.equal(got.done, over);
+      const a = applyFeedback(client, got.feedback as SealedFeedback);
+      client = a.grid;
+      assert.equal(a.dead, next.dead);
+      assert.equal(a.won, !next.dead && msWon(ref));
+      if (a.dead) deaths++;
+      if (a.won) wins++;
+      // Papan klien = papan server (sel terbuka + angka); ranjau baru diketahui setelah selesai.
+      ref.forEach((row, r) =>
+        row.forEach((x, c) => {
+          const y = client[r][c];
+          assert.equal(y.revealed, x.revealed, `sel ${r},${c} terbuka`);
+          if (x.revealed && !x.mine) assert.equal(y.adjacent, x.adjacent);
+          assert.equal(y.mine, over && x.mine);
+        }),
+      );
+    }
+  }
+  assert.ok(chords > 50 && deaths > 10 && wins > 0, `cakupan: chord ${chords}, kalah ${deaths}, menang ${wins}`);
+});
+
+check("ronde tersegel: aksi rusak ditolak", () => {
+  const lv = LEVELS[0];
+  assert.equal(sealedStep(lv, 1, [], sealedMove(lv, 3, 3, 1)), null, "aksi pertama harus gali");
+  assert.equal(sealedStep(lv, 1, [], 80 * 256), null, "di luar papan");
+  assert.equal(sealedStep(lv, 1, [], 1.5), null);
+  assert.equal(sealedStep(lv, 1, [], "0"), null);
+  assert.equal(sealedStep(lv, 1, [9999999], 0), null, "riwayat rusak");
+  const ok = sealedStep(lv, 1, [], sealedMove(lv, 3, 3))!;
+  assert.ok(ok.feedback.o.length >= 9, "klik pertama membuka area");
+  assert.equal(sealedStep(lv, 1, [sealedMove(lv, 3, 3)], sealedMove(lv, 3, 3)), null, "gali sel terbuka (angka 0) tanpa efek");
 });
 
 console.log(`\n${n} pemeriksaan lolos.`);

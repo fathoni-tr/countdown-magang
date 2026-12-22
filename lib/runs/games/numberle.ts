@@ -1,22 +1,21 @@
 // Verifier papan peringkat untuk "numberle".
 //
-// Klien: persamaan = makeTarget(rng(ticket.seed)); saat menang mengirim { guesses }. Server: buat ulang
-// persamaan, periksa tiap tebakan persamaan sah dan jawaban baru tertebak di tebakan terakhir.
+// Ronde TERSEGEL (lib/runs/guess.ts): persamaan = makeTarget(rng(seed rahasia)), tiap tebakan (persamaan
+// sah, boleh diulang) dinilai server lewat /api/run/step. Di akhir, data = { opt, moves } dari token.
 // Skor 1 per menang (mode "add"), best = jumlah tebakan.
-import { ROWS, checkEquation, makeTarget } from "../../numberle";
+import type { Mark } from "../../games";
+import { ROWS, checkEquation, makeTarget, scoreGuess } from "../../numberle";
 import { rng } from "../../rng";
-import { MIN_MS_PER_GUESS, isObj, strings, wonAtEnd } from "../../wordrun";
+import { sealedGuessVerifier } from "../guess";
 import type { Verifier } from "../types";
 
-export const verifier: Verifier | null = {
-  mode: "add",
+export const verifier: Verifier = sealedGuessVerifier<string, string, Mark[]>({
+  answer: (seed) => makeTarget(rng(seed)),
+  valid: (m): m is string => typeof m === "string" && checkEquation(m) === "ok",
+  feedback: (a, g) => scoreGuess(g, a),
+  solved: (a, g) => a === g,
+  max: () => ROWS,
+  maxMoves: ROWS,
+  minStepMs: 1000,
   dailyCap: 60,
-  maxBytes: 2048,
-  verify(data, ctx) {
-    if (!isObj(data)) return null;
-    const guesses = strings(data.guesses, 1, ROWS, (g) => checkEquation(g) === "ok");
-    if (!guesses || ctx.ageMs < guesses.length * MIN_MS_PER_GUESS) return null;
-    if (!wonAtEnd(guesses, makeTarget(rng(ctx.seed)))) return null;
-    return { score: 1, best: guesses.length };
-  },
-};
+});

@@ -1,32 +1,31 @@
 // Verifier papan peringkat untuk "warnabeda". Kontrak: lib/runs/types.ts.
 //
-// Klien: satu tiket per sesi; papan level L = makeKotak(boardSeed(seed, L), L). Saat salah pilih
-// (sesi selesai) klien mengirim { picks } -- kotak yang dipilih di level 1, 2, ... berurutan.
-// Server membuat ulang tiap papan: semua pilihan kecuali terakhir harus kotak yang beda, yang
-// terakhir harus salah. Skor = level tempat sesi berakhir = jumlah pilihan (sama dengan "Terbaik"
-// di layar). Tiap level ada jeda 380 ms sebelum papan berikutnya, jadi sesi tidak bisa lebih cepat.
-import { boardSeed, CELLS, makeKotak } from "../../kotakwarna";
+// Sesi TERSEGEL: satu tiket = satu sesi mulai level 1. Papan tiap level dibuat server dari seed rahasia
+// (view = warna papan level 1, umpan balik pilihan benar = warna papan berikutnya; lib/kotakwarna.ts
+// sealedPick). Langkah ke-N = pilihan di level N, jadi level N mustahil tanpa level 1..N-1 di sesi yang
+// sama. Skor = level tempat sesi berakhir (salah pilih) = jumlah pilihan, sama dengan "Terbaik" di
+// layar. Klien menunggu 380 ms sebelum papan berikutnya; jeda minimum antar-pilihan = jam server.
+import { kotakView, MAX_RUN_LEVEL, replayPicks, sealedPick } from "../../kotakwarna";
 import type { Verifier } from "../types";
 
-const MAX_PICKS = 200;
 /** Jeda antar-level di klien (380 ms) + waktu melihat dan mengetuk. */
-const MIN_MS_PER_LEVEL = 450;
+export const MIN_MS_PER_LEVEL = 450;
 
 export const verifier: Verifier | null = {
   mode: "max",
   dailyCap: 200,
-  maxBytes: 2048,
+  sealed: {
+    view: (seed) => kotakView(seed, 1),
+    maxMoves: MAX_RUN_LEVEL,
+    minStepMs: MIN_MS_PER_LEVEL,
+    step: (seed, _opt, moves, move) => sealedPick(seed, moves, move),
+  },
+  // data = { opt, moves } dari token tersegel (app/api/run), bukan dari klien.
   verify(data, ctx) {
-    if (typeof data !== "object" || data === null) return null;
-    const picks = (data as { picks?: unknown }).picks;
-    if (!Array.isArray(picks) || picks.length < 1 || picks.length > MAX_PICKS) return null;
-    if (!picks.every((p) => typeof p === "number" && Number.isInteger(p) && p >= 0 && p < CELLS)) return null;
-    if (ctx.ageMs + 1000 < (picks.length - 1) * MIN_MS_PER_LEVEL) return null;
-    for (let i = 0; i < picks.length; i++) {
-      const level = i + 1;
-      const right = makeKotak(boardSeed(ctx.seed, level), level).odd === picks[i];
-      if (right !== (i < picks.length - 1)) return null;
-    }
-    return { score: picks.length };
+    if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
+    const picks = (data as { moves?: unknown }).moves;
+    if (!Array.isArray(picks) || ctx.ageMs + 1000 < (picks.length - 1) * MIN_MS_PER_LEVEL) return null;
+    const lv = replayPicks(ctx.seed, picks);
+    return lv === null ? null : { score: lv };
   },
 };

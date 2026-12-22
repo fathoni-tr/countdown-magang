@@ -1,5 +1,21 @@
 import assert from "node:assert/strict";
-import { closeOpen, deal, FACE_COUNT, flip, isMismatch, isWon, SIZES, sizeOf, type MemState } from "../lib/memory";
+import {
+  closeOpen,
+  deal,
+  FACE_COUNT,
+  flip,
+  HIDDEN,
+  hiddenDeal,
+  isMismatch,
+  isWon,
+  RANKED_SIZE,
+  revealTap,
+  sealedTap,
+  SIZES,
+  sizeOf,
+  type MemState,
+} from "../lib/memory";
+import { rng } from "../lib/rng";
 
 /* ---------- Pembagian ---------- */
 
@@ -66,6 +82,38 @@ for (const size of SIZES) {
   }
   assert.ok(isWon(g), size.id);
   assert.equal(g.moves, pairs, `${size.id}: tepat ${pairs} langkah kalau ingat semua`);
+}
+
+/* ---------- Ronde tersegel: gambar hanya dari server ---------- */
+
+{
+  const h = hiddenDeal(RANKED_SIZE);
+  assert.equal(h.cards.length, 16);
+  assert.ok(h.cards.every((c) => c.face === HIDDEN && !c.matched), "papan klien tanpa gambar");
+  for (const seed of [3, 77, 4242]) {
+    // Klien yang menebak acak (tanpa ingatan) tetap sinkron dengan server dan pasti selesai.
+    const pick = rng(seed + 1);
+    const real = deal(RANKED_SIZE, rng(seed));
+    let cl: MemState = hiddenDeal(RANKED_SIZE);
+    const taps: number[] = [];
+    while (!isWon(cl)) {
+      const i = Math.floor(pick() * 16);
+      const r = sealedTap(RANKED_SIZE, rng(seed), taps, i);
+      const base = isMismatch(cl) ? closeOpen(cl) : cl;
+      assert.equal(!r, flip(base, i) === base, "server menolak hanya ketukan tanpa efek");
+      if (!r) continue;
+      assert.equal(r.feedback.f, real.cards[i].face);
+      taps.push(i);
+      cl = revealTap(cl, i, r.feedback.f);
+      assert.equal(cl.moves, r.feedback.n);
+      assert.equal(r.done, isWon(cl));
+    }
+    assert.equal(sealedTap(RANKED_SIZE, rng(seed), taps, 0), null, "setelah menang ditolak");
+  }
+  assert.equal(sealedTap(RANKED_SIZE, rng(1), [], 16), null);
+  assert.equal(sealedTap(RANKED_SIZE, rng(1), [], -1), null);
+  assert.equal(sealedTap(RANKED_SIZE, rng(1), [], 0.5), null);
+  assert.equal(sealedTap(RANKED_SIZE, rng(1), [0, 0], 1), null, "riwayat tanpa efek ditolak");
 }
 
 console.log("memory ok");

@@ -4,12 +4,36 @@ import { store } from "./storage";
 
 const NAME_KEY = "player-name";
 export const NAME_EVENT = "player-name-change";
+const KEY_KEY = "player-key";
 export const SCORE_EVENT = "player-score-reported";
 
 export const getName = (): string | null => store.get(NAME_KEY);
 
+/**
+ * Kunci rahasia browser ini: bukti pemilik nama di papan peringkat (server hanya menyimpan sidiknya).
+ * Hilang kalau data situs dihapus; nama lama lalu harus dilepas admin (README).
+ */
+function playerKey(): string {
+  const old = store.get(KEY_KEY);
+  if (old && /^[0-9a-f]{32}$/.test(old)) return old;
+  const k = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  store.set(KEY_KEY, k);
+  return k;
+}
+
+export const RANK_EVENT = "player-rank-status";
+let rank: { game: string; reason: string } | null = null;
+/** Alasan ronde terakhir tidak masuk papan; null = tidak ada masalah. */
+export const getRankStatus = () => rank;
+function setRankStatus(game: string, reason?: string): void {
+  rank = reason ? { game, reason } : null;
+  window.dispatchEvent(new Event(RANK_EVENT));
+}
+
 export function setName(n: string): void {
   store.set(NAME_KEY, n);
+  rank = null;
+  window.dispatchEvent(new Event(RANK_EVENT));
   window.dispatchEvent(new Event(NAME_EVENT));
 }
 
@@ -26,8 +50,12 @@ export function randomName(): string {
  * susunan papan, posisi apel, dst.) karena server membuat ulang ronde dari seed yang sama.
  * Gagal / offline / lebih dari `timeoutMs` -> token null dan seed acak lokal: game tetap jalan,
  * tapi ronde itu tidak dikirim ke papan peringkat.
+ *
+ * Ronde TERSEGEL (`sealed: true`, lib/runs/sealed.ts): server TIDAK mengirim seed (jawaban tetap
+ * rahasia). `seed` di sini hanya seed lokal acak yang tidak boleh dipakai selama `token` ada; klien
+ * memakai `view` untuk menggambar soal dan stepRun() untuk menilai tiap langkah.
  */
-export type RunTicket = { game: string; token: string | null; seed: number };
+export type RunTicket = { game: string; token: string | null; seed: number; sealed?: boolean; view?: unknown };
 
 export const localTicket = (game: string): RunTicket => ({
   game,
@@ -35,19 +63,61 @@ export const localTicket = (game: string): RunTicket => ({
   seed: Math.floor(Math.random() * 2 ** 32) >>> 0,
 });
 
-export async function getTicket(game: string, timeoutMs = 4000): Promise<RunTicket> {
+/** `opt` = pilihan ronde untuk game tersegel (mis. panjang kata / tingkat), dikirim sebagai ?o=. */
+export async function getTicket(game: string, timeoutMs = 4000, opt?: string): Promise<RunTicket> {
   try {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs);
-    const r = await fetch(`/api/run?game=${encodeURIComponent(game)}`, { cache: "no-store", signal: ac.signal });
+    const q = `game=${encodeURIComponent(game)}${opt ? `&o=${encodeURIComponent(opt)}` : ""}`;
+    const r = await fetch(`/api/run?${q}`, { cache: "no-store", signal: ac.signal });
     clearTimeout(timer);
     if (!r.ok) return localTicket(game);
-    const t = (await r.json()) as { token?: unknown; seed?: unknown };
-    if (typeof t.token !== "string" || typeof t.seed !== "number") return localTicket(game);
+    const t = (await r.json()) as { token?: unknown; seed?: unknown; sealed?: unknown; view?: unknown };
+    if (typeof t.token !== "string") return localTicket(game);
+    if (t.sealed === true) return { ...localTicket(game), token: t.token, sealed: true, view: t.view };
+    if (typeof t.seed !== "number") return localTicket(game);
     return { game, token: t.token, seed: t.seed >>> 0 };
   } catch {
     return localTicket(game);
   }
+}
+
+/** Balasan server untuk satu langkah ronde tersegel. */
+export type StepReply = { ok: true; feedback: unknown; done: boolean } | { ok: false; reason: string };
+
+/**
+ * Kirim satu langkah ronde tersegel ke server dan simpan token barunya di `t`. Hanya untuk tiket
+ * dengan `sealed` + `token`; tiket lokal dinilai klien sendiri. Jaringan putus dicoba ulang (aman:
+ * langkah yang sama tidak dihitung dua kali), "terlalu cepat" ditunggu sebentar lalu dicoba lagi.
+ */
+export async function stepRun(t: RunTicket, move: unknown): Promise<StepReply> {
+  if (!t.sealed || !t.token) return { ok: false, reason: "local" };
+  let last = "network";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const r = await fetch(`/api/run/step?game=${encodeURIComponent(t.game)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: t.token, move, name: getName(), key: playerKey() }),
+      });
+      const j = (await r.json().catch(() => ({}))) as { token?: unknown; feedback?: unknown; done?: unknown; reason?: string; waitMs?: number; unranked?: string };
+      if (r.ok && typeof j.token === "string") {
+        t.token = j.token;
+        if (j.unranked) setRankStatus(t.game, j.unranked);
+        return { ok: true, feedback: j.feedback, done: j.done === true };
+      }
+      last = j.reason ?? String(r.status);
+      if (last === "too-fast" && typeof j.waitMs === "number") {
+        await new Promise((res) => setTimeout(res, Math.min(5000, j.waitMs! + 50)));
+        continue;
+      }
+      if (r.status !== 503) return { ok: false, reason: last };
+    } catch {
+      last = "network";
+    }
+    await new Promise((res) => setTimeout(res, 400 * (attempt + 1)));
+  }
+  return { ok: false, reason: last };
 }
 
 /** Balasan server untuk satu ronde: skor HASIL HITUNGAN SERVER, atau alasan penolakan. */
@@ -60,7 +130,7 @@ export type RunReply = { ok: true; score: number; best?: number } | { ok: false;
 export async function submitRun(t: RunTicket, data: unknown): Promise<RunReply | null> {
   const name = getName();
   if (!name || !t.token) return null;
-  const body = JSON.stringify({ token: t.token, name, data });
+  const body = JSON.stringify({ token: t.token, name, key: playerKey(), data });
   try {
     const r = await fetch(`/api/run?game=${encodeURIComponent(t.game)}`, {
       method: "POST",
@@ -71,6 +141,7 @@ export async function submitRun(t: RunTicket, data: unknown): Promise<RunReply |
     });
     const reply = (await r.json().catch(() => ({}))) as { score?: number; best?: number; reason?: string };
     window.dispatchEvent(new Event(SCORE_EVENT));
+    setRankStatus(t.game, r.ok ? undefined : reply.reason);
     return r.ok ? { ok: true, score: reply.score ?? 0, best: reply.best } : { ok: false, reason: reply.reason ?? String(r.status) };
   } catch {
     return null;

@@ -2,30 +2,12 @@
 
 // Townle: tebak kota misteri dalam 6 tebakan. Tiap baris menunjukkan jarak,
 // arah, populasi (lebih besar/kecil), negara, dan benua.
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { fire } from "@/lib/confetti";
+import { useId, useMemo, useRef, useState } from "react";
 import type { City } from "@/lib/geo/cities";
 import { cityByName } from "@/lib/geo/cities";
-import { savedTicket } from "@/lib/geo/run";
-import { getTicket, localTicket, submitRun, type RunTicket } from "@/lib/player";
-import { store } from "@/lib/storage";
-import {
-  HINT_AFTER,
-  MAX_GUESSES,
-  cityRow,
-  countryNameOf,
-  findCity,
-  fmtKm,
-  hintOpen,
-  parseSaved,
-  searchCities,
-  townleAnswer,
-  type CityRow,
-} from "@/lib/townle";
+import { useGuessRun } from "@/lib/geo/useGuessRun";
+import { HINT_AFTER, MAX_GUESSES, TOWNLE, countryNameOf, findCity, fmtKm, isTownF, searchCities, type CityRow } from "@/lib/townle";
 
-const WINS_KEY = "townle-wins";
-const BEST_KEY = "townle-best";
-const GAME_KEY = "townle-game";
 const GREEN = "#22a55a";
 const GAME = "townle";
 
@@ -161,8 +143,7 @@ function Chip({ tone, children }: { tone: "ok" | "no" | "info"; children: React.
   );
 }
 
-function Row({ row }: { row: CityRow }) {
-  const hit = row.km === 0;
+function Row({ row, hit }: { row: CityRow; hit: boolean }) {
   return (
     <li
       className={`rounded-xl border px-2.5 py-2 ${hit ? "border-transparent text-white" : "border-[var(--line)] bg-[var(--card)] text-[var(--fg)]"}`}
@@ -199,84 +180,34 @@ function Row({ row }: { row: CityRow }) {
 }
 
 export default function Townle() {
-  const [code, setCode] = useState<string | null>(null);
-  const [guesses, setGuesses] = useState<string[]>([]);
-  const [wins, setWins] = useState(0);
-  const [best, setBest] = useState(0);
+  // Ronde tersegel: perbandingan kota dihitung server; kota misteri hanya dari umpan balik terakhir.
+  const run = useGuessRun(GAME, TOWNLE, isTownF);
+  const { ready, turns, over, won, wins, best, msg, setMsg, busy, dead } = run;
   const [hint, setHint] = useState(false);
-  const [msg, setMsg] = useState("");
-  // Tiket ronde: soal = townleAnswer(ticket.seed) supaya server bisa memeriksa tebakan.
-  const ticket = useRef<RunTicket>(localTicket(GAME));
-  const req = useRef(0);
-
-  const target = code ? cityByName.get(code) ?? null : null;
-  const won = !!code && guesses.includes(code);
-  const over = won || guesses.length >= MAX_GUESSES;
-  const exclude = useMemo(() => new Set(guesses), [guesses]);
-
-  const save = (name: string, list: string[]) => store.set(GAME_KEY, JSON.stringify({ name, guesses: list, ticket: ticket.current }));
-
-  // Soal baru menunggu tiket server sebentar (offline/timeout -> tiket lokal, ronde tidak dikirim).
-  const newGame = useCallback(async () => {
-    const id = ++req.current;
-    setCode(null);
-    setGuesses([]);
-    setHint(false);
-    setMsg("");
-    const t = await getTicket(GAME);
-    if (id !== req.current) return;
-    ticket.current = t;
-    const name = townleAnswer(t.seed);
-    setCode(name);
-    save(name, []);
-  }, []);
-
-  const start = useCallback(() => {
-    setWins(Number(store.get(WINS_KEY)) || 0);
-    setBest(Number(store.get(BEST_KEY)) || 0);
-    const raw = store.get(GAME_KEY);
-    const saved = parseSaved(raw);
-    if (saved) {
-      // Tiket hanya dipakai lagi kalau cocok dengan soalnya; kalau tidak, ronde ini tidak dikirim.
-      const t = savedTicket(raw, GAME);
-      ticket.current = t && townleAnswer(t.seed) === saved.name ? t : localTicket(GAME);
-      setCode(saved.name);
-      setGuesses(saved.guesses);
-    } else void newGame();
-  }, [newGame]);
-
-  // Soal dipilih setelah mount: Math.random saat render = hydration mismatch.
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    start();
-  }, [start]);
+  const target = run.answer ? cityByName.get(run.answer) ?? null : null;
+  const exclude = useMemo(() => new Set(turns.map((t) => t.g)), [turns]);
 
   const guess = (c: City) => {
-    if (!target || over) return;
-    if (guesses.includes(c.name)) return setMsg(`${c.name} sudah ditebak`);
-    const next = [...guesses, c.name];
-    setGuesses(next);
-    save(target.name, next);
-    if (c.name === target.name) {
-      const w = wins + 1;
-      const b = best ? Math.min(best, next.length) : next.length;
-      setWins(w);
-      setBest(b);
-      store.set(WINS_KEY, String(w));
-      store.set(BEST_KEY, String(b));
-      void submitRun(ticket.current, { guesses: next });
-      setMsg(`Benar! ${target.name} ketemu dalam ${next.length} tebakan.`);
-      void fire(false, () => {});
-    } else if (next.length >= MAX_GUESSES) {
-      setMsg("Kesempatan habis.");
-    } else {
-      setMsg("");
-    }
+    if (!ready || over || busy) return;
+    if (exclude.has(c.name)) return setMsg(`${c.name} sudah ditebak`);
+    void run.guess(c.name).then((fb) => {
+      if (!fb) return;
+      if (fb.won) setMsg(`Benar! ${c.name} ketemu dalam ${turns.length + 1} tebakan.`);
+      else if (fb.done) setMsg("Kesempatan habis.");
+    });
   };
 
-  const rows = target ? guesses.map((g) => cityRow(cityByName.get(g)!, target)) : [];
-  const canHint = target && !over && hintOpen(guesses, target.name);
-  const hintCountry = target ? countryNameOf(target) : "";
+  const rows = turns.map((t) => ({
+    hit: t.fb.won,
+    row: { ...t.fb.f, city: cityByName.get(t.g)!, countryName: countryNameOf(cityByName.get(t.g)!) } as CityRow,
+  }));
+  // Petunjuk (negara kota misteri) dikirim server setelah HINT_AFTER tebakan salah; dibuka lewat tombol.
+  const hintCountry = over ? undefined : [...turns].reverse().find((t) => t.fb.f.hint)?.fb.f.hint;
+
+  const again = () => {
+    setHint(false);
+    void run.newGame();
+  };
 
   return (
     <div className="flex w-[min(94vw,480px)] flex-col items-center gap-3">
@@ -297,28 +228,33 @@ export default function Townle() {
 
       {over && target ? (
         <div className="flex w-full flex-col items-center gap-1 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-3 text-center">
-          <div className="text-sm text-[var(--dim)]">{won ? `Ketemu dalam ${guesses.length} tebakan!` : "Kotanya adalah:"}</div>
+          <div className="text-sm text-[var(--dim)]">{won ? `Ketemu dalam ${turns.length} tebakan!` : "Kotanya adalah:"}</div>
           <div className="font-display text-xl text-[var(--fg)]">{target.name}</div>
           <div className="text-xs text-[var(--dim)]">
             {countryNameOf(target)} · {Math.round(target.population).toLocaleString("id-ID")} jiwa
           </div>
           <button
             type="button"
-            onClick={() => void newGame()}
+            onClick={again}
             className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
           >
             Main lagi
           </button>
         </div>
       ) : (
-        <CityInput onPick={guess} exclude={exclude} disabled={!target} onError={setMsg} />
+        <CityInput onPick={guess} exclude={exclude} disabled={!ready || busy || dead} onError={setMsg} />
       )}
 
       <p className="min-h-5 w-full text-sm text-[var(--dim)]" aria-live="polite">
-        {msg || (target && !over ? `Tebakan ${guesses.length + 1} dari ${MAX_GUESSES}` : !code ? "Menyiapkan soal…" : "")}
+        {msg || (busy ? "Menilai tebakan…" : ready && !over ? `Tebakan ${turns.length + 1} dari ${MAX_GUESSES}` : !ready ? "Menyiapkan soal…" : "")}
       </p>
+      {(dead || run.failed) && (
+        <button type="button" onClick={again} className="text-sm text-[var(--accent)] underline underline-offset-4">
+          Mulai ronde baru
+        </button>
+      )}
 
-      {canHint && (
+      {hintCountry && (
         <div className="w-full rounded-xl border border-dashed border-[var(--line)] px-3 py-2 text-sm text-[var(--fg)]">
           {hint ? (
             <span>
@@ -334,7 +270,7 @@ export default function Townle() {
 
       <ol className="flex w-full flex-col gap-1.5" aria-label="Tebakan">
         {rows.map((r) => (
-          <Row key={r.city.name} row={r} />
+          <Row key={r.row.city.name} row={r.row} hit={r.hit} />
         ))}
         {Array.from({ length: MAX_GUESSES - rows.length }, (_, i) => (
           <li key={`empty-${i}`} className="h-11 rounded-xl border border-dashed border-[var(--line)] opacity-50" aria-hidden />

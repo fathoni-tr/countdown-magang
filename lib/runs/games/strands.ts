@@ -1,19 +1,23 @@
-// Verifier papan peringkat untuk "strands" (mode add: 1 = menang, best = petunjuk dipakai).
+// Verifier papan peringkat untuk "strands" (mode add: 1 = menang, best = petunjuk dipakai). TERSEGEL.
 //
-// Klien mengirim { paths, hints, day? }: jalur sel tiap kata tema yang ditemukan (urut), jumlah
-// petunjuk, dan untuk mode Harian tanggal papannya. Papan dibuat ulang server: Bebas dari
-// randomPuzzle(rng(ticket.seed)), Harian dari dailyPuzzle(day). Tiap jalur harus sel bertetangga
-// tanpa sel ganda dan mengeja kata tema yang belum ditemukan; ronde sah = semua kata tema ketemu.
-// Harian: round = `d${day}` (papan hari itu dihitung sekali per pemain), tanggal harus "hari ini"
-// di salah satu zona waktu (UTC-12..UTC+14) menurut jam server.
-import { CELLS, dailyPuzzle, isAdjacent, randomPuzzle } from "../../strands";
-import { rng } from "../../rng";
+// Papan dibuat server: Bebas dari seed rahasia tiket, Harian (?o=YYYY-MM-DD) dari seed rahasia per
+// tanggal (HMAC runSecret) -- sama untuk semua pemain, tapi TIDAK bisa dihitung dari kode klien
+// (dailyPuzzle() publik hanya untuk main offline). Klien menerima view { grid, theme, total }; tiap
+// jalur / HINT ("?") dinilai server lewat /api/run/step (strandsStep): kata tema/spangram, kata kamus
+// (kemajuan petunjuk), bukan kata, atau sel petunjuk. verify() memutar ulang langkah DARI TOKEN:
+// sah = semua kata tema ketemu. Harian: round = `d${day}` (sekali per pemain), tanggal harus "hari
+// ini" di salah satu zona waktu (UTC-12..UTC+14) menurut jam server, saat tiket dibuat DAN dikirim.
+import { createHmac } from "node:crypto";
+import { HINT, randomPuzzle, strandsReplay, strandsStep, type Puzzle } from "../../strands";
+import { rng, type Seed } from "../../rng";
+import { WORDS } from "../../words";
+import { runSecret } from "../ticket";
 import type { Verifier } from "../types";
 
-/** Kata tema tercepat yang masuk akal (cari + seret 4-10 huruf), ms. */
+/** Jeda minimum antar-langkah (cari + seret 4-10 huruf), ms jam server. */
 export const MIN_MS_PER_WORD = 1500;
-/** Batas atas jumlah kata tema satu papan (spangram + 4-6 kata). */
-const MAX_WORDS = 7;
+/** Plafon langkah satu ronde (kata tema + kata lain + coba-coba + petunjuk); token tetap < 24 KB. */
+const MAX_MOVES = 150;
 
 const ymdUTC = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -25,37 +29,56 @@ export function liveDays(now: number): string[] {
   return [...new Set([a, mid, b])];
 }
 
+/** Seed papan Harian: rahasia server, sama untuk semua pemain pada tanggal itu. */
+export const daySeed = (day: string) => createHmac("sha256", runSecret).update(`strands-daily|${day}`).digest("hex").slice(0, 32);
+
+// Papan dibuat ulang tiap langkah: simpan beberapa terakhir (pembuatan papan = backtracking).
+const cache = new Map<string, Puzzle>();
+export function puzzleFor(seed: Seed, day: string): Puzzle {
+  const k = day ? `d${day}` : `s${seed}`;
+  let p = cache.get(k);
+  if (!p) {
+    p = randomPuzzle(rng(day ? daySeed(day) : seed));
+    if (cache.size >= 256) cache.delete(cache.keys().next().value!);
+    cache.set(k, p);
+  }
+  return p;
+}
+
+let dict: Record<number, Set<string>> | null = null;
+export const inDict = (w: string): boolean => {
+  if (w.length < 4 || w.length > 6) return false;
+  dict ??= { 4: new Set(WORDS[4]), 5: new Set(WORDS[5]), 6: new Set(WORDS[6]) };
+  return dict[w.length]!.has(w);
+};
+
 export const verifier: Verifier | null = {
   mode: "add",
   dailyCap: 40,
-  maxBytes: 2048,
+  sealed: {
+    // "" = Bebas, YYYY-MM-DD = Harian (harus tanggal yang sedang berlaku).
+    opt: (raw) => (raw === "" || liveDays(Date.now()).includes(raw) ? raw : null),
+    view(seed, opt) {
+      const p = puzzleFor(seed, opt);
+      return { grid: p.grid.join(""), theme: p.theme, total: p.words.length };
+    },
+    step(seed, opt, moves, move) {
+      const fb = strandsStep(puzzleFor(seed, opt), moves, move, inDict);
+      if (!fb) return null;
+      return { feedback: fb, ...(fb.k === "theme" && fb.done ? { done: true } : {}) };
+    },
+    maxMoves: MAX_MOVES,
+    minStepMs: MIN_MS_PER_WORD,
+  },
+  // data = { opt, moves } dari token tersegel, bukan dari klien.
   verify(data, ctx) {
-    if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
-    const d = data as { paths?: unknown; hints?: unknown; day?: unknown };
-    const { paths, hints, day } = d;
-    if (typeof hints !== "number" || !Number.isInteger(hints) || hints < 0 || hints > 99) return null;
-    if (day !== undefined && (typeof day !== "string" || !liveDays(ctx.now).includes(day))) return null;
-    if (!Array.isArray(paths) || paths.length < 1 || paths.length > MAX_WORDS) return null;
-    if (ctx.ageMs < paths.length * MIN_MS_PER_WORD) return null;
-    // Bentuk jalur diperiksa dulu (murah) sebelum membuat papan.
-    for (const p of paths as unknown[]) {
-      if (!Array.isArray(p) || p.length < 4 || p.length > CELLS) return null;
-      const seen = new Set<number>();
-      for (let i = 0; i < p.length; i++) {
-        const c: unknown = p[i];
-        if (typeof c !== "number" || !Number.isInteger(c) || c < 0 || c >= CELLS || seen.has(c)) return null;
-        if (i > 0 && !isAdjacent(p[i - 1] as number, c)) return null;
-        seen.add(c);
-      }
-    }
-    const puzzle = typeof day === "string" ? dailyPuzzle(day) : randomPuzzle(rng(ctx.seed));
-    if (paths.length !== puzzle.words.length) return null;
-    const found = new Set<string>();
-    for (const p of paths as number[][]) {
-      const word = p.map((i) => puzzle.grid[i]).join("");
-      if (found.has(word) || !puzzle.words.some((w) => w.word === word)) return null;
-      found.add(word);
-    }
-    return { score: 1, best: hints, ...(typeof day === "string" ? { round: `d${day}` } : {}) };
+    if (typeof data !== "object" || data === null) return null;
+    const { opt: day, moves } = data as { opt?: unknown; moves?: unknown };
+    if (typeof day !== "string" || !Array.isArray(moves) || moves.length > MAX_MOVES) return null;
+    if (day !== "" && !liveDays(ctx.now).includes(day)) return null;
+    const st = strandsReplay(puzzleFor(ctx.seed, day), moves, inDict);
+    if (!st?.done) return null;
+    const hints = moves.filter((m) => m === HINT).length;
+    return { score: 1, best: hints, ...(day ? { round: `d${day}` } : {}) };
   },
 };

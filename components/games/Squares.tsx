@@ -2,15 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { getTicket, stepRun, submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
+import { stepError } from "@/lib/stepError";
 import { store } from "@/lib/storage";
-import { MAX_LEN, MIN_LEN, SIZE, isAdjacent, makeBoard, type Board } from "@/lib/squares";
+import { CELLS, HINTS, MAX_LEN, MIN_LEN, SIZE, SQ_RULES, isAdjacent, makeBoard, squaresView, type Board, type SquaresView } from "@/lib/squares";
+import { findStep, HINT, type FindFeedback } from "@/lib/wordfind";
 
 const BEST_KEY = "squares-best";
-const HINTS = 3;
 
-// Putar grid 90Â°; ketetanggaan tetap sama sehingga daftar kata tetap valid.
+// Putar grid 90°; ketetanggaan tetap sama sehingga daftar kata tetap valid.
 const rotate = (g: string[], cw: boolean) =>
   g.map((_, k) => {
     const r = Math.floor(k / SIZE);
@@ -18,9 +19,21 @@ const rotate = (g: string[], cw: boolean) =>
     return cw ? g[(SIZE - 1 - c) * SIZE + r] : g[c * SIZE + (SIZE - 1 - r)];
   });
 
+/**
+ * Satu grid. Online (t.token + sealed): daftar kata hanya di server, tiap kata dinilai lewat stepRun.
+ * Offline (token null): grid dari seed lokal, dinilai di klien dengan aturan yang sama, tidak dikirim.
+ */
+type Run = { t: RunTicket; view: SquaresView; local: Board | null; moves: string[]; found: string[] };
+
+const isView = (v: unknown): v is SquaresView => {
+  const x = v as SquaresView;
+  return typeof v === "object" && v !== null && typeof x.grid === "string" && x.grid.length === CELLS && Array.isArray(x.lens) && x.lens.length === 3 && x.lens.every(Number.isInteger);
+};
+
 export default function Squares() {
-  // null sampai efek pertama: membuat grid memakai Math.random.
-  const [board, setBoard] = useState<Board | null>(null);
+  // null sampai tiket datang (grid dibuat server dari seed rahasia, offline dari seed lokal).
+  const [grid, setGrid] = useState<string[] | null>(null);
+  const [lens, setLens] = useState<number[]>([0, 0, 0]);
   const [found, setFound] = useState<string[]>([]);
   const [path, setPath] = useState<number[]>([]);
   const [msg, setMsg] = useState("");
@@ -37,37 +50,47 @@ export default function Squares() {
     setPath(p);
   }, []);
 
-  // Tiket grid ini + kata yang sudah dikirim; papan peringkat menyimpan jumlah kata tertinggi per grid.
-  const ticket = useRef<RunTicket | null>(null);
-  const foundRef = useRef<string[]>([]);
+  // Ronde grid ini + jumlah kata yang sudah dikirim; papan peringkat menyimpan jumlah kata tertinggi per grid.
+  const run = useRef<Run | null>(null);
   const sent = useRef(0);
   const gen = useRef(0);
+  // Langkah dikirim berurutan (server menunggu jeda minimum antar-kata); kata dalam antrean tidak dikirim dua kali.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const pending = useRef(new Set<string>());
 
-  // Kirim kata grid ini bila bertambah sejak kiriman terakhir (ganti grid, semua ketemu, tab ditinggal).
+  // Kirim grid ini bila katanya bertambah sejak kiriman terakhir (ganti grid, semua ketemu, tab ditinggal).
+  // Server menghitung kata dari langkah di dalam token (data klien diabaikan).
   const flush = useCallback(() => {
-    const t = ticket.current;
-    const words = foundRef.current;
-    if (!t || words.length <= sent.current) return;
-    sent.current = words.length;
-    void submitRun(t, { words });
+    const r = run.current;
+    if (!r?.t.token || r.found.length <= sent.current) return;
+    sent.current = r.found.length;
+    void submitRun(r.t, {});
   }, []);
 
   const start = useCallback(async () => {
     flush();
     const g = ++gen.current;
-    ticket.current = null;
-    foundRef.current = [];
+    run.current = null;
     sent.current = 0;
-    setBoard(null);
+    pending.current = new Set();
+    setGrid(null);
     setFound([]);
     setP([]);
     setMsg("");
     setHints(HINTS);
-    // Grid dibuat dari seed server supaya bisa diperiksa ulang (offline: seed lokal, tidak dikirim).
     const t = await getTicket("squares");
     if (g !== gen.current) return;
-    ticket.current = t;
-    setBoard(makeBoard(rng(t.seed)));
+    let r: Run;
+    if (t.sealed && t.token && isView(t.view)) r = { t, view: t.view, local: null, moves: [], found: [] };
+    else {
+      // Offline / server menolak: grid lokal, tidak masuk papan peringkat.
+      t.token = null;
+      const b = makeBoard(rng(t.seed));
+      r = { t, view: squaresView(b), local: b, moves: [], found: [] };
+    }
+    run.current = r;
+    setGrid([...r.view.grid]);
+    setLens(r.view.lens);
   }, [flush, setP]);
 
   useEffect(() => {
@@ -84,48 +107,83 @@ export default function Squares() {
     };
   }, [flush, start]);
 
-  const wordOf = (p: number[]) => (board ? p.map((i) => board.grid[i]).join("") : "");
+  /** Nilai satu langkah (antre): online lewat server, offline di klien. */
+  const play = useCallback((move: string, then: (fb: FindFeedback) => void, bad: string) => {
+    const r = run.current;
+    if (!r) return;
+    queue.current = queue.current.then(async () => {
+      if (run.current !== r) return;
+      let fb: FindFeedback | null;
+      if (r.t.token) {
+        const res = await stepRun(r.t, move);
+        if (run.current !== r) return; // grid sudah diganti
+        if (!res.ok) return setMsg(res.reason === "bad-move" ? bad : stepError(res.reason));
+        fb = res.feedback as FindFeedback;
+      } else fb = findStep(r.local!.words, r.moves, move, SQ_RULES, Math.floor(Math.random() * 2 ** 32));
+      if (!fb) return setMsg(bad);
+      r.moves.push(move);
+      then(fb);
+    });
+  }, []);
+
+  const wordOf = (p: number[]) => (grid ? p.map((i) => grid[i]).join("") : "");
 
   const submit = useCallback(
     (p: number[]) => {
-      if (!board) return;
+      const r = run.current;
+      if (!r) return;
       const w = wordOf(p);
       setP([]);
       if (w.length < 4) return setMsg(w.length ? "Minimal 4 huruf" : "");
-      if (found.includes(w)) return setMsg("Sudah ditemukan");
-      if (!board.words.includes(w)) return setMsg("Tidak ada di daftar kata");
-      const next = [...found, w];
-      setFound(next);
-      foundRef.current = next;
-      setMsg("Bagus!");
-      if (next.length > best) {
-        setBest(next.length);
-        store.set(BEST_KEY, String(next.length));
-      }
-      if (next.length === board.words.length) {
-        flush();
-        void fire(false, () => {});
-      }
+      if (r.found.includes(w) || pending.current.has(w)) return setMsg("Sudah ditemukan");
+      const q = pending.current;
+      q.add(w);
+      play(
+        w,
+        (fb) => {
+          if (fb.k !== "word") return;
+          r.found = [...r.found, fb.word];
+          setFound(r.found);
+          setMsg("Bagus!");
+          const n = r.found.length;
+          if (n > (Number(store.get(BEST_KEY)) || 0)) {
+            setBest(n);
+            store.set(BEST_KEY, String(n));
+          }
+          if (fb.done) {
+            flush();
+            void fire(false, () => {});
+          }
+        },
+        "Tidak ada di daftar kata",
+      );
+      // Selesai (diterima atau ditolak): kata boleh dicoba lagi bila ditolak.
+      queue.current = queue.current.then(() => void q.delete(w));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [board, best, flush, found, setP],
+    [grid, flush, play, setP],
   );
 
   const turn = (cw: boolean) => {
-    if (!board) return;
-    setBoard({ ...board, grid: rotate(board.grid, cw) });
+    if (!grid) return;
+    setGrid(rotate(grid, cw));
     setP([]);
   };
 
-  // Petunjuk: tampilkan 2 huruf awal + panjang satu kata yang belum ditemukan.
+  // Petunjuk dari server (online) / grid lokal: 2 huruf awal + panjang satu kata yang belum ditemukan.
   const hint = () => {
-    if (!board || !hints) return;
-    const left = board.words.filter((w) => !found.includes(w));
-    if (!left.length) return;
-    const w = left[Math.floor(Math.random() * left.length)];
-    setHints(hints - 1);
+    const r = run.current;
+    if (!r || !hints || r.found.length >= total) return;
     setP([]);
-    setMsg(`Petunjuk: ${w.slice(0, 2).toUpperCase()}${" _".repeat(w.length - 2)} (${w.length} huruf)`);
+    play(
+      HINT,
+      (fb) => {
+        if (fb.k !== "hint") return;
+        setHints((h) => Math.max(0, h - 1));
+        setMsg(`Petunjuk: ${fb.p.toUpperCase()}${" _".repeat(fb.n - 2)} (${fb.n} huruf)`);
+      },
+      "Petunjuk habis",
+    );
   };
 
   // Sel di bawah pointer; hanya bagian tengah sel agar geser diagonal tidak salah pilih.
@@ -190,13 +248,12 @@ export default function Squares() {
   };
 
   const cur = wordOf(path);
-  const words = board?.words ?? [];
-  const total = words.length;
+  // Jumlah kata per panjang dari view (daftar katanya hanya di server).
+  const lenOf = (n: number) => lens[n - MIN_LEN] ?? 0;
+  const total = lens.reduce((a, b) => a + b, 0);
   // Titik tengah sel untuk garis jalur (viewBox 0..4).
   const pts = path.map((i) => `${(i % SIZE) + 0.5},${Math.floor(i / SIZE) + 0.5}`).join(" ");
-  const lengths = Array.from({ length: MAX_LEN - MIN_LEN + 1 }, (_, k) => MIN_LEN + k).filter((n) =>
-    words.some((w) => w.length === n),
-  );
+  const lengths = Array.from({ length: MAX_LEN - MIN_LEN + 1 }, (_, k) => MIN_LEN + k).filter((n) => lenOf(n) > 0);
 
   return (
     <div className="flex w-[min(94vw,480px)] flex-col gap-6 md:w-[min(96vw,980px)] md:flex-row md:items-start">
@@ -226,7 +283,7 @@ export default function Squares() {
           style={{ touchAction: "none" }}
           className="relative mx-auto grid aspect-square w-full select-none grid-cols-4 gap-2"
         >
-          {board?.grid.map((l, i) => {
+          {grid?.map((l, i) => {
             const on = path.includes(i);
             return (
               <div
@@ -298,15 +355,15 @@ export default function Squares() {
             )
           ) : (
             lengths.map((n) => {
-              const all = words.filter((w) => w.length === n);
+              const all = lenOf(n);
               const got = found.filter((w) => w.length === n);
-              const rest = all.length - got.length;
+              const rest = all - got.length;
               return (
                 <div key={n} className="py-1.5">
                   <div className="text-xs">
                     <span className="font-bold uppercase tracking-wider text-[var(--dim)]">{n}-huruf</span>{" "}
                     <span className="tabular-nums text-[var(--dim)]">
-                      {got.length}/{all.length}
+                      {got.length}/{all}
                     </span>
                   </div>
                   {got.length > 0 && <WordList words={[...got].sort()} />}

@@ -1,11 +1,22 @@
 ﻿// Logika Combinations: 6 ubin huruf dari satu kata 6 huruf (diacak); susun
 // kata 4-6 huruf, tiap ubin dipakai paling banyak sekali.
+import { lengthCounts, type FindRules } from "./wordfind";
 import { ANSWERS, WORDS } from "./words";
 
 export const ROUND_SECONDS = 90;
 export const MIN_LEN = 4;
 /** Bonus kalau menemukan kata yang memakai keenam ubin. */
 export const FULL_BONUS = 5;
+export const HINTS = 3;
+
+/** 3 petunjuk (huruf awal + panjang); END = waktu habis, daftar kata dibuka. */
+export const CO_RULES: FindRules = { hints: HINTS, prefix: 1, end: true };
+
+/** Yang boleh dilihat pemain: ubin + jumlah kata per panjang 4/5/6 (bukan katanya). */
+export type CombView = { tiles: string; lens: [number, number, number] };
+export const combView = (r: Round): CombView => ({ tiles: r.tiles.join(""), lens: lengthCounts(r.words) });
+/** Skor maksimal dari jumlah kata per panjang (sama dengan maxScore daftar lengkap). */
+export const maxFromLens = (l: readonly number[]) => l[0] * scoreWord("abcd") + l[1] * scoreWord("abcde") + l[2] * scoreWord("abcdef");
 
 /** Poin per kata: 4 huruf = 1, 5 huruf = 2, 6 huruf = 4 (+FULL_BONUS karena memakai semua ubin). */
 export function scoreWord(w: string): number {

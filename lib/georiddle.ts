@@ -1,7 +1,11 @@
 // Logika Geo Riddle: grid 3x3. Tiap baris dan tiap kolom punya satu kriteria,
 // dan tiap sel harus diisi negara yang memenuhi kriteria baris + kolomnya.
 // Satu negara hanya boleh dipakai sekali dalam grid.
+// Ronde tersegel (GEORIDDLE): soal dari seed rahasia dikirim sebagai view, tiap isian dinilai server.
 import { COUNTRIES, byCode, type Country } from "./geo/countries";
+import { MIN_MS_PER_GUESS } from "./geo/run";
+import { rng, type Seed } from "./rng";
+import type { Verifier } from "./runs/types";
 
 export const PER_CELL_MIN = 2;
 /** Tebakan salah yang masih ditoleransi di samping 9 sel yang harus terisi. */
@@ -234,8 +238,6 @@ export function readMoves(raw: unknown): Move[] | null {
   return raw as Move[];
 }
 
-export type GeoSaved = Riddle & { filled: (string | null)[]; wrongs: number };
-
 const readRiddle = (raw: unknown): Riddle | null => {
   const s = raw as Partial<Riddle> | null;
   if (!s || !Array.isArray(s.rows) || !Array.isArray(s.cols) || s.rows.length !== 3 || s.cols.length !== 3) return null;
@@ -245,30 +247,69 @@ const readRiddle = (raw: unknown): Riddle | null => {
   return { rows: rows as Riddle["rows"], cols: cols as Riddle["cols"] };
 };
 
-/** Validasi state tersimpan; null bila rusak. */
-export function parseGeoSaved(raw: string | null): GeoSaved | null {
-  try {
-    const s = JSON.parse(raw ?? "") as Partial<GeoSaved> | null;
-    const riddle = readRiddle(s);
-    if (!riddle || !isRiddleValid(riddle)) return null;
-    if (!s || !Array.isArray(s.filled) || s.filled.length !== CELLS) return null;
-    if (!Number.isInteger(s.wrongs) || (s.wrongs as number) < 0 || (s.wrongs as number) > SPARE + 1) return null;
-    const filled = s.filled as (string | null)[];
-    const used = new Set<string>();
-    for (let i = 0; i < CELLS; i++) {
-      const code = filled[i];
-      if (code === null) continue;
-      if (typeof code !== "string" || !byCode.has(code) || used.has(code)) return null;
-      if (!validAnswer(riddle, Math.floor(i / 3), i % 3, code)) return null;
-      used.add(code);
-    }
-    return {
-      rows: riddle.rows,
-      cols: riddle.cols,
-      filled: [...filled],
-      wrongs: s.wrongs as number,
-    };
-  } catch {
-    return null;
-  }
-}
+/** Soal sah dari server / localStorage (view ronde tersegel). */
+export const isRiddle = (v: unknown): v is Riddle => {
+  const r = readRiddle(v);
+  return !!r && isRiddleValid(r);
+};
+
+/** Soal ronde dari seed (server; klien hanya untuk tiket lokal). */
+export const riddleFromSeed = (seed: Seed): Riddle => newGeoRiddle(rng(seed));
+
+/** Umpan balik satu isian. `solution` = contoh jawaban lengkap, hanya saat kalah. */
+export type RiddleF = { ok: boolean; rowOk: boolean; colOk: boolean; won: boolean; done: boolean; solution?: string[] };
+
+export const isMove = (m: unknown): m is Move =>
+  Array.isArray(m) && m.length === 2 && Number.isInteger(m[0]) && m[0] >= 0 && m[0] < CELLS && typeof m[1] === "string" && byCode.has(m[1]);
+
+export const isRiddleF = (f: unknown): f is RiddleF => {
+  const x = f as RiddleF | null;
+  return (
+    typeof x === "object" &&
+    x !== null &&
+    [x.ok, x.rowOk, x.colOk, x.won, x.done].every((b) => typeof b === "boolean") &&
+    (x.solution === undefined || (Array.isArray(x.solution) && x.solution.length === CELLS && x.solution.every((c) => typeof c === "string")))
+  );
+};
+
+/**
+ * Ronde Geo Riddle tersegel. Langkah = [sel, kode negara]; server memutar ulang semua langkah (playMoves)
+ * sehingga sel terisi / negara terpakai / langkah setelah selesai ditolak. Menang = 9 sel terisi -> skor 1,
+ * best = jumlah salah.
+ */
+export const GEORIDDLE: Verifier = {
+  mode: "add",
+  dailyCap: 60,
+  sealed: {
+    view: (seed) => riddleFromSeed(seed),
+    maxMoves: MAX_MOVES,
+    minStepMs: MIN_MS_PER_GUESS,
+    step(seed, _opt, moves, move) {
+      if (!isMove(move)) return null;
+      const r = riddleFromSeed(seed);
+      const before = playMoves(r, moves as Move[]);
+      const after = playMoves(r, [...(moves as Move[]), move]);
+      if (!before || !after) return null;
+      const [cell, code] = move;
+      const done = after.won || after.lost;
+      const f: RiddleF = {
+        ok: after.wrongs === before.wrongs,
+        rowOk: fitsCriterion(r.rows[Math.floor(cell / 3)], code),
+        colOk: fitsCriterion(r.cols[cell % 3], code),
+        won: after.won,
+        done,
+        ...(after.lost ? { solution: solveRiddle(r) ?? [] } : {}),
+      };
+      return { feedback: f, done };
+    },
+  },
+  // data = { opt, moves } dari token tersegel (langkah sudah dinilai server).
+  verify(data, ctx) {
+    if (typeof data !== "object" || data === null) return null;
+    const moves = readMoves((data as { moves?: unknown }).moves);
+    if (!moves) return null;
+    const r = playMoves(riddleFromSeed(ctx.seed), moves);
+    if (!r || (!r.won && !r.lost)) return null;
+    return r.won ? { score: 1, best: r.wrongs } : { score: 0 };
+  },
+};

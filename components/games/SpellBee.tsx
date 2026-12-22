@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { makeHive, type Hive } from "@/lib/spellbee";
-import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { BEE_RULES, beeView, makeHive, type BeeView, type Hive } from "@/lib/spellbee";
+import { getTicket, stepRun, submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
+import { stepError } from "@/lib/stepError";
 import { store } from "@/lib/storage";
+import { findStep, HINT, type FindFeedback } from "@/lib/wordfind";
 
 const BEST_KEY = "spellbee-best";
 
@@ -24,9 +26,20 @@ const RANKS: [string, number][] = [
 
 const need = (frac: number, total: number) => Math.ceil(frac * total);
 
+/**
+ * Satu sarang. Online (t.token + sealed): daftar kata hanya di server, tiap kata dinilai lewat stepRun.
+ * Offline (token null): sarang dari seed lokal, dinilai di klien dengan aturan yang sama, tidak dikirim.
+ */
+type Run = { t: RunTicket; view: BeeView; local: Hive | null; moves: string[]; found: string[] };
+
+const isView = (v: unknown): v is BeeView => {
+  const x = v as BeeView;
+  return typeof v === "object" && v !== null && typeof x.letters === "string" && x.letters.length === 6 && typeof x.center === "string" && Number.isInteger(x.total);
+};
+
 export default function SpellBee() {
-  // null sampai efek pertama: membuat sarang memakai Math.random.
-  const [hive, setHive] = useState<Hive | null>(null);
+  // null sampai tiket datang (sarang dibuat server dari seed rahasia, offline dari seed lokal).
+  const [view, setView] = useState<BeeView | null>(null);
   const [found, setFound] = useState<string[]>([]);
   const [cur, setCur] = useState("");
   const [msg, setMsg] = useState("");
@@ -34,43 +47,51 @@ export default function SpellBee() {
   const [open, setOpen] = useState(false);
   const [help, setHelp] = useState(false);
   const [outer, setOuter] = useState<string[]>([]);
-  // Tiket sarang ini + kata yang sudah dikirim; papan peringkat menyimpan jumlah kata tertinggi per sarang.
-  const ticket = useRef<RunTicket | null>(null);
-  const foundRef = useRef<string[]>([]);
+  // Ronde sarang ini + jumlah kata yang sudah dikirim; papan peringkat menyimpan jumlah kata tertinggi per sarang.
+  const run = useRef<Run | null>(null);
   const sent = useRef(0);
   const gen = useRef(0);
+  // Langkah dikirim berurutan (server menunggu jeda minimum antar-kata); kata dalam antrean tidak dikirim dua kali.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const pending = useRef(new Set<string>());
 
-  // Kirim kata sarang ini bila bertambah sejak kiriman terakhir (ganti sarang, semua ketemu, tab ditinggal).
+  // Kirim sarang ini bila katanya bertambah sejak kiriman terakhir (ganti sarang, semua ketemu, tab ditinggal).
+  // Server menghitung kata dari langkah di dalam token (data klien diabaikan).
   const flush = useCallback(() => {
-    const t = ticket.current;
-    const words = foundRef.current;
-    if (!t || words.length <= sent.current) return;
-    sent.current = words.length;
-    void submitRun(t, { words });
+    const r = run.current;
+    if (!r?.t.token || r.found.length <= sent.current) return;
+    sent.current = r.found.length;
+    void submitRun(r.t, {});
   }, []);
 
   const start = useCallback(async () => {
     flush();
     const g = ++gen.current;
-    ticket.current = null;
-    foundRef.current = [];
+    run.current = null;
     sent.current = 0;
-    setHive(null);
+    pending.current = new Set();
+    setView(null);
     setFound([]);
     setCur("");
     setMsg("");
     setOpen(false);
-    // Sarang dibuat dari seed server supaya bisa diperiksa ulang (offline: seed lokal, tidak dikirim).
     const t = await getTicket("spellbee");
     if (g !== gen.current) return;
-    const h = makeHive(rng(t.seed));
-    ticket.current = t;
-    setHive(h);
-    setOuter(h.letters.filter((l) => l !== h.center));
+    let r: Run;
+    if (t.sealed && t.token && isView(t.view)) r = { t, view: t.view, local: null, moves: [], found: [] };
+    else {
+      // Offline / server menolak: sarang lokal, tidak masuk papan peringkat.
+      t.token = null;
+      const h = makeHive(rng(t.seed));
+      r = { t, view: beeView(h), local: h, moves: [], found: [] };
+    }
+    run.current = r;
+    setView(r.view);
+    setOuter([...r.view.letters]);
   }, [flush]);
 
   useEffect(() => {
-    // Baca localStorage & acak sarang setelah mount agar tidak beda dengan render server.
+    // Baca localStorage & ambil sarang setelah mount agar tidak beda dengan render server.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBest(Number(store.get(BEST_KEY)) || 0);
     void start();
@@ -84,47 +105,77 @@ export default function SpellBee() {
     };
   }, [flush, start]);
 
+  /** Nilai satu langkah (antre): online lewat server, offline di klien. Hasil = umpan balik atau pesan galat. */
+  const play = useCallback((move: string, then: (fb: FindFeedback) => void, bad: string) => {
+    const r = run.current;
+    if (!r) return;
+    queue.current = queue.current.then(async () => {
+      if (run.current !== r) return;
+      let fb: FindFeedback | null;
+      if (r.t.token) {
+        const res = await stepRun(r.t, move);
+        if (run.current !== r) return; // sarang sudah diganti
+        if (!res.ok) return setMsg(res.reason === "bad-move" ? bad : stepError(res.reason));
+        fb = res.feedback as FindFeedback;
+      } else fb = findStep(r.local!.words, r.moves, move, BEE_RULES, Math.floor(Math.random() * 2 ** 32));
+      if (!fb) return setMsg(bad);
+      r.moves.push(move);
+      then(fb);
+    });
+  }, []);
+
   const submit = useCallback(() => {
-    if (!hive) return;
+    const r = run.current;
+    if (!r) return;
     const w = cur;
     setCur("");
     if (w.length < 4) return setMsg("Minimal 4 huruf");
-    if (!w.includes(hive.center)) return setMsg(`Harus memuat huruf ${hive.center.toUpperCase()}`);
-    if (found.includes(w)) return setMsg("Sudah ditemukan");
-    if (!hive.words.includes(w)) return setMsg("Tidak ada di daftar kata");
-    const next = [...found, w];
-    setFound(next);
-    foundRef.current = next;
-    setMsg("Bagus!");
-    if (next.length > best) {
-      setBest(next.length);
-      store.set(BEST_KEY, String(next.length));
-    }
-    if (next.length === hive.words.length) {
-      flush();
-      void fire(false, () => {});
-    }
-  }, [best, cur, flush, found, hive]);
+    if (!w.includes(r.view.center)) return setMsg(`Harus memuat huruf ${r.view.center.toUpperCase()}`);
+    if (r.found.includes(w) || pending.current.has(w)) return setMsg("Sudah ditemukan");
+    const p = pending.current;
+    p.add(w);
+    setMsg("");
+    play(
+      w,
+      (fb) => {
+        if (fb.k !== "word") return;
+        r.found = [...r.found, fb.word];
+        setFound(r.found);
+        setMsg("Bagus!");
+        const n = r.found.length;
+        if (n > (Number(store.get(BEST_KEY)) || 0)) {
+          setBest(n);
+          store.set(BEST_KEY, String(n));
+        }
+        if (fb.done) {
+          flush();
+          void fire(false, () => {});
+        }
+      },
+      "Tidak ada di daftar kata",
+    );
+    // Selesai (diterima atau ditolak): kata boleh dicoba lagi bila ditolak.
+    queue.current = queue.current.then(() => void p.delete(w));
+  }, [cur, flush, play]);
 
   const type = useCallback(
     (ch: string) => {
-      if (!hive || !hive.letters.includes(ch)) return;
+      if (!view || (ch !== view.center && !view.letters.includes(ch))) return;
       setMsg("");
       setCur((c) => (c.length < 12 ? c + ch : c));
     },
-    [hive],
+    [view],
   );
   const back = useCallback(() => setCur((c) => c.slice(0, -1)), []);
 
   const shuffle = () => setOuter((o) => [...o].sort(() => Math.random() - 0.5));
 
-  // Petunjuk: awalan 2 huruf + panjang dari kata yang belum ditemukan.
+  // Petunjuk dari server (online) / sarang lokal: awalan 2 huruf + panjang kata yang belum ditemukan.
   const hint = () => {
-    if (!hive) return;
-    const left = hive.words.filter((w) => !found.includes(w));
-    if (!left.length) return setMsg("Semua kata sudah ditemukan");
-    const w = left[Math.floor(Math.random() * left.length)];
-    setMsg(`Petunjuk: diawali "${w.slice(0, 2).toUpperCase()}", ${w.length} huruf`);
+    const r = run.current;
+    if (!r) return;
+    if (r.found.length >= r.view.total) return setMsg("Semua kata sudah ditemukan");
+    play(HINT, (fb) => fb.k === "hint" && setMsg(`Petunjuk: diawali "${fb.p.toUpperCase()}", ${fb.n} huruf`), "Tidak ada petunjuk lagi");
   };
 
   useEffect(() => {
@@ -146,7 +197,7 @@ export default function SpellBee() {
     return () => window.removeEventListener("keydown", onKey);
   }, [back, submit, type]);
 
-  const total = hive?.words.length ?? 0;
+  const total = view?.total ?? 0;
   const score = found.length;
   let rank = 0;
   for (let i = 0; i < RANKS.length; i++) if (total && score >= need(RANKS[i][1], total)) rank = i;
@@ -286,9 +337,9 @@ export default function SpellBee() {
 
       {/* Kata yang sedang diketik + kursor berkedip */}
       <div className="flex h-12 items-center justify-center font-display text-3xl uppercase tracking-widest" aria-live="polite">
-        {hive &&
+        {view &&
           [...cur].map((ch, i) => (
-            <span key={i} className={ch === hive.center ? "text-[var(--accent)]" : "text-[var(--fg)]"}>
+            <span key={i} className={ch === view.center ? "text-[var(--accent)]" : "text-[var(--fg)]"}>
               {ch}
             </span>
           ))}
@@ -296,7 +347,7 @@ export default function SpellBee() {
       </div>
       <p className="-mt-3 min-h-4 text-center text-xs text-[var(--dim)]">{msg || (cur ? "" : "Ketik atau tekan huruf")}</p>
 
-      {hive && (
+      {view && (
         // Heksagon ujung-atas: --hex = lebar sel, tinggi = lebar x 2/sqrt(3); --d = jarak pusat ke tetangga.
         <div
           className="relative mx-auto"
@@ -309,7 +360,7 @@ export default function SpellBee() {
             } as React.CSSProperties
           }
         >
-          <Hex letter={hive.center} center x={0} y={0} onPress={type} />
+          <Hex letter={view.center} center x={0} y={0} onPress={type} />
           {outer.map((l, i) => {
             const a = (Math.PI / 3) * i + Math.PI / 3;
             return <Hex key={l} letter={l} x={Math.cos(a)} y={Math.sin(a)} onPress={type} />;

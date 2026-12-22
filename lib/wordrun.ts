@@ -18,3 +18,9 @@ export function strings(raw: unknown, min: number, max: number, valid: (s: strin
 /** Menang di tebakan terakhir: UI berhenti saat jawaban tertebak, jadi jawaban tidak boleh muncul lebih awal. */
 export const wonAtEnd = (guesses: readonly string[], answer: string): boolean =>
   guesses.indexOf(answer) === guesses.length - 1;
+
+/** Data ronde tersegel dari token (app/api/run): { opt, moves }. null bila bentuknya lain. */
+export function sealedData(d: unknown): { opt: string; moves: unknown[] } | null {
+  if (!isObj(d) || typeof d.opt !== "string" || !Array.isArray(d.moves)) return null;
+  return { opt: d.opt, moves: d.moves };
+}

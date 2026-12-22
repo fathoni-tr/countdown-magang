@@ -1,6 +1,10 @@
 // Strands: papan huruf 6 kolom x 8 baris yang terbagi habis oleh kata-kata
 // bertema (jalur "ular", tetangga 8 arah, tanpa pakai ulang sel) plus satu
 // spangram yang membentang dari sisi ke sisi seberang.
+//
+// Ronde berperingkat TERSEGEL (lib/runs/games/strands.ts): papan dibuat server dari seed rahasia (Harian:
+// seed rahasia per tanggal), klien cuma dapat huruf papan + tema; tiap jalur & petunjuk dinilai server
+// (strandsStep). Generator di sini publik dan dipakai klien offline (tidak berperingkat).
 
 export const COLS = 6;
 export const ROWS = 8;
@@ -387,4 +391,77 @@ export function validatePuzzle(p: Puzzle): string[] {
   const themeWords = p.words.length - spans;
   if (themeWords < 4 || themeWords > 6) errs.push(`jumlah kata tema ${themeWords}`);
   return errs;
+}
+
+/** Kata non-tema per petunjuk. */
+export const HINT_EVERY = 3;
+/** Jalur terpanjang yang mungkin bermakna (spangram <= 10 huruf; kamus 4-6). */
+export const MAX_PATH = 10;
+/** Langkah petunjuk; langkah lain = jalur sel. */
+export const HINT = "?";
+
+export type StrandsFeedback =
+  /** Kata tema / spangram ketemu (`cells` = jalur resmi). `done` = semua kata ketemu. */
+  | { k: "theme"; word: string; cells: number[]; span: boolean; done: boolean }
+  /** Kata kamus, bukan tema (menambah kemajuan petunjuk). */
+  | { k: "extra"; word: string }
+  /** Bukan kata. */
+  | { k: "none" }
+  /** Petunjuk: sel satu kata tema yang belum ketemu. */
+  | { k: "hint"; cells: number[] };
+
+export type StrandsState = { found: string[]; extra: string[]; hinted: string[]; done: boolean };
+
+/** Jalur sah: 4..MAX_PATH sel di papan, bertetangga, tanpa sel ganda. */
+export function isPath(m: unknown): m is number[] {
+  if (!Array.isArray(m) || m.length < 4 || m.length > MAX_PATH) return false;
+  for (let i = 0; i < m.length; i++) {
+    const c: unknown = m[i];
+    if (typeof c !== "number" || !Number.isInteger(c) || c < 0 || c >= CELLS || m.indexOf(c) !== i) return false;
+    if (i > 0 && !isAdjacent(m[i - 1] as number, c)) return false;
+  }
+  return true;
+}
+
+/**
+ * Nilai satu langkah. null = tidak sah (bentuk jalur salah, kata sudah ketemu/dihitung, petunjuk
+ * belum ada, ronde selesai). `inDict` = kamus kata non-tema (disuntik supaya modul ini tidak ikut
+ * menarik kamus besar ke bundel lain).
+ */
+export function strandsStep(p: Puzzle, moves: readonly unknown[], move: unknown, inDict: (w: string) => boolean): StrandsFeedback | null {
+  const st = strandsReplay(p, moves, inDict);
+  return st && !st.done ? judgeMove(p, st, move, inDict) : null;
+}
+
+/** Putar ulang langkah; null kalau ada langkah tidak sah. */
+export function strandsReplay(p: Puzzle, moves: readonly unknown[], inDict: (w: string) => boolean): StrandsState | null {
+  const st: StrandsState = { found: [], extra: [], hinted: [], done: false };
+  for (const m of moves) {
+    if (st.done) return null;
+    const fb = judgeMove(p, st, m, inDict);
+    if (!fb) return null;
+    if (fb.k === "theme") {
+      st.found.push(fb.word);
+      st.done = fb.done;
+    } else if (fb.k === "extra") st.extra.push(fb.word);
+    // Sel terbagi habis: sel pertama menunjuk satu kata.
+    else if (fb.k === "hint") st.hinted.push(p.words.find((w) => w.cells[0] === fb.cells[0])!.word);
+  }
+  return st;
+}
+
+function judgeMove(p: Puzzle, st: StrandsState, move: unknown, inDict: (w: string) => boolean): StrandsFeedback | null {
+  if (move === HINT) {
+    if (Math.floor(st.extra.length / HINT_EVERY) <= st.hinted.length) return null;
+    // Kata tema (bukan spangram dulu) yang belum ketemu dan belum pernah disorot.
+    const left = p.words.filter((w) => !st.found.includes(w.word)).sort((a, b) => Number(a.spangram) - Number(b.spangram));
+    const w = left.find((x) => !st.hinted.includes(x.word)) ?? left[0];
+    return w ? { k: "hint", cells: w.cells } : null;
+  }
+  if (!isPath(move)) return null;
+  const word = move.map((i) => p.grid[i]).join("");
+  if (st.found.includes(word) || st.extra.includes(word)) return null;
+  const hit = p.words.find((w) => w.word === word);
+  if (hit) return { k: "theme", word, cells: hit.cells, span: hit.spangram, done: st.found.length + 1 === p.words.length };
+  return inDict(word) ? { k: "extra", word } : { k: "none" };
 }

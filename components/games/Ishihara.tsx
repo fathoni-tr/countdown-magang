@@ -10,14 +10,38 @@
 // Panel sengaja selalu gelap (tidak ikut tema): latar netral gelap membuat
 // warna pelat konsisten di mode terang maupun gelap.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { NONE, PLATE_SIZE, assess, makePlate, makeTest, type Plate, type PlateKind } from "@/lib/ishihara";
-import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import {
+  NONE,
+  PLATE_SIZE,
+  TEST_KINDS,
+  assess,
+  decodeDots,
+  makePlate,
+  makeTest,
+  type Plate,
+  type PlateDot,
+  type PlateKind,
+  type SealedFeedback,
+} from "@/lib/ishihara";
+import { getTicket, stepRun, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const TOTAL_KEY = "ishihara-total";
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
+const COUNT = TEST_KINDS.length;
 
 type Spec = { kind: PlateKind; digit: string; seed: number };
+/** Pelat yang sedang tampil: titik-titiknya + kunci animasi. */
+type Shown = { key: string; dots: PlateDot[] };
+
+/** Ronde tersegel: pelat datang dari server satu per satu, jawaban benar tidak pernah ada di klien. */
+const isSealed = (t: RunTicket | null): t is RunTicket & { token: string; sealed: true } => !!t?.sealed && !!t.token;
+
+function stepError(reason: string): string {
+  return reason === "network" || reason === "unavailable" || reason === "slow-down" || reason === "too-fast" || reason === "503"
+    ? "Koneksi ke server terputus, jawaban belum terkirim. Coba jawab lagi."
+    : "Tes ini ditolak server. Mulai ulang tes.";
+}
 
 /** Font judul ramping ala EnChroma; jatuh ke sans biasa kalau tidak ada. */
 const TITLE_FONT = {
@@ -26,12 +50,17 @@ const TITLE_FONT = {
 } as const;
 
 export default function Ishihara() {
+  // Lokal (offline): semua spesifikasi pelat dari seed lokal sejak awal. Tersegel: null sampai tes
+  // selesai, lalu diisi jenis + angka dari server untuk layar hasil.
   const [specs, setSpecs] = useState<Spec[] | null>(null);
+  const [sealed, setSealed] = useState(false);
+  const [sealedPlate, setSealedPlate] = useState<Shown | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const [answers, setAnswers] = useState<string[]>([]);
   const [total, setTotal] = useState(0);
   const [flash, setFlash] = useState<string | null>(null);
-  // Tiket tes: pelat dibuat dari seed-nya supaya server bisa menghitung ulang jawaban benar.
-  // `round` naik tiap tes baru supaya tiket yang terlambat untuk tes lama diabaikan.
+  // Tiket tes. `round` naik tiap tes baru supaya tiket / balasan yang terlambat untuk tes lama diabaikan.
   const ticket = useRef<RunTicket | null>(null);
   const round = useRef(0);
 
@@ -39,10 +68,21 @@ export default function Ishihara() {
     const my = ++round.current;
     ticket.current = null;
     setSpecs(null);
+    setSealed(false);
+    setSealedPlate(null);
+    setBusy(false);
+    setErr(null);
     setAnswers([]);
     void getTicket("ishihara").then((t) => {
       if (round.current !== my) return;
       ticket.current = t;
+      if (isSealed(t)) {
+        setSealed(true);
+        const dots = decodeDots((t.view as { p?: unknown } | undefined)?.p);
+        if (!dots.length) return setErr(stepError("bad-view"));
+        setSealedPlate({ key: `${my}-0`, dots });
+        return;
+      }
       setSpecs(makeTest(t.seed));
     });
   }, []);
@@ -57,8 +97,8 @@ export default function Ishihara() {
   const idx = answers.length;
   const done = !!specs && idx >= specs.length;
 
-  // Pelat yang sudah dikemas, per tes (Map baru tiap tes baru).
-  const cache = useMemo(() => (specs ? new Map<number, Plate>() : null), [specs]);
+  // Pelat lokal yang sudah dikemas, per tes (Map baru tiap tes baru).
+  const cache = useMemo(() => (specs && !sealed ? new Map<number, Plate>() : null), [specs, sealed]);
 
   const plateAt = useCallback(
     (i: number): Plate | null => {
@@ -74,35 +114,70 @@ export default function Ishihara() {
     [specs, cache],
   );
 
-  const plate = useMemo(() => (done ? null : plateAt(idx)), [done, idx, plateAt]);
+  const plate = useMemo((): Shown | null => {
+    if (done) return null;
+    if (sealed) return busy ? null : sealedPlate;
+    const p = plateAt(idx);
+    return p ? { key: `${p.seed}-${idx}`, dots: p.dots } : null;
+  }, [done, sealed, busy, sealedPlate, idx, plateAt]);
 
-  // Siapkan pelat berikutnya saat pemain masih melihat yang sekarang
-  // (pengemasan ±50 ms), supaya pindah pelat terasa instan.
+  // Lokal: siapkan pelat berikutnya saat pemain masih melihat yang sekarang (pengemasan ±50 ms).
   useEffect(() => {
-    if (!specs || done) return;
+    if (!cache || done) return;
     const t = setTimeout(() => plateAt(idx + 1), 120);
     return () => clearTimeout(t);
-  }, [specs, idx, done, plateAt]);
+  }, [cache, idx, done, plateAt]);
 
   const verdict = useMemo(() => (done && specs ? assess(specs, answers) : null), [done, specs, answers]);
 
+  /** Tes selesai: tambahkan jawaban benar ke total perangkat; papan peringkat menghitung sendiri di server. */
+  const finish = useCallback((sp: Spec[], all: string[], t: RunTicket | null) => {
+    const sum = (Number(store.get(TOTAL_KEY)) || 0) + assess(sp, all).correct;
+    store.set(TOTAL_KEY, String(sum));
+    setTotal(sum);
+    if (isSealed(t)) void submitRun(t, {});
+    ticket.current = null;
+  }, []);
+
   const answer = useCallback(
     (a: string) => {
-      if (!specs || answers.length >= specs.length) return;
-      setFlash(a);
+      if (busy || done || answers.length >= COUNT) return;
       const next = [...answers, a];
-      setAnswers(next);
-      if (next.length === specs.length) {
-        // Selesai: tambahkan jawaban benar ke total perangkat. Papan peringkat menghitung sendiri
-        // jawaban benar dari seed tiket.
-        const t = (Number(store.get(TOTAL_KEY)) || 0) + assess(specs, next).correct;
-        store.set(TOTAL_KEY, String(t));
-        setTotal(t);
-        if (ticket.current) void submitRun(ticket.current, { answers: next });
-        ticket.current = null;
+      const t = ticket.current;
+      if (sealed) {
+        if (!sealedPlate || !isSealed(t)) return;
+        const my = round.current;
+        setFlash(a);
+        setBusy(true);
+        setErr(null);
+        void stepRun(t, a).then((res) => {
+          if (round.current !== my) return;
+          setBusy(false);
+          if (!res.ok) return setErr(stepError(res.reason));
+          const fb = res.feedback as SealedFeedback | null;
+          if (res.done) {
+            const r = fb?.r;
+            if (!Array.isArray(r) || r.length !== COUNT || !r.every((x) => Array.isArray(x) && typeof x[1] === "string"))
+              return setErr(stepError("bad-reply"));
+            const sp = r.map(([kind, digit], i) => ({ kind, digit, seed: i }));
+            setAnswers(next);
+            setSpecs(sp);
+            finish(sp, next, t);
+            return;
+          }
+          const dots = decodeDots(fb?.p);
+          if (!dots.length) return setErr(stepError("bad-reply"));
+          setAnswers(next);
+          setSealedPlate({ key: `${my}-${next.length}`, dots });
+        });
+        return;
       }
+      if (!specs) return;
+      setFlash(a);
+      setAnswers(next);
+      if (next.length === specs.length) finish(specs, next, t);
     },
-    [specs, answers],
+    [busy, done, answers, sealed, sealedPlate, specs, finish],
   );
 
   useEffect(() => {
@@ -142,7 +217,7 @@ export default function Ishihara() {
     window.history.replaceState(null, "", url);
   };
 
-  const count = specs?.length ?? 12;
+  const count = COUNT;
 
   return (
     <section
@@ -175,7 +250,7 @@ export default function Ishihara() {
           <div className="mt-5 grid items-center gap-6 sm:grid-cols-[minmax(0,1fr)_200px] sm:gap-7">
             <div className="mx-auto w-full max-w-[300px]">
               {plate ? (
-                <PlateCanvas key={`${plate.seed}-${idx}`} plate={plate} />
+                <PlateCanvas key={plate.key} dots={plate.dots} />
               ) : (
                 <div className="aspect-square w-full rounded-full bg-white/5" aria-hidden />
               )}
@@ -187,16 +262,21 @@ export default function Ishihara() {
               aria-label="Jawaban"
             >
               {DIGITS.map((d) => (
-                <Pill key={d} onClick={() => answer(d)} active={flash === d} disabled={!plate} label={`Angka ${d}`}>
+                <Pill key={d} onClick={() => answer(d)} active={flash === d} disabled={!plate || busy} label={`Angka ${d}`}>
                   {d}
                 </Pill>
               ))}
-              <Pill wide onClick={() => answer(NONE)} active={flash === NONE} disabled={!plate} label="Tidak ada angka">
+              <Pill wide onClick={() => answer(NONE)} active={flash === NONE} disabled={!plate || busy} label="Tidak ada angka">
                 Tidak ada
               </Pill>
             </div>
           </div>
 
+          {err && (
+            <p role="alert" className="mt-4 text-center text-[12px] text-[#ff8a80]">
+              {err}
+            </p>
+          )}
           <footer className="mt-6 flex items-center gap-3 text-[11px] text-white/55">
             <span className="tabular-nums">
               Pelat <b className="font-semibold text-white">{Math.min(idx + 1, count)}</b> / {count}
@@ -245,7 +325,7 @@ export default function Ishihara() {
 }
 
 /** Pelat digambar di canvas sesuai devicePixelRatio supaya tepi titik tajam. */
-function PlateCanvas({ plate }: { plate: Plate }) {
+function PlateCanvas({ dots }: { dots: PlateDot[] }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -266,7 +346,7 @@ function PlateCanvas({ plate }: { plate: Plate }) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, px, px);
       ctx.setTransform(k, 0, 0, k, 0, 0);
-      for (const d of plate.dots) {
+      for (const d of dots) {
         ctx.fillStyle = d.color;
         ctx.beginPath();
         ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
@@ -277,7 +357,7 @@ function PlateCanvas({ plate }: { plate: Plate }) {
     const ro = new ResizeObserver(draw);
     ro.observe(cv);
     return () => ro.disconnect();
-  }, [plate]);
+  }, [dots]);
 
   return (
     <canvas

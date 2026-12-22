@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { byCode } from "../lib/geo/countries";
 import { haversineKm } from "../lib/geo/map";
 import {
+  GEOGUESSER,
+  MIN_MS_PER_ROUND,
+  isPin,
+  isRoundF,
+  placesFromSeed,
+  type RoundF,
   MAX_ROUND_POINTS,
   MAX_TOTAL,
   PLACES,
@@ -94,5 +100,34 @@ assert.equal(fmtCoord(0, 0), "0,0°U 0,0°T");
 assert.equal(fmtCoord(-6.2088, 106.8456), "6,2°S 106,8°T");
 assert.equal(fmtCoord(48.8584, -2.2945), "48,9°U 2,3°B");
 
+// ---------- ronde (server tersegel & klien offline memakai GEOGUESSER yang sama) ----------
+async function rounds() {
+  const sp = GEOGUESSER.sealed!;
+  assert.ok(sp.minStepMs === MIN_MS_PER_ROUND && MIN_MS_PER_ROUND >= 2000 && sp.maxMoves === ROUNDS);
+  assert.ok(GEOGUESSER.mode === "max" && GEOGUESSER.dailyCap === 50 && sp.view === undefined, "tanpa view: foto lewat proxy");
+  const seed = 555;
+  const places = placesFromSeed(seed);
+  const pins: [number, number][] = places.map((p, k) => [p.lat + k, p.lng]);
+  let total = 0;
+  for (let k = 0; k < ROUNDS; k++) {
+    const r = (await sp.step(seed, "", pins.slice(0, k), pins[k]))!;
+    const f = r.feedback as RoundF;
+    assert.ok(isRoundF(f));
+    assert.deepEqual([f.lat, f.lng, f.name, f.country], [places[k].lat, places[k].lng, places[k].name, places[k].country]);
+    assert.equal(f.points, scoreGuess(places[k], { lat: pins[k][0], lng: pins[k][1] }).points);
+    assert.equal(f.page, commonsPage(places[k].photo));
+    assert.equal(!!r.done, k === ROUNDS - 1);
+    total += f.points;
+  }
+  assert.equal(await sp.step(seed, "", pins, [0, 0]), null, "lebih dari 5 ronde ditolak");
+  for (const bad of [null, [1], [91, 0], [0, 181], ["1", 0], [NaN, 0], { lat: 0, lng: 0 }, [1, 2, 3]]) {
+    assert.equal(isPin(bad), false);
+    assert.equal(await sp.step(seed, "", [], bad), null);
+  }
+  const v = (data: unknown) => GEOGUESSER.verify(data, { seed, issuedAt: 0, now: 1, ageMs: 1 });
+  assert.deepEqual(await v({ opt: "", moves: pins }), { score: total });
+  assert.equal(await v({ opt: "", moves: pins.slice(0, 4) }), null, "belum selesai");
+}
+
 console.log(`tempat GeoGuesser: ${PLACES.length} (${PLACES.filter((p) => p.country === "ID").length} Indonesia)`);
-console.log("semua tes GeoGuesser lulus");
+void rounds().then(() => console.log("semua tes GeoGuesser lulus"));

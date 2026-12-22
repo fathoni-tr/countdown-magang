@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { getTicket, stepRun, submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
+import { stepError } from "@/lib/stepError";
 import { store } from "@/lib/storage";
-import { isHole, isSolved, makePuzzle, marks, MAX_SWAPS, swap, type Grid, type Mark } from "@/lib/waffle";
+import { isHole, LINES, makePuzzle, marks, MAX_SWAPS, N, swap, type Grid, type Mark, type WaffleFeedback } from "@/lib/waffle";
 
 const WINS_KEY = "waffle-wins";
 
@@ -18,32 +19,48 @@ const MARK_CLASS: Record<Mark, string> = {
   miss: "bg-[color-mix(in_oklab,var(--dim)_70%,var(--card))] text-[var(--card)]",
 };
 
-type Puzzle = { solution: Grid; grid: Grid };
+type Marks = (Mark | null)[];
+/** grid = huruf sekarang, m = warnanya, solution = kunci (lokal: dari seed; tersegel: hanya setelah kalah). */
+type Puzzle = { grid: Grid; m: Marks; solution: Grid | null };
+
+/** Ronde tersegel: solusi hanya di server, warna datang dari umpan balik tiap tukar. */
+const isSealed = (t: RunTicket | null): t is RunTicket & { token: string; sealed: true } => !!t?.sealed && !!t.token;
+const isMarks = (m: unknown): m is Marks => Array.isArray(m) && m.length === N * N;
+const isGrid = (g: unknown): g is Grid => Array.isArray(g) && g.length === N * N && g.every((c) => typeof c === "string");
+const allHit = (m: Marks) => m.every((x) => x === null || x === "hit");
 
 export default function Waffle() {
   // Puzzle dibuat setelah mount agar hasil acak tidak beda dengan server.
   const [pz, setPz] = useState<Puzzle | null>(null);
-  const [grid, setGrid] = useState<Grid>([]);
   const [left, setLeft] = useState(MAX_SWAPS);
   const [sel, setSel] = useState<number | null>(null);
+  // Ronde tersegel: tukar yang sedang dinilai server.
+  const [busy, setBusy] = useState<[number, number] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [wins, setWins] = useState(0);
   const [help, setHelp] = useState(false);
 
-  // Tiket soal ini + rekaman tukar [a, b]; dikirim saat menang supaya server bisa memutar ulang.
+  // Tiket soal ini. Tersegel: server menilai tiap tukar; offline (null): main lokal, tidak dikirim.
   const ticket = useRef<RunTicket | null>(null);
-  const swaps = useRef<[number, number][]>([]);
   const gen = useRef(0);
 
   const start = useCallback(async () => {
     const g = ++gen.current;
     setPz(null);
+    setBusy(null);
+    setErr(null);
     const t = await getTicket("waffle");
     if (g !== gen.current) return;
-    const p = makePuzzle(rng(t.seed));
-    ticket.current = t;
-    swaps.current = [];
-    setPz(p);
-    setGrid(p.grid);
+    const v = (isSealed(t) ? t.view : null) as { g?: unknown; m?: unknown } | null;
+    if (v && isGrid(v.g) && isMarks(v.m)) {
+      ticket.current = t;
+      setPz({ grid: v.g, m: v.m, solution: null });
+    } else {
+      // Offline: soal dari seed lokal, dinilai sendiri, tidak masuk papan peringkat.
+      const p = makePuzzle(rng(t.seed));
+      ticket.current = null;
+      setPz({ grid: p.grid, m: marks(p.grid, p.solution), solution: p.solution });
+    }
     setLeft(MAX_SWAPS);
     setSel(null);
   }, []);
@@ -55,32 +72,53 @@ export default function Waffle() {
     void start();
   }, [start]);
 
-  const won = !!pz && isSolved(grid, pz.solution);
+  const won = !!pz && allHit(pz.m);
   const lost = !!pz && !won && left <= 0;
   const done = won || lost;
 
+  const after = (next: Puzzle) => {
+    setPz(next);
+    setLeft((l) => l - 1);
+    if (!allHit(next.m)) return;
+    void fire(false, () => {});
+    const w = wins + 1;
+    setWins(w);
+    store.set(WINS_KEY, String(w));
+    // Server menilai dari tukar di dalam token tersegel; data klien diabaikan.
+    const t = ticket.current;
+    if (isSealed(t)) void submitRun(t, {});
+    ticket.current = null;
+  };
+
   const press = (i: number) => {
-    if (!pz || done || isHole(i)) return;
+    if (!pz || done || busy || isHole(i)) return;
     if (sel === null) return setSel(i);
     if (sel === i) return setSel(null);
-    const next = swap(grid, sel, i);
-    swaps.current.push([sel, i]);
-    setGrid(next);
+    const a = sel;
+    const grid = swap(pz.grid, a, i);
     setSel(null);
-    setLeft((l) => l - 1);
-    if (isSolved(next, pz.solution)) {
-      void fire(false, () => {});
-      const w = wins + 1;
-      setWins(w);
-      store.set(WINS_KEY, String(w));
-      if (ticket.current) void submitRun(ticket.current, { swaps: swaps.current });
-      ticket.current = null;
+    const t = ticket.current;
+    if (!isSealed(t)) {
+      after({ grid, m: marks(grid, pz.solution!), solution: pz.solution });
+      return;
     }
+    // Tersegel: warna sesudah tukar hanya dari server. Gagal = tukar tidak terjadi.
+    const g = gen.current;
+    setErr(null);
+    setBusy([a, i]);
+    void stepRun(t, [a, i]).then((res) => {
+      if (g !== gen.current) return;
+      setBusy(null);
+      const fb = res.ok ? (res.feedback as WaffleFeedback | null) : null;
+      if (!res.ok || !isMarks(fb?.m)) return setErr(stepError(res.ok ? "bad-reply" : res.reason));
+      after({ grid, m: fb.m, solution: isGrid(fb.s) ? fb.s : null });
+    });
   };
 
   if (!pz) return <div className="w-[min(94vw,480px)] py-10 text-center text-xs text-[var(--dim)]">Memuat…</div>;
 
-  const m = marks(grid, pz.solution);
+  const { grid, m } = pz;
+  const answer = lost && pz.solution ? LINES.map((l) => l.map((k) => pz.solution![k]).join("")).join(", ") : "";
 
   return (
     <div className="flex w-[min(94vw,480px)] flex-col gap-3">
@@ -126,7 +164,7 @@ export default function Waffle() {
               <button
                 key={i}
                 type="button"
-                disabled={done || m[i] === "hit"}
+                disabled={done || !!busy || m[i] === "hit"}
                 onClick={() => press(i)}
                 aria-pressed={sel === i}
                 aria-label={`Huruf ${ch.toUpperCase()}`}
@@ -135,7 +173,7 @@ export default function Waffle() {
                   RAISED +
                   " " +
                   (m[i] ? MARK_CLASS[m[i]!] : "") +
-                  (sel === i ? " -translate-y-1 scale-95 ring-4 ring-[var(--accent)]" : "")
+                  (sel === i || busy?.includes(i) ? " -translate-y-1 scale-95 ring-4 ring-[var(--accent)]" : "")
                 }
               >
                 {ch}
@@ -152,11 +190,15 @@ export default function Waffle() {
       <p className="min-h-5 text-center text-xs text-[var(--dim)]">
         {done ? (
           <>
-            {won ? `Beres! Sisa ${left} tukar. ` : "Kehabisan tukar. "}
+            {won ? `Beres! Sisa ${left} tukar. ` : answer ? `Kehabisan tukar. Jawaban: ${answer.toUpperCase()}. ` : "Kehabisan tukar. "}
             <button onClick={() => void start()} className="underline underline-offset-4 hover:text-[var(--fg)]">
               Main lagi
             </button>
           </>
+        ) : busy ? (
+          "Memeriksa…"
+        ) : err ? (
+          <span className="text-red-500">{err}</span>
         ) : sel === null ? (
           "Pilih dua huruf untuk ditukar."
         ) : (

@@ -1,27 +1,20 @@
 // Verifier papan peringkat untuk "multidle" (Dordle/Quordle/Octordle/Sedecordle).
 //
-// Klien: jawaban = pickAnswers(boards, rng(ticket.seed)); saat semua papan tertebak mengirim
-// { mode, guesses }. Server: buat ulang jawaban, periksa tebakan (kamus, tanpa ulangan, <= baris mode)
-// dan papan terakhir baru selesai di tebakan terakhir. Skor 1 per menang, best = tebakan ekstra.
-import { LEN, MODES, isWord, pickAnswers } from "../../multidle";
-import { rng } from "../../rng";
-import { MIN_MS_PER_GUESS, isObj, strings } from "../../wordrun";
+// Ronde TERSEGEL (lib/runs/sealed.ts): tiket dibuat dengan ?o=<indeks mode>, tiap tebakan (atau menyerah
+// "!") dinilai server lewat /api/run/step (SEALED di lib/multidle.ts): warna per papan, jawaban baru
+// dibuka saat semua papan tertebak / baris habis / menyerah. Di akhir, data = { opt, moves } dari token.
+// Skor 1 per menang, best = tebakan ekstra (jumlah tebakan - jumlah papan).
+import { SEALED, replay } from "../../multidle";
+import { sealedData } from "../../wordrun";
 import type { Verifier } from "../types";
 
-export const verifier: Verifier | null = {
+export const verifier: Verifier = {
   mode: "add",
   dailyCap: 60,
-  maxBytes: 2048,
+  sealed: SEALED,
   verify(data, ctx) {
-    if (!isObj(data) || typeof data.mode !== "number" || !Number.isInteger(data.mode)) return null;
-    const m = MODES[data.mode];
-    if (!m) return null;
-    const guesses = strings(data.guesses, m.boards, m.rows, (w) => w.length === LEN && isWord(w));
-    if (!guesses || new Set(guesses).size !== guesses.length) return null;
-    if (ctx.ageMs < guesses.length * MIN_MS_PER_GUESS) return null;
-    const answers = pickAnswers(m.boards, rng(ctx.seed));
-    // Tebakan unik: kalau tebakan terakhir sebuah jawaban, papan itu baru selesai di sana.
-    if (!answers.every((a) => guesses.includes(a)) || !answers.includes(guesses[guesses.length - 1])) return null;
-    return { score: 1, best: guesses.length - m.boards };
+    const d = sealedData(data);
+    const st = d && replay(ctx.seed, d.opt, d.moves);
+    return st?.won ? { score: 1, best: st.guesses.length - st.mode.boards } : null;
   },
 };

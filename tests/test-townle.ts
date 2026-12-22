@@ -10,13 +10,15 @@ import {
   countryNameOf,
   findCity,
   fmtKm,
-  hintOpen,
-  parseSaved,
+  isTownF,
   pickCity,
   popHint,
   searchCities,
   townleAnswer,
+  TOWNLE,
+  type TownF,
 } from "../lib/townle";
+import type { GuessFeedback } from "../lib/runs/guess";
 import { rng } from "../lib/rng";
 
 // ---------- bank kota ----------
@@ -117,31 +119,49 @@ assert.equal(fmtKm(0.4), "< 1 km");
 assert.equal(fmtKm(1234), "1.234 km");
 assert.equal(fmtKm(665), "665 km");
 
-// ---------- petunjuk ----------
-assert.equal(HINT_AFTER, 3);
-assert.equal(MAX_GUESSES, 6);
-assert.equal(hintOpen(["Bandung"], "Jakarta"), false);
-assert.equal(hintOpen(["Bandung", "Medan"], "Jakarta"), false);
-assert.equal(hintOpen(["Bandung", "Medan", "Bogor"], "Jakarta"), true);
-assert.equal(hintOpen(["Bandung", "Jakarta"], "Jakarta"), false, "tebakan benar tidak dihitung salah");
-
-// ---------- soal acak & state tersimpan ----------
+// ---------- soal acak ----------
 for (let i = 0; i < 50; i++) assert.notEqual(pickCity("Jakarta").name, "Jakarta");
 assert.ok(findCity(pickCity(null).name));
 assert.equal(pickCity(null, rng(5)).name, pickCity(null, rng(5)).name, "seed sama -> kota sama");
 assert.equal(townleAnswer(5), pickCity(null, rng(5)).name);
+assert.equal(HINT_AFTER, 3);
+assert.equal(MAX_GUESSES, 6);
 
-assert.deepEqual(parseSaved(JSON.stringify({ name: "Jakarta", guesses: ["Bandung"] })), { name: "Jakarta", guesses: ["Bandung"] });
-assert.equal(parseSaved(null), null);
-assert.equal(parseSaved("bukan json"), null);
-assert.equal(parseSaved(JSON.stringify({ name: "Atlantis", guesses: [] })), null, "kota tidak dikenal");
-assert.equal(parseSaved(JSON.stringify({ name: "Jakarta", guesses: ["Atlantis"] })), null, "tebakan tidak dikenal");
-assert.equal(parseSaved(JSON.stringify({ name: "Jakarta", guesses: ["Bandung", "Bandung"] })), null, "tebakan ganda");
-assert.equal(
-  parseSaved(JSON.stringify({ name: "Jakarta", guesses: ["Bandung", "Medan", "Bogor", "Depok", "Bekasi", "Malang", "Bali"] })),
-  null,
-  "terlalu banyak tebakan",
-);
-
-console.log(`bank kota: ${CITIES.length} (${indo.length} Indonesia), ${names.size} unik`);
-console.log("semua tes Townle lulus");
+// ---------- ronde (sama untuk server tersegel & klien offline) ----------
+async function rounds() {
+  const sp = TOWNLE.sealed!;
+  assert.ok(sp.minStepMs >= 1000 && sp.maxMoves === MAX_GUESSES && TOWNLE.dailyCap === 60);
+  const step = async (seed: number, moves: string[], m: unknown) =>
+    (await sp.step(seed, "", moves, m))?.feedback as GuessFeedback<TownF> | undefined;
+  const seed = 77;
+  const ans = townleAnswer(seed);
+  const wrong = CITIES.map((c) => c.name).filter((n) => n !== ans);
+  const moves: string[] = [];
+  for (let k = 0; k < 4; k++) {
+    const fb = (await step(seed, moves, wrong[k]))!;
+    assert.ok(isTownF(fb.f) && !fb.won && !fb.done && fb.answer === undefined, "jawaban tidak bocor sebelum selesai");
+    assert.ok(!JSON.stringify(fb).includes(ans), "nama kota misteri tidak ada di umpan balik");
+    const row = cityRow(at(wrong[k]), at(ans));
+    assert.equal(fb.f.pop, row.pop);
+    assert.equal(fb.f.sameCountry, row.sameCountry);
+    assert.ok(Math.abs(fb.f.km - row.km) <= 0.05);
+    // Petunjuk negara mulai tebakan salah ke-HINT_AFTER.
+    assert.equal(fb.f.hint, k + 1 >= HINT_AFTER ? countryNameOf(at(ans)) : undefined);
+    moves.push(wrong[k]);
+  }
+  assert.equal(await step(seed, moves, wrong[0]), undefined, "tebakan ulang ditolak");
+  assert.equal(await step(seed, moves, "Atlantis"), undefined, "kota asing ditolak");
+  const win = (await step(seed, moves, ans))!;
+  assert.deepEqual([win.won, win.done, win.answer, win.f.hint], [true, true, ans, undefined]);
+  // Kalah: 6 salah -> jawaban dibuka.
+  const lose = (await step(seed, wrong.slice(0, 5), wrong[5]))!;
+  assert.deepEqual([lose.won, lose.done, lose.answer], [false, true, ans]);
+  assert.equal(await step(seed, wrong.slice(0, 6), ans), undefined, "setelah kesempatan habis ditolak");
+  const v = (d: unknown) => TOWNLE.verify(d, { seed, issuedAt: 0, now: 1, ageMs: 1 });
+  assert.deepEqual(await v({ opt: "", moves: [...moves, ans] }), { score: 1, best: 5 });
+  assert.deepEqual(await v({ opt: "", moves: wrong.slice(0, 6) }), { score: 0 });
+  assert.equal(await v({ opt: "", moves: [ans, wrong[0]] }), null);
+  console.log(`bank kota: ${CITIES.length} (${indo.length} Indonesia), ${names.size} unik`);
+  console.log("semua tes Townle lulus");
+}
+void rounds();

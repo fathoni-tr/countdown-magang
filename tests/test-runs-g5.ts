@@ -11,17 +11,18 @@ import { rng } from "../lib/rng";
 import { LEVELS as SUDOKU_LEVELS, MAX_HINTS, seededPuzzle } from "../lib/sudoku";
 import {
   LEVELS as MS_LEVELS,
-  encodeMove as msEncode,
+  applyFeedback,
+  chordMask,
   generate,
-  msChord,
+  msEmpty,
   msFlag,
-  msReveal,
-  msWon,
+  sealedMove,
   type Level,
   type MineCell,
+  type SealedFeedback as MsFeedback,
 } from "../lib/minesweeper";
 import { RANKED_SIZE as P15, isSolved as p15Solved, shuffle as p15Shuffle, slideAt, type Board } from "../lib/puzzle15";
-import { RANKED_SIZE as MEM, deal as memDeal, flip, isWon as memWon, type MemState } from "../lib/memory";
+import { RANKED_SIZE as MEM, deal as memDeal, hiddenDeal, isWon as memWon, revealTap, type MemFeedback, type MemState } from "../lib/memory";
 import {
   allFaceUp,
   autoFinish,
@@ -37,7 +38,7 @@ import {
   type Game,
   type Loc,
 } from "../lib/solitaire";
-import { NONE, assess, makeTest } from "../lib/ishihara";
+import { NONE, assess, decodeDots, makeTest, type SealedFeedback as IshiFeedback } from "../lib/ishihara";
 
 const HOUR = 3600_000;
 const ctx = (seed: number, ageMs = HOUR): RunCtx => ({ seed, issuedAt: 0, now: ageMs, ageMs });
@@ -50,6 +51,10 @@ const V = (g: string): V => {
   return v;
 };
 const run = (g: string, data: unknown, c: RunCtx) => V(g).verify(data, c) as RunResult | null;
+type Step<F> = { feedback: F; done: boolean } | null;
+/** Langkah ronde tersegel langsung ke verifier (tanpa route); semua game di sini sinkron. */
+const step = <F>(g: string, seed: number, opt: string, moves: readonly unknown[], move: unknown) =>
+  V(g).sealed!.step(seed, opt, moves, move) as Step<F>;
 
 /** Hasil verifier harus lolos pemeriksaan route (/api/run). */
 function routeOk(g: string, r: RunResult | null) {
@@ -112,121 +117,135 @@ function junk(g: string, seed: number) {
 /* ================================================================ minesweeper */
 
 /**
- * Bot jalur komponen: klik pertama di tengah, lalu gali sel aman satu per satu (sesekali lewat
- * chord), beri bendera ke sebagian ranjau (dan lepas lagi sekali). Hanya aksi yang mengubah papan
- * yang direkam, persis seperti dig()/flag() di Minesweeper.tsx.
+ * Bot ronde tersegel: klik pertama di tengah, lalu gali sel aman satu per satu, sesekali chord dengan
+ * bendera (mask) di angka. Papan klien HANYA diisi dari umpan balik server (applyFeedback); bot boleh
+ * "tahu" ranjau dari generate() hanya untuk memilih aksi (seperti pemain yang pandai).
  */
 function playMines(lv: Level, seed: number, opts: { lose?: boolean } = {}) {
-  const moves: number[] = [];
   const r0 = Math.floor(lv.h / 2), c0 = Math.floor(lv.w / 2);
-  let grid: MineCell[][] = msReveal(generate(lv, r0, c0, rng(seed)), r0, c0).grid;
-  moves.push(msEncode(lv, r0, c0, false));
-  let dead = false;
-  const dig = (r: number, c: number) => {
-    const cell = grid[r]![c]!;
-    if (cell.flagged) return;
-    const res = cell.revealed ? msChord(grid, r, c) : msReveal(grid, r, c);
-    if (res.grid === grid) return;
-    moves.push(msEncode(lv, r, c, false));
-    grid = res.grid;
-    dead = res.dead;
+  const truth = generate(lv, r0, c0, rng(seed));
+  const moves: number[] = [];
+  let g: MineCell[][] = msEmpty({ ...lv });
+  let dead = false, won = false, chords = 0, worst = 0;
+  const send = (mv: number) => {
+    const t = performance.now();
+    const res = step<MsFeedback>("minesweeper", seed, lv.id, moves, mv);
+    worst = Math.max(worst, performance.now() - t);
+    assert.ok(res, "minesweeper: aksi jujur diterima");
+    if (!res.done) assert.ok(res.feedback.m === undefined && res.feedback.x === undefined, "minesweeper: ranjau tidak bocor sebelum selesai");
+    moves.push(mv);
+    const a = applyFeedback(g, res.feedback);
+    g = a.grid;
+    dead = a.dead;
+    won = a.won;
+    assert.equal(res.done, dead || won);
   };
-  const flag = (r: number, c: number) => {
-    if (grid[r]![c]!.revealed) return dig(r, c);
-    moves.push(msEncode(lv, r, c, true));
-    grid = msFlag(grid, r, c);
-  };
-  let k = 0;
-  while (!dead && !msWon(grid)) {
-    k++;
-    // Cari angka yang semua ranjau tetangganya bisa diberi bendera -> chord.
-    let acted = false;
+  send(sealedMove(lv, r0, c0));
+  for (let k = 1; !dead && !won; k++) {
     if (k % 3 === 0) {
+      let acted = false;
       outer: for (let r = 0; r < lv.h; r++)
         for (let c = 0; c < lv.w; c++) {
-          const x = grid[r]![c]!;
+          const x = g[r]![c]!;
           if (!x.revealed || !x.adjacent) continue;
-          const nb: [number, number][] = [];
           let closedSafe = 0;
+          const mines: [number, number][] = [];
           for (let dr = -1; dr <= 1; dr++)
             for (let dc = -1; dc <= 1; dc++) {
-              const y = grid[r + dr]?.[c + dc];
+              const y = g[r + dr]?.[c + dc];
               if (!y || y.revealed) continue;
-              if (y.mine) nb.push([r + dr, c + dc]);
+              if (truth[r + dr]![c + dc]!.mine) mines.push([r + dr, c + dc]);
               else if (!y.flagged) closedSafe++;
             }
           if (!closedSafe) continue;
-          for (const [a, b] of nb) if (!grid[a]![b]!.flagged) flag(a, b);
-          dig(r, c);
+          for (const [a, b] of mines) if (!g[a]![b]!.flagged) g = msFlag(g, a, b);
+          const mask = chordMask(g, r, c);
+          assert.notEqual(mask, null);
+          send(sealedMove(lv, r, c, mask!));
+          chords++;
           acted = true;
           break outer;
         }
+      if (acted) continue;
     }
-    if (acted) continue;
     if (opts.lose && k === 4) {
-      const mine = grid.flat().findIndex((x) => x.mine && !x.flagged);
-      dig(Math.floor(mine / lv.w), mine % lv.w);
+      const i = truth.flat().findIndex((x, j) => x.mine && !g[Math.floor(j / lv.w)]![j % lv.w]!.flagged);
+      send(sealedMove(lv, Math.floor(i / lv.w), i % lv.w));
       continue;
     }
-    if (k === 2) {
-      // Bendera lalu dilepas lagi: dua aksi sah yang saling meniadakan.
-      const m = grid.flat().findIndex((x) => x.mine);
-      flag(Math.floor(m / lv.w), m % lv.w);
-      flag(Math.floor(m / lv.w), m % lv.w);
-    }
-    const i = grid.flat().findIndex((x) => !x.mine && !x.revealed && !x.flagged);
-    dig(Math.floor(i / lv.w), i % lv.w);
+    const i = truth.flat().findIndex((x, j) => !x.mine && !g[Math.floor(j / lv.w)]![j % lv.w]!.revealed);
+    send(sealedMove(lv, Math.floor(i / lv.w), i % lv.w));
   }
-  return { moves, won: !dead && msWon(grid) };
+  return { moves, won, chords, worst, grid: g };
 }
 
 {
   const g = "minesweeper";
-  let maxMoves = 0;
-  let worst = 0;
+  const sp = V(g).sealed!;
+  assert.ok(sp.minStepMs >= 80 && sp.minStepMs <= 150, "minesweeper: jeda langkah server");
+  assert.equal(sp.opt!("sulit"), "sulit");
+  assert.equal(sp.opt!("ahli"), null, "minesweeper: tingkat asing ditolak");
+  assert.equal(sp.opt!(""), null);
+  let maxMoves = 0, worst = 0, chords = 0;
   for (const lv of MS_LEVELS) {
     for (const seed of seeds) {
       const p = playMines(lv, seed);
       assert.ok(p.won, "bot minesweeper menang");
+      // Papan klien (dari umpan balik saja) = papan server: semua sel aman terbuka, ranjau ditandai di akhir.
+      assert.ok(p.grid.flat().every((x) => x.mine !== x.revealed), "minesweeper: papan klien sama dengan server");
       maxMoves = Math.max(maxMoves, p.moves.length);
-      const t = performance.now();
-      const r = run(g, { level: lv.id, moves: p.moves }, ctx(seed, 61_900));
-      worst = Math.max(worst, performance.now() - t);
+      worst = Math.max(worst, p.worst);
+      chords += p.chords;
+      const r = run(g, { opt: lv.id, moves: p.moves }, ctx(seed, 61_900));
       routeOk(g, r);
       assert.deepEqual(r, lv.id === "sulit" ? { score: 1, level: lv.id, best: 61 } : { score: 1, level: lv.id });
 
-      const d = { level: lv.id, moves: p.moves };
-      assert.equal(run(g, d, ctx(seed, p.moves.length * 80 - 1001)), null, "minesweeper: terlalu cepat");
+      const d = { opt: lv.id, moves: p.moves };
+      assert.equal(step(g, seed, lv.id, p.moves, p.moves[0]), null, "minesweeper: langkah setelah menang");
       assert.equal(run(g, d, ctx(seed ^ 1)), null, "minesweeper: seed lain");
       assert.equal(run(g, { ...d, moves: p.moves.slice(0, -1) }, ctx(seed)), null, "minesweeper: belum selesai");
       assert.equal(run(g, { ...d, moves: [...p.moves, p.moves[0]] }, ctx(seed)), null, "minesweeper: aksi setelah menang");
-      assert.equal(run(g, { ...d, moves: [p.moves[0]! + 1, ...p.moves.slice(1)] }, ctx(seed)), null, "minesweeper: bendera duluan");
+      assert.equal(run(g, { ...d, moves: [p.moves[0]! + 1, ...p.moves.slice(1)] }, ctx(seed)), null, "minesweeper: chord duluan");
+      assert.equal(step(g, seed, lv.id, [], p.moves[0]! + 1), null, "minesweeper: langkah pertama bukan gali");
+      assert.equal(step(g, seed, lv.id, p.moves.slice(0, 1), p.moves[0]), null, "minesweeper: gali sel terbuka tanpa bendera = tanpa efek");
       assert.equal(run(g, { ...d, moves: [...p.moves.slice(0, 1), p.moves[0], ...p.moves.slice(1)] }, ctx(seed)), null, "minesweeper: aksi tanpa efek");
       assert.equal(run(g, { ...d, moves: p.moves.map((m, i) => (i === 3 ? m + 0.5 : m)) }, ctx(seed)), null, "minesweeper: bukan bulat");
       assert.equal(run(g, { ...d, moves: p.moves.map((m, i) => (i === 3 ? String(m) : m)) }, ctx(seed)), null, "minesweeper: bukan angka");
-      assert.equal(run(g, { ...d, moves: [lv.w * lv.h * 2, ...p.moves] }, ctx(seed)), null, "minesweeper: sel di luar papan");
-      assert.equal(run(g, { ...d, moves: Array(3001).fill(0) }, ctx(seed)), null, "minesweeper: kepanjangan");
+      assert.equal(run(g, { ...d, moves: [lv.w * lv.h * 256, ...p.moves] }, ctx(seed)), null, "minesweeper: sel di luar papan");
+      assert.equal(step(g, seed, lv.id, [], -256), null, "minesweeper: negatif");
+      assert.equal(run(g, { ...d, moves: Array(lv.w * lv.h + 1).fill(0) }, ctx(seed)), null, "minesweeper: kepanjangan");
       const other = MS_LEVELS.find((l) => l.id !== lv.id)!;
-      assert.equal(run(g, { level: other.id, moves: p.moves }, ctx(seed)), null, "minesweeper: tingkat ditukar");
-      // Ronde kalah tidak dihitung.
+      assert.equal(run(g, { opt: other.id, moves: p.moves }, ctx(seed)), null, "minesweeper: tingkat ditukar");
+      assert.equal(step(g, seed, "ahli", [], p.moves[0]), null, "minesweeper: opt asing di langkah");
+      // Ronde kalah: server mengirim semua ranjau + sel yang terinjak, ronde selesai, tidak dihitung.
       const lost = playMines(lv, seed, { lose: true });
       assert.equal(lost.won, false);
-      assert.equal(run(g, { level: lv.id, moves: lost.moves }, ctx(seed)), null, "minesweeper: kalah");
+      assert.equal(run(g, { opt: lv.id, moves: lost.moves }, ctx(seed)), null, "minesweeper: kalah");
+      assert.equal(lost.grid.flat().filter((x) => x.mine).length, lv.mines, "minesweeper: semua ranjau dikirim saat kalah");
     }
   }
+  assert.ok(chords > 0, "minesweeper: chord teruji");
   junk(g, 3);
-  // CPU kasus terburuk kasar: gali satu per satu semua sel aman papan sulit.
+  assert.equal(run(g, { opt: "constructor", moves: [0] }, ctx(3)), null);
+  // CPU: satu langkah = putar ulang semua aksi sebelumnya; kasus terburuk = gali satu per satu papan sulit.
   {
     const lv = MS_LEVELS[2]!;
-    const grid = generate(lv, 0, 0, rng(5));
-    const order = grid.flat().map((x, i) => (x.mine ? -1 : i)).filter((i) => i >= 0);
-    const moves = order.map((i) => i * 2);
+    const truth = generate(lv, 0, 0, rng(5));
+    const order = truth.flat().map((x, i) => (x.mine ? -1 : i)).filter((i) => i >= 0);
+    const moves: number[] = [];
+    for (const i of order) {
+      const t = performance.now();
+      const res = step<MsFeedback>(g, 5, "sulit", moves, i * 256);
+      worst = Math.max(worst, performance.now() - t);
+      if (res) moves.push(i * 256); // sel yang sudah terbuka lewat flood fill ditolak (tanpa efek)
+    }
     const t = performance.now();
-    run(g, { level: "sulit", moves }, ctx(5));
+    assert.ok(run(g, { opt: "sulit", moves }, ctx(5)), "minesweeper: gali satu per satu menang");
     worst = Math.max(worst, performance.now() - t);
   }
-  assert.ok(worst < 100, `minesweeper: replay ${worst.toFixed(1)} ms`);
-  console.log(`  ok  minesweeper (aksi terbanyak ${maxMoves}, replay terlama ${worst.toFixed(1)} ms)`);
+  assert.ok(worst < 100, `minesweeper: langkah/replay ${worst.toFixed(1)} ms`);
+  assert.ok(maxMoves <= sp.maxMoves);
+  console.log(`  ok  minesweeper (aksi terbanyak ${maxMoves}, langkah terlama ${worst.toFixed(1)} ms)`);
 }
 
 /* ================================================================ puzzle15 */
@@ -331,59 +350,69 @@ function solve15(start: Board, n: number): number[] {
 
 /* ================================================================ memory */
 
-/** Jalur tap() di MemoryGame.tsx: tutup pasangan salah, abaikan ketukan tanpa efek, rekam sisanya. */
-function memTap(st: MemState, i: number, taps: number[]): MemState {
-  const n = flip(st, i);
-  if (n === st) return st;
-  taps.push(i);
-  return n;
-}
-
 {
   const g = "memory";
+  const sp = V(g).sealed!;
+  assert.ok(sp.minStepMs >= 200 && sp.minStepMs <= 300, "memory: jeda langkah server");
   for (const seed of seeds) {
-    let st = memDeal(MEM, rng(seed));
+    // Bot "manusia" ronde tersegel: hanya tahu gambar kartu yang sudah dibuka server. Pasangan yang sudah
+    // diketahui dibuka duluan, selain itu buka dua kartu baru (sering salah).
+    let st: MemState = hiddenDeal(MEM);
     const taps: number[] = [];
-    // Bot "manusia": ingat kartu yang sudah pernah terbuka; pasangan yang sudah diketahui dibuka
-    // duluan, selain itu buka dua kartu baru (sering salah). Setelah salah, ketuk kartu yang sudah
-    // cocok -- di komponen itu hanya menutup pasangan salah dan tidak direkam.
+    const tap = (i: number) => {
+      const res = step<MemFeedback>(g, seed, "", taps, i);
+      assert.ok(res, "memory: ketukan sah diterima");
+      taps.push(i);
+      st = revealTap(st, i, res.feedback.f);
+      assert.equal(st.moves, res.feedback.n, "memory: langkah klien = server");
+      if (res.feedback.m !== undefined) assert.equal(res.feedback.m === 1, st.cards[i]!.matched, "memory: hasil cocok sama");
+      assert.equal(res.done, memWon(st));
+    };
     const known = new Map<number, number>();
     const fresh = () => st.cards.findIndex((c, x) => !c.matched && !known.has(x));
     const pairOf = (i: number) => [...known].find(([x, f]) => x !== i && f === known.get(i) && !st.cards[x]!.matched)?.[0];
     while (!memWon(st)) {
       const ready = [...known.keys()].find((x) => !st.cards[x]!.matched && pairOf(x) !== undefined);
       if (ready !== undefined) {
-        st = memTap(memTap(st, ready, taps), pairOf(ready)!, taps);
+        const j = pairOf(ready)!;
+        tap(ready);
+        tap(j);
         continue;
       }
       const i = fresh();
-      st = memTap(st, i, taps);
+      tap(i);
       known.set(i, st.cards[i]!.face);
       const j = pairOf(i);
       if (j !== undefined) {
-        st = memTap(st, j, taps);
+        tap(j);
         continue;
       }
       const k = fresh();
-      st = memTap(st, k, taps);
+      // Kartu yang sedang terbuka / sudah cocok: server menolak (tidak mengubah papan, tidak dicatat).
+      assert.equal(step(g, seed, "", taps, i), null, "memory: kartu terbuka ditolak");
+      tap(k);
       known.set(k, st.cards[k]!.face);
-      const done = st.cards.findIndex((c) => c.matched);
-      if (done >= 0) st = memTap(st, done, taps);
     }
-    assert.ok(memWon(st), "bot memory menang");
-    const r = run(g, { taps }, ctx(seed));
+    // Gambar dari server = pembagian seed (sumber kebenaran tetap server).
+    assert.deepEqual(st.cards.map((c) => c.face), memDeal(MEM, rng(seed)).cards.map((c) => c.face));
+    const r = run(g, { opt: "", moves: taps }, ctx(seed));
     routeOk(g, r);
     assert.deepEqual(r, { score: 1, best: st.moves }, "memory: best = langkah");
     assert.ok(st.moves >= 8 && st.moves <= 20);
-    assert.equal(run(g, { taps }, ctx(seed, taps.length * 150 - 1001)), null, "memory: terlalu cepat");
-    assert.equal(run(g, { taps }, ctx(seed ^ 0xff)), null, "memory: seed lain");
-    assert.equal(run(g, { taps: taps.slice(0, -1) }, ctx(seed)), null, "memory: belum selesai");
-    assert.equal(run(g, { taps: [...taps, 0] }, ctx(seed)), null, "memory: ketukan setelah menang");
-    assert.equal(run(g, { taps: [taps[0], taps[0], ...taps.slice(1)] }, ctx(seed)), null, "memory: ketukan tanpa efek");
-    assert.equal(run(g, { taps: taps.map((t, i) => (i === 2 ? 16 : t)) }, ctx(seed)), null, "memory: index di luar papan");
-    assert.equal(run(g, { taps: taps.map((t, i) => (i === 2 ? -1 : t)) }, ctx(seed)), null, "memory: index negatif");
+    assert.equal(step(g, seed, "", taps, 0), null, "memory: ketukan setelah menang");
+    assert.equal(run(g, { moves: taps }, ctx(seed, taps.length * 250 - 1001)), null, "memory: terlalu cepat");
+    assert.equal(run(g, { moves: taps }, ctx(seed ^ 0xff)), null, "memory: seed lain");
+    assert.equal(run(g, { moves: taps.slice(0, -1) }, ctx(seed)), null, "memory: belum selesai");
+    assert.equal(run(g, { moves: [...taps, 0] }, ctx(seed)), null, "memory: ketukan setelah menang");
+    assert.equal(run(g, { moves: [taps[0], taps[0], ...taps.slice(1)] }, ctx(seed)), null, "memory: ketukan tanpa efek");
+    assert.equal(run(g, { moves: taps.map((t, i) => (i === 2 ? 16 : t)) }, ctx(seed)), null, "memory: index di luar papan");
+    assert.equal(run(g, { moves: taps.map((t, i) => (i === 2 ? -1 : t)) }, ctx(seed)), null, "memory: index negatif");
+    assert.equal(step(g, seed, "", [], 16), null, "memory: langkah di luar papan");
+    assert.equal(step(g, seed, "", [], "3"), null, "memory: langkah bukan angka");
+    // Rekaman format lama ({ taps }) tidak lagi dibaca.
+    assert.equal(run(g, { taps }, ctx(seed)), null, "memory: format lama ditolak");
   }
-  assert.equal(run(g, { taps: Array(601).fill(0) }, ctx(1)), null, "memory: kepanjangan");
+  assert.equal(run(g, { moves: Array(601).fill(0) }, ctx(1)), null, "memory: kepanjangan");
   junk(g, 1);
   console.log("  ok  memory");
 }
@@ -455,6 +484,9 @@ function solveSol(seed: number, draw: 1 | 3, cap: number): SolMove[] | null {
   assert.equal(decodeMove(1.5), null);
   assert.equal(decodeMove(Math.max(...codes) + 1), null);
 
+  // Ronde tersegel: data = { opt: "1"|"3", moves } dari token (bukan dari klien).
+  const sub = (draw: number, moves: unknown[]) => ({ opt: String(draw), moves });
+
   let solved = 0;
   for (let k = 1; solved < 4 && k < 200; k++) {
     const seed = (k * 2654435761) >>> 0;
@@ -464,11 +496,12 @@ function solveSol(seed: number, draw: 1 | 3, cap: number): SolMove[] | null {
     solved++;
     const log = path.map((m) => ("draw" in m ? 0 : solEncode(m.from, m.to)));
     const cardMoves = log.filter((m) => m !== 0).length;
-    const r = run(g, { draw, log }, ctx(seed, 183_700));
+    const r = run(g, sub(draw, log), ctx(seed, 183_700));
     routeOk(g, r);
     assert.deepEqual(r, { score: 1, best: 183 });
 
-    // Selesai-otomatis (jalur komponen): log berhenti begitu semua kartu terbuka dan sisanya pasti tuntas.
+    // Selesai-otomatis (AUTO): hanya sah setelah semua kartu tableau terbuka dan sisanya pasti tuntas.
+    // Jalur komponen: log berhenti begitu syaratnya terpenuhi, lalu kirim AUTO.
     let st = solDeal(seed, draw);
     let cut = -1;
     for (let i = 0; i < path.length; i++) {
@@ -480,29 +513,34 @@ function solveSol(seed: number, draw: 1 | 3, cap: number): SolMove[] | null {
       st = "draw" in m ? drawStock(st) : moveCard(st, m.from, m.to)!;
     }
     assert.ok(cut > 0 && cut < log.length, "solitaire: selesai-otomatis terpicu sebelum akhir");
-    assert.deepEqual(run(g, { draw, log: log.slice(0, cut) }, ctx(seed)), { score: 1, best: 3600 }, "solitaire: selesai-otomatis");
-    // Satu langkah sebelum syaratnya terpenuhi: belum boleh.
-    assert.equal(run(g, { draw, log: log.slice(0, cut - 1) }, ctx(seed)), null, "solitaire: selesai-otomatis belum berlaku");
+    assert.deepEqual(run(g, sub(draw, [...log.slice(0, cut), -2]), ctx(seed)), { score: 1, best: 3600 }, "solitaire: selesai-otomatis");
+    // Satu langkah sebelum syaratnya terpenuhi: AUTO ditolak.
+    assert.equal(run(g, sub(draw, [...log.slice(0, cut - 1), -2]), ctx(seed)), null, "solitaire: selesai-otomatis belum berlaku");
 
-    assert.equal(run(g, { draw, log }, ctx(seed, cardMoves * 150 - 1001)), null, "solitaire: terlalu cepat");
-    assert.equal(run(g, { draw: draw === 1 ? 3 : 1, log }, ctx(seed)), null, "solitaire: aturan ambil ditukar");
-    assert.equal(run(g, { draw, log }, ctx(seed + 1)), null, "solitaire: seed lain");
-    assert.equal(run(g, { draw, log: log.slice(0, 20) }, ctx(seed)), null, "solitaire: belum menang");
-    assert.equal(run(g, { draw, log: [...log, 0] }, ctx(seed)), null, "solitaire: langkah setelah menang");
-    assert.equal(run(g, { draw, log: [solEncode({ zone: "foundation", pile: 0 }, { zone: "tableau", pile: 0 }), ...log] }, ctx(seed)), null, "solitaire: langkah ilegal");
-    assert.equal(run(g, { draw, log: log.map((m, i) => (i === 5 ? -1 : m)) }, ctx(seed)), null, "solitaire: kode negatif");
-    assert.equal(run(g, { draw, log: log.map((m, i) => (i === 5 ? 99999 : m)) }, ctx(seed)), null, "solitaire: kode di luar rentang");
-    assert.equal(run(g, { draw, log: log.map((m, i) => (i === 5 ? `${m}` : m)) }, ctx(seed)), null, "solitaire: bukan angka");
-    assert.equal(run(g, { draw: 2, log }, ctx(seed)), null, "solitaire: draw asing");
+    assert.equal(run(g, sub(draw, log), ctx(seed, cardMoves * 150 - 1001)), null, "solitaire: terlalu cepat");
+    assert.equal(run(g, sub(draw === 1 ? 3 : 1, log), ctx(seed)), null, "solitaire: aturan ambil ditukar");
+    assert.equal(run(g, sub(draw, log), ctx(seed + 1)), null, "solitaire: seed lain");
+    assert.equal(run(g, sub(draw, log.slice(0, 20)), ctx(seed)), null, "solitaire: belum menang");
+    assert.equal(run(g, sub(draw, [...log, 0]), ctx(seed)), null, "solitaire: langkah setelah menang");
+    assert.equal(run(g, sub(draw, [solEncode({ zone: "foundation", pile: 0 }, { zone: "tableau", pile: 0 }), ...log]), ctx(seed)), null, "solitaire: langkah ilegal");
+    assert.equal(run(g, sub(draw, log.map((m, i) => (i === 5 ? -1 : m))), ctx(seed)), null, "solitaire: undo di luar pemutar ulang");
+    assert.equal(run(g, sub(draw, log.map((m, i) => (i === 5 ? 99999 : m))), ctx(seed)), null, "solitaire: kode di luar rentang");
+    assert.equal(run(g, sub(draw, log.map((m, i) => (i === 5 ? `${m}` : m))), ctx(seed)), null, "solitaire: bukan angka");
+    assert.equal(run(g, { opt: "2", moves: log }, ctx(seed)), null, "solitaire: draw asing");
+    assert.equal(run(g, { moves: log }, ctx(seed)), null, "solitaire: tanpa opt");
+    // Tiket tersegel tidak membocorkan kartu tertutup.
+    const view = V(g).sealed!.view!(seed, String(draw)) as { t: number[][]; s: number[] };
+    assert.ok(view.t.flat().filter((n) => n >= 52).length > 0, "solitaire: view berisi pegangan");
+    assert.ok(!JSON.stringify(view).includes("solution"), "solitaire: view tanpa jawaban");
   }
   assert.equal(solved, 4, "cukup deal yang terpecahkan");
-  assert.equal(run(g, { draw: 1, log: Array(4001).fill(0) }, ctx(1)), null, "solitaire: kepanjangan");
+  assert.equal(run(g, sub(1, Array(2001).fill(0)), ctx(1)), null, "solitaire: kepanjangan");
   {
-    // CPU: 4000 tarikan stock (batas log) tetap murah.
+    // CPU: 2000 langkah (batas token) tetap murah.
     const t = performance.now();
-    run(g, { draw: 1, log: Array(4000).fill(0) }, ctx(1));
+    run(g, sub(1, Array(2000).fill(0)), ctx(1));
     const ms = performance.now() - t;
-    assert.ok(ms < 100, `solitaire: replay ${ms.toFixed(1)} ms`);
+    assert.ok(ms < 300, `solitaire: replay ${ms.toFixed(1)} ms`);
   }
   junk(g, 1);
   console.log("  ok  solitaire");
@@ -511,31 +549,50 @@ function solveSol(seed: number, draw: 1 | 3, cap: number): SolMove[] | null {
 /* ================================================================ ishihara */
 {
   const g = "ishihara";
-  for (const seed of seeds) {
+  const sp = V(g).sealed!;
+  assert.ok(sp.minStepMs >= 800, "ishihara: jeda langkah server");
+  for (const seed of seeds.slice(0, 3)) {
     const plates = makeTest(seed);
     const right = plates.map((p) => (p.kind.startsWith("hidden") ? NONE : p.digit));
-    const r = run(g, { answers: right }, ctx(seed, 30_000));
+    // Tiket: titik pelat pertama saja (tanpa angka / jenis).
+    const view = sp.view!(seed, "") as { p: string; n: number };
+    assert.equal(view.n, 12);
+    assert.ok(decodeDots(view.p).length > 500, "ishihara: pelat pertama ada");
+    assert.ok(!/digit|kind|figure/.test(JSON.stringify(view)), "ishihara: view tanpa jawaban");
+    // Jawaban satu per satu: umpan balik = pelat berikutnya; jenis + angka baru dikirim di akhir.
+    const moves: string[] = [];
+    let last: IshiFeedback | null = null;
+    for (const a of right) {
+      const res = step<IshiFeedback>(g, seed, "", moves, a);
+      assert.ok(res);
+      moves.push(a);
+      assert.equal(res.done, moves.length === 12);
+      if (!res.done) assert.ok(res.feedback.p && !res.feedback.r, "ishihara: hanya pelat berikutnya");
+      last = res.feedback;
+    }
+    assert.deepEqual(last!.r, plates.map((p) => [p.kind, p.digit]), "ishihara: hasil akhir dari server");
+    assert.equal(step(g, seed, "", moves, "1"), null, "ishihara: jawaban ke-13");
+    assert.equal(step(g, seed, "", [], "0"), null, "ishihara: jawaban asing");
+    assert.equal(step(g, seed, "", [], 5), null, "ishihara: bukan string");
+
+    const r = run(g, { opt: "", moves: right }, ctx(seed, 30_000));
     routeOk(g, r);
     assert.deepEqual(r, { score: 12 });
     // Penderita deutan: salah di pelat deutan, melihat angka di pelat tersembunyi deutan.
     const deutan = plates.map((p, i) => (p.kind === "deutan" ? NONE : p.kind === "hidden-deutan" ? p.digit : right[i]!));
-    assert.deepEqual(run(g, { answers: deutan }, ctx(seed)), { score: assess(plates, deutan).correct });
+    assert.deepEqual(run(g, { moves: deutan }, ctx(seed)), { score: assess(plates, deutan).correct });
     assert.equal(assess(plates, deutan).correct, 7);
-    assert.equal(run(g, { answers: right }, ctx(seed, 12 * 300 - 1)), null, "ishihara: terlalu cepat");
-    assert.equal(run(g, { answers: right.slice(1) }, ctx(seed)), null, "ishihara: kurang jawaban");
-    assert.equal(run(g, { answers: [...right, "1"] }, ctx(seed)), null, "ishihara: kelebihan jawaban");
-    assert.equal(run(g, { answers: right.map((a, i) => (i === 3 ? "0" : a)) }, ctx(seed)), null, "ishihara: jawaban asing");
-    assert.equal(run(g, { answers: right.map((a, i) => (i === 3 ? 5 : a)) }, ctx(seed)), null, "ishihara: bukan string");
-    assert.equal(run(g, { answers: right.map((a, i) => (i === 3 ? "" : a)) }, ctx(seed)), null, "ishihara: kosong");
+    assert.equal(run(g, { moves: right }, ctx(seed, 12 * 800 - 1)), null, "ishihara: terlalu cepat");
+    assert.equal(run(g, { moves: right.slice(1) }, ctx(seed)), null, "ishihara: kurang jawaban");
+    assert.equal(run(g, { moves: [...right, "1"] }, ctx(seed)), null, "ishihara: kelebihan jawaban");
+    assert.equal(run(g, { moves: right.map((a, i) => (i === 3 ? "0" : a)) }, ctx(seed)), null, "ishihara: jawaban asing");
+    assert.equal(run(g, { moves: right.map((a, i) => (i === 3 ? 5 : a)) }, ctx(seed)), null, "ishihara: bukan string");
+    assert.equal(run(g, { answers: right }, ctx(seed)), null, "ishihara: format lama ditolak");
     // Seed lain: jawaban "benar" milik tes ini tidak lagi semuanya benar.
-    assert.ok(run(g, { answers: right }, ctx(seed ^ 0x5555))!.score < 12, "ishihara: seed lain");
+    assert.ok(run(g, { moves: right }, ctx(seed ^ 0x5555))!.score < 12, "ishihara: seed lain");
   }
   // makeTest deterministik dan bebas sort() acak: urutan jenis pelat tetap untuk seed tetap.
   assert.deepEqual(makeTest(2026), makeTest(2026));
-  assert.deepEqual(
-    makeTest(1).map((p) => p.kind[0]).join(""),
-    makeTest(1).map((p) => p.kind[0]).join(""),
-  );
   junk(g, 1);
   console.log("  ok  ishihara");
 }

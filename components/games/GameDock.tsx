@@ -9,7 +9,7 @@ import { isGameId, type GameId } from "@/lib/game-list";
 import { store } from "@/lib/storage";
 import BluePuzzle from "./BluePuzzle";
 import Game2048 from "./Game2048";
-import { Leaderboard, UsernamePrompt } from "./Leaderboard";
+import { Leaderboard, RankNotice, UsernamePrompt } from "./Leaderboard";
 
 // ponytail: Furdle membawa lib/words.ts (95 KB kamus) dan Block Blast/Minesweeper
 // jarang dipakai. Muat hanya saat pemain benar-benar membukannya, bukan tiap
@@ -224,6 +224,7 @@ function Dock() {
             <Comp key={id} />
             {isGame(id) && (
               <>
+                <RankNotice game={id} onRename={() => setRename(true)} />
                 <button
                   type="button"
                   onClick={() => setBoard((b) => (b === id ? null : id))}

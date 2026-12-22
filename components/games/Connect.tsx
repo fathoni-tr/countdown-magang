@@ -1,13 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { COLORS, MAX_MISTAKES, PUZZLES, allWords, judge, pickPuzzle, shuffle, type Color, type Puzzle } from "@/lib/connect";
-import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { COLORS, HINT, MAX_MISTAKES, PRACTICE, allWords, connectStep, encodeUsed, shuffle, type Color, type ConnectFeedback, type Group } from "@/lib/connect";
+import { getTicket, stepRun, submitRun, type RunTicket } from "@/lib/player";
+import { rng } from "@/lib/rng";
+import { stepError } from "@/lib/stepError";
 import { store } from "@/lib/storage";
 
-const USED_KEY = "connect-used";
+/** Nomor soal bank server yang sudah dimainkan (dikirim sebagai ?o= supaya server memilih soal baru). */
+const USED_KEY = "connect-seen";
 const WINS_KEY = "connect-wins";
+/** Ronde berjalan (lanjut setelah muat ulang): token tersegel/seed lokal, view, riwayat langkah. */
+const RUN_KEY = "connect-run";
 
 const BAR: Record<Color, string> = {
   kuning: "bg-amber-300 text-[#11161c]",
@@ -23,117 +28,222 @@ const PILL =
   "inline-flex h-11 items-center justify-center gap-1.5 rounded-full px-4 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] sm:px-5";
 const PILL_OUTLINE = PILL + " border border-[var(--fg)] text-[var(--fg)] hover:bg-[color-mix(in_oklab,var(--fg)_8%,transparent)] disabled:border-[var(--line)] disabled:text-[var(--dim)] disabled:hover:bg-transparent";
 
+type Move = string[] | typeof HINT;
+type View = { no: number; total: number; words: string[] };
+type Hist = { m: Move; fb: ConnectFeedback }[];
+/** token null = offline: soal latihan dari seed lokal, dinilai di klien, tidak masuk papan. */
+type Saved = { token: string | null; seed: number; view: View; hist: Hist };
+type Run = { t: RunTicket; view: View; hist: Hist };
+
 function readUsed(): number[] {
   try {
     const v = JSON.parse(store.get(USED_KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((n) => Number.isInteger(n)) : [];
+    return Array.isArray(v) ? v.filter((n) => Number.isInteger(n) && n >= 0 && n < 64) : [];
   } catch {
     return [];
   }
 }
 
+const isView = (v: unknown): v is View => {
+  const x = v as View;
+  return typeof v === "object" && v !== null && Number.isInteger(x.no) && Number.isInteger(x.total) && Array.isArray(x.words) && x.words.length === 16 && x.words.every((w) => typeof w === "string");
+};
+
+const isDone = (h: Hist) => h.some((x) => x.fb.k !== "hint" && x.fb.done);
+
+// Soal latihan offline dari seed lokal (bank publik, terpisah dari bank server).
+const practiceOf = (seed: number) => PRACTICE[Math.floor(rng(seed)() * PRACTICE.length)]!;
+const practiceView = (seed: number): View => {
+  const r = rng(seed);
+  const i = Math.floor(r() * PRACTICE.length);
+  return { no: i + 1, total: PRACTICE.length, words: shuffle(allWords(PRACTICE[i]!), r) };
+};
+
+function loadRun(): Saved | null {
+  try {
+    const s = JSON.parse(store.get(RUN_KEY) || "null") as Saved | null;
+    if (!s || !isView(s.view) || !Array.isArray(s.hist) || typeof s.seed !== "number" || isDone(s.hist)) return null;
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+function saveRun(r: Run) {
+  const s: Saved = { token: r.t.token, seed: r.t.seed, view: r.view, hist: r.hist };
+  store.set(RUN_KEY, isDone(r.hist) ? "" : JSON.stringify(s));
+}
+
 export default function Connect() {
-  const [puzzle, setPuzzle] = useState<Puzzle | null>(null);
-  const [no, setNo] = useState(0);
+  const [view, setView] = useState<View | null>(null);
+  const [local, setLocal] = useState(false);
+  const [hist, setHist] = useState<Hist>([]);
   const [tiles, setTiles] = useState<string[]>([]);
   const [sel, setSel] = useState<string[]>([]);
-  const [solved, setSolved] = useState<Color[]>([]);
-  const [mistakes, setMistakes] = useState(0);
+  const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [wins, setWins] = useState(0);
-  const [hints, setHints] = useState<Color[]>([]);
   const [panel, setPanel] = useState<"help" | "stats" | null>(null);
-  // Papan peringkat: tiket diambil di latar saat ronde mulai (soal tidak menunggu tiket);
-  // tiap kiriman 4 kata dicatat untuk diputar ulang server (lib/runs/games/connect.ts).
-  const ticket = useRef<Promise<RunTicket> | null>(null);
-  const moves = useRef<string[][]>([]);
+  // Ronde online TERSEGEL: soal dipilih & dinilai server (lib/runs/games/connect.ts). Klien hanya
+  // punya 16 kata; grup baru terlihat dari umpan balik (benar / kalah).
+  const run = useRef<Run | null>(null);
+  const busyRef = useRef(false);
+  const gen = useRef(0);
 
-  const sendRun = (puzzle: number) => {
-    const t = ticket.current;
-    const data = { puzzle, moves: moves.current };
-    ticket.current = null;
-    if (t) void t.then((tk) => submitRun(tk, data));
-  };
-
-  // Ronde baru: pilih teka-teki yang belum pernah keluar, catat ke localStorage.
-  const start = useCallback(() => {
-    const { index, used } = pickPuzzle(readUsed());
-    store.set(USED_KEY, JSON.stringify(used));
-    const p = PUZZLES[index];
-    ticket.current = getTicket("connect");
-    moves.current = [];
-    setPuzzle(p);
-    setNo(index + 1);
-    setTiles(shuffle(allWords(p)));
+  const begin = useCallback((r: Run) => {
+    run.current = r;
+    busyRef.current = false;
+    setBusy(false);
+    setView(r.view);
+    setLocal(!r.t.token);
+    setHist(r.hist);
+    setTiles(r.view.words);
     setSel([]);
-    setSolved([]);
-    setMistakes(0);
     setMsg("");
-    setHints([]);
   }, []);
 
+  // Ronde baru (atau lanjutkan ronde tersimpan).
+  const start = useCallback(
+    async (resume: boolean) => {
+      const my = ++gen.current;
+      setWins(Number(store.get(WINS_KEY)) || 0);
+      const s = resume ? loadRun() : null;
+      if (s) {
+        const t: RunTicket = { game: "connect", token: s.token, seed: s.seed, ...(s.token ? { sealed: true, view: s.view } : {}) };
+        return begin({ t, view: s.view, hist: s.hist });
+      }
+      run.current = null;
+      setView(null);
+      const used = readUsed();
+      const t = await getTicket("connect", 4000, encodeUsed(used));
+      if (my !== gen.current) return;
+      let r: Run;
+      if (t.sealed && t.token && isView(t.view)) {
+        r = { t, view: t.view, hist: [] };
+        // Semua soal sudah keluar -> server memulai putaran baru; catat ulang dari soal ini.
+        const i = t.view.no - 1;
+        store.set(USED_KEY, JSON.stringify(used.length >= t.view.total ? [i] : [...new Set([...used, i])]));
+      } else {
+        // Offline / server menolak: soal latihan, tidak dikirim ke papan.
+        t.token = null;
+        r = { t, view: practiceView(t.seed), hist: [] };
+      }
+      saveRun(r);
+      begin(r);
+    },
+    [begin],
+  );
+
   useEffect(() => {
-    // Baca localStorage & acak soal setelah mount agar tidak beda dengan render server.
+    // Baca localStorage & ambil soal setelah mount agar tidak beda dengan render server.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setWins(Number(store.get(WINS_KEY)) || 0);
-    start();
+    void start(true);
   }, [start]);
 
-  const won = solved.length === 4;
-  const lost = mistakes >= MAX_MISTAKES;
+  // Keadaan ronde dari riwayat umpan balik (tanpa pernah tahu grup yang belum terpecahkan).
+  const st = useMemo(() => {
+    const solved: Group[] = [];
+    const hints: { color: Color; title: string }[] = [];
+    const tried: string[] = [];
+    let mistakes = 0;
+    let answer: Group[] | null = null;
+    for (const { m, fb } of hist) {
+      if (fb.k === "hint") hints.push({ color: fb.color, title: fb.title });
+      else {
+        if (Array.isArray(m)) tried.push([...m].sort().join(" "));
+        if (fb.k === "correct") solved.push({ color: fb.color, title: fb.title, words: fb.words });
+        else {
+          mistakes++;
+          if (fb.answer) answer = fb.answer;
+        }
+      }
+    }
+    return { solved, hints, tried, mistakes, answer };
+  }, [hist]);
+  const solvedColors = st.solved.map((g) => g.color);
+  const mistakes = st.mistakes;
+
+  const won = st.solved.length === 4;
+  const lost = !won && mistakes >= MAX_MISTAKES;
   const done = won || lost;
 
+  /** Kirim satu langkah: online ke server (/api/run/step), offline dinilai lokal. null = gagal/ditolak. */
+  const play = async (move: Move): Promise<ConnectFeedback | null> => {
+    const r = run.current;
+    if (!r || busyRef.current) return null;
+    busyRef.current = true;
+    setBusy(true);
+    let fb: ConnectFeedback | null;
+    if (r.t.token) {
+      const res = await stepRun(r.t, move);
+      if (run.current !== r) return null; // ronde sudah diganti
+      if (!res.ok) {
+        busyRef.current = false;
+        setBusy(false);
+        setMsg(stepError(res.reason));
+        return null;
+      }
+      fb = res.feedback as ConnectFeedback;
+    } else fb = connectStep(practiceOf(r.t.seed), r.hist.map((h) => h.m), move);
+    busyRef.current = false;
+    setBusy(false);
+    if (!fb) {
+      setMsg("Langkah tidak sah");
+      return null;
+    }
+    r.hist = [...r.hist, { m: move, fb }];
+    setHist(r.hist);
+    saveRun(r);
+    if (fb.k !== "hint" && fb.done) {
+      // Ronde selesai (menang/kalah): server menilai dari langkah di token. Kalah tetap dikirim:
+      // soal ini sudah "terpakai" untuk pemain ini di papan peringkat.
+      if (r.t.token) void submitRun(r.t, {});
+      if (fb.k === "correct") {
+        const n = (Number(store.get(WINS_KEY)) || 0) + 1;
+        setWins(n);
+        store.set(WINS_KEY, String(n));
+        void fire(false, () => {});
+      }
+    }
+    return fb;
+  };
+
   const toggle = (w: string) => {
-    if (done) return;
+    if (done || busy) return;
     setMsg("");
     setSel((s) => (s.includes(w) ? s.filter((x) => x !== w) : s.length < 4 ? [...s, w] : s));
   };
 
-  const submit = () => {
-    if (!puzzle || done || sel.length !== 4) return;
-    moves.current = [...moves.current, [...sel]];
-    const v = judge(puzzle, sel, solved);
-    if (v.kind === "correct") {
-      const next = [...solved, v.group.color];
-      setSolved(next);
-      setTiles((t) => t.filter((w) => !v.group.words.includes(w)));
-      setSel([]);
-      setMsg("");
-      if (next.length === 4) {
-        const n = wins + 1;
-        setWins(n);
-        store.set(WINS_KEY, String(n));
-        sendRun(no - 1);
-        void fire(false, () => {});
-      }
-      return;
-    }
-    const m = mistakes + 1;
-    setMistakes(m);
-    setMsg(v.kind === "oneaway" ? "Tinggal satu lagi!" : "Belum tepat");
-    if (m >= MAX_MISTAKES) {
-      // Kalah: semua grup ditampilkan (lihat `shown`) supaya pemain tahu jawabannya.
-      // Tetap dikirim: soal ini sudah "terpakai" untuk pemain ini di papan peringkat.
-      sendRun(no - 1);
-      setSel([]);
-      setMsg("");
-    }
-  };
-
-  if (!puzzle) return <div className="w-[min(94vw,480px)] text-sm text-[var(--dim)]">Memuat…</div>;
-
-  // Petunjuk: buka nama kategori termudah yang belum terpecahkan & belum dibuka.
-  const nextHint = COLORS.find((c) => !solved.includes(c) && !hints.includes(c));
-  const hint = () => {
-    if (done || !nextHint) return;
-    setHints((h) => [...h, nextHint]);
+  const submit = async () => {
+    if (!view || done || busy || sel.length !== 4) return;
+    if (st.tried.includes([...sel].sort().join(" "))) return setMsg("Sudah dicoba");
     setMsg("");
+    const fb = await play([...sel]);
+    if (!fb) return;
+    if (fb.k === "correct") setSel([]);
+    else if (fb.k !== "hint") {
+      setMsg(fb.done ? "" : fb.k === "oneaway" ? "Tinggal satu lagi!" : "Belum tepat");
+      if (fb.done) setSel([]);
+    }
   };
-  const openHints = hints.filter((c) => !solved.includes(c));
 
-  // Saat kalah, semua grup ditampilkan; yang belum terpecahkan diberi tanda.
-  const shown = lost ? COLORS : solved;
-  const failed = (c: Color) => lost && !solved.includes(c);
+  if (!view) return <div className="w-[min(94vw,480px)] text-sm text-[var(--dim)]">Memuat…</div>;
+
+  const no = view.no;
+  const solvedWords = st.solved.flatMap((g) => g.words);
+  const board = tiles.filter((w) => !solvedWords.includes(w));
+  // Petunjuk: buka nama kategori termudah yang belum terpecahkan & belum dibuka (dinilai server).
+  const nextHint = COLORS.find((c) => !solvedColors.includes(c) && !st.hints.some((h) => h.color === c));
+  const hint = async () => {
+    if (done || busy || !nextHint) return;
+    setMsg("");
+    await play(HINT);
+  };
+  const openHints = st.hints.filter((h) => !solvedColors.includes(h.color));
+
+  // Saat kalah, semua grup ditampilkan (dari umpan balik terakhir); yang belum terpecahkan diberi tanda.
+  const shown: Group[] = lost && st.answer ? [...st.solved, ...st.answer.filter((g) => !solvedColors.includes(g.color))] : st.solved;
+  const failed = (c: Color) => lost && !solvedColors.includes(c);
   const left = MAX_MISTAKES - mistakes;
 
   return (
@@ -148,8 +258,8 @@ export default function Connect() {
           <span className="font-display text-lg uppercase tracking-[0.14em] text-[var(--fg)]">Connect</span>
         </div>
         <div className="flex items-center rounded-full bg-[color-mix(in_oklab,var(--fg)_8%,var(--card))] p-1 text-[11px] font-bold uppercase tracking-wider">
-          <span className="rounded-full bg-[var(--fg)] px-3 py-1 text-[var(--bg)]">Soal #{no}</span>
-          <button type="button" onClick={start} className="rounded-full px-3 py-1 text-[var(--dim)] hover:text-[var(--fg)]">
+          <span className="rounded-full bg-[var(--fg)] px-3 py-1 text-[var(--bg)]">{local ? "Latihan" : "Soal"} #{no}</span>
+          <button type="button" onClick={() => void start(false)} className="rounded-full px-3 py-1 text-[var(--dim)] hover:text-[var(--fg)]">
             Soal baru
           </button>
         </div>
@@ -165,7 +275,13 @@ export default function Connect() {
       </div>
 
       <div className="text-sm text-[var(--dim)]">
-        Teka-teki #{no} dari {PUZZLES.length} · Menang <span className="tabular-nums text-[var(--fg)]">{wins}</span>
+        {local ? (
+          <>Latihan offline #{no} dari {view.total} · tidak masuk papan peringkat</>
+        ) : (
+          <>
+            Teka-teki #{no} dari {view.total} · Menang <span className="tabular-nums text-[var(--fg)]">{wins}</span>
+          </>
+        )}
       </div>
 
       {panel === "help" && (
@@ -180,13 +296,13 @@ export default function Connect() {
         <div className="grid grid-cols-3 gap-2 rounded-xl border border-[var(--line)] bg-[var(--card)] p-3 text-center">
           <Stat label="Menang" value={wins} />
           <Stat label="Salah" value={mistakes} />
-          <Stat label="Petunjuk" value={hints.length} />
+          <Stat label="Petunjuk" value={st.hints.length} />
         </div>
       )}
 
       <div className="flex flex-col gap-1.5 sm:gap-2.5">
-        {shown.map((c) => {
-          const g = puzzle.find((x) => x.color === c)!;
+        {shown.map((g) => {
+          const c = g.color;
           return (
             <div
               key={c}
@@ -203,7 +319,7 @@ export default function Connect() {
         })}
         {!lost && (
           <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5">
-            {tiles.map((w) => {
+            {board.map((w) => {
               const on = sel.includes(w);
               return (
                 <button
@@ -211,7 +327,7 @@ export default function Connect() {
                   type="button"
                   onClick={() => toggle(w)}
                   aria-pressed={on}
-                  disabled={done}
+                  disabled={done || busy}
                   className={
                     "flex min-h-16 items-center justify-center rounded-xl px-1 text-center text-[10px] font-extrabold uppercase leading-tight tracking-wide transition-[background-color,transform] [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] active:scale-95 min-[380px]:text-[11px] sm:min-h-24 sm:text-sm " +
                     (on ? TILE_ON : TILE_IDLE)
@@ -242,16 +358,16 @@ export default function Connect() {
         {openHints.length > 0 && !done && (
           <span className="text-xs text-[var(--dim)]">
             Petunjuk:{" "}
-            {openHints.map((c, i) => (
-              <span key={c}>
+            {openHints.map((h, i) => (
+              <span key={h.color}>
                 {i > 0 && ", "}
-                <b className="text-[var(--fg)]">{puzzle.find((g) => g.color === c)!.title}</b>
+                <b className="text-[var(--fg)]">{h.title}</b>
               </span>
             ))}
           </span>
         )}
         <span className="text-xs font-semibold text-[var(--accent)]" aria-live="polite">
-          {msg}
+          {busy ? "Menilai…" : msg}
           {won && "Hebat, semua grup ketemu!"}
           {lost && "Kesempatan habis. Ini jawabannya."}
         </span>
@@ -259,12 +375,12 @@ export default function Connect() {
 
       <div className="flex flex-wrap justify-center gap-2">
         {done ? (
-          <button type="button" onClick={start} className={PILL + " bg-[var(--fg)] px-8 text-[var(--bg)] hover:opacity-90"}>
+          <button type="button" onClick={() => void start(false)} className={PILL + " bg-[var(--fg)] px-8 text-[var(--bg)] hover:opacity-90"}>
             Main lagi
           </button>
         ) : (
           <>
-            <button type="button" onClick={hint} disabled={!nextHint} className={PILL_OUTLINE}>
+            <button type="button" onClick={() => void hint()} disabled={!nextHint || busy} className={PILL_OUTLINE}>
               <svg viewBox="0 0 24 24" className="size-4 fill-amber-300 stroke-current stroke-2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3Z" />
               </svg>
@@ -278,8 +394,8 @@ export default function Connect() {
             </button>
             <button
               type="button"
-              onClick={submit}
-              disabled={sel.length !== 4}
+              onClick={() => void submit()}
+              disabled={sel.length !== 4 || busy}
               className={
                 PILL +
                 " bg-[var(--fg)] text-[var(--bg)] hover:opacity-90 disabled:bg-[color-mix(in_oklab,var(--fg)_8%,var(--card))] disabled:text-[var(--dim)] disabled:hover:opacity-100"

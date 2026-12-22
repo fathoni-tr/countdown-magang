@@ -1,5 +1,6 @@
 // Logika Squares: grid huruf 4x4, bentuk kata 4-6 huruf lewat sel bertetangga
 // (8 arah), sel tidak boleh dipakai ulang dalam satu kata.
+import { lengthCounts, type FindRules } from "./wordfind";
 import { ANSWERS, WORDS } from "./words";
 
 export const SIZE = 4;
@@ -7,6 +8,14 @@ export const CELLS = SIZE * SIZE;
 export const MIN_LEN = 4;
 export const MAX_LEN = 6;
 export const MIN_TOTAL = 8;
+export const HINTS = 3;
+
+/** 3 petunjuk (awalan 2 huruf + panjang); tidak ada menyerah. */
+export const SQ_RULES: FindRules = { hints: HINTS, prefix: 2, end: false };
+
+/** Yang boleh dilihat pemain: grid + jumlah kata per panjang 4/5/6 (bukan katanya). */
+export type SquaresView = { grid: string; lens: [number, number, number] };
+export const squaresView = (b: Board): SquaresView => ({ grid: b.grid.join(""), lens: lengthCounts(b.words) });
 
 // Huruf pengisi berbobot (mirip frekuensi huruf Indonesia).
 const WEIGHTS: Record<string, number> = {

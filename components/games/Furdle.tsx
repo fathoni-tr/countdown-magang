@@ -2,19 +2,23 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { isWord, pickAnswer } from "@/lib/furdle";
-import { MARK_RANK, MAX_HINTS, ROWS, nextHint, scoreGuess, type Mark } from "@/lib/games";
+import { HINT, SEALED, isWord, type Feedback } from "@/lib/furdle";
+import { MARK_RANK, MAX_HINTS, ROWS, type Mark } from "@/lib/games";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
-import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
+import { playStep, stepError } from "@/lib/wordplay";
 import { LENGTHS, type Len } from "@/lib/words";
 
 const LEN_KEY = "furdle-len";
 const streakKey = (n: Len) => `furdle-streak-${n}`;
 const bestKey = (n: Len) => `furdle-best-${n}`;
 
-/** Ronde aktif: jawaban dibuat dari seed tiket supaya server bisa membuatnya ulang. */
-type Round = { len: Len; ticket: RunTicket; answer: string };
+/**
+ * Ronde aktif. Jawaban TIDAK ada di klien: tiap tebakan / bantuan dinilai server (ronde tersegel) atau,
+ * kalau offline, oleh SEALED dengan seed lokal (lib/wordplay.ts). Jawaban baru diketahui saat selesai.
+ */
+type Round = { len: Len; ticket: RunTicket };
+type Row = { word: string; marks: Mark[] };
 
 const MARK_CLASS: Record<Mark, string> = {
   hit: "border-transparent bg-[var(--accent)] text-[var(--bg)]",
@@ -33,32 +37,41 @@ const Bulb = () => (
 export default function Furdle() {
   const [len, setLen] = useState<Len>(5);
   const [round, setRound] = useState<Round | null>(null);
-  const [rows, setRows] = useState<string[]>([]);
+  const [rows, setRows] = useState<Row[]>([]);
+  /** Langkah yang sudah diterima (kata / HINT), untuk penilaian lokal saat offline. */
+  const [moves, setMoves] = useState<string[]>([]);
   const [cur, setCur] = useState("");
   const [msg, setMsg] = useState("");
   const [shake, setShake] = useState(0);
-  const [revealed, setRevealed] = useState<number[]>([]);
+  /** Huruf hasil bantuan: posisi -> huruf (dari umpan balik). */
+  const [revealed, setRevealed] = useState<[number, string][]>([]);
+  const [won, setWon] = useState(false);
+  const [done, setDone] = useState(false);
+  const [answer, setAnswer] = useState("");
+  const [busy, setBusy] = useState(false);
   const [streak, setStreak] = useState(0);
   const [best, setBest] = useState(0);
   const req = useRef(0);
-
-  // Kosong selama tiket belum datang (biasanya sekejap); pemain sudah boleh mengetik.
-  const answer = round?.answer ?? "";
-  const won = rows.length > 0 && rows[rows.length - 1] === answer;
-  const done = won || rows.length >= ROWS;
+  const sending = useRef(false);
 
   const start = useCallback((n: Len) => {
     const id = ++req.current;
+    sending.current = false;
     setLen(n);
     setRound(null);
     setRows([]);
+    setMoves([]);
     setCur("");
     setMsg("");
     setRevealed([]);
+    setWon(false);
+    setDone(false);
+    setAnswer("");
+    setBusy(false);
     store.set(LEN_KEY, String(n));
-    void getTicket("furdle").then((ticket) => {
+    void getTicket("furdle", 4000, String(n)).then((ticket) => {
       // Hanya ronde yang terakhir diminta; klik ganti panjang yang cepat tidak saling timpa.
-      if (id === req.current) setRound({ len: n, ticket, answer: pickAnswer(n, rng(ticket.seed)) });
+      if (id === req.current) setRound({ len: n, ticket });
     });
   }, []);
 
@@ -81,53 +94,89 @@ export default function Furdle() {
     setShake((n) => n + 1);
   }, []);
 
-  const submit = useCallback(() => {
-    if (done) return;
+  /** Kirim satu langkah; null = gagal (pesan sudah tampil, state ronde tidak berubah). */
+  const send = useCallback(
+    async (move: string): Promise<Feedback | null> => {
+      if (!round || sending.current) return null;
+      const id = req.current;
+      sending.current = true;
+      setBusy(true);
+      const r = await playStep(round.ticket, SEALED, String(round.len), moves, move);
+      if (id !== req.current) return null;
+      sending.current = false;
+      setBusy(false);
+      if (!r.ok) {
+        reject(stepError(r.reason));
+        return null;
+      }
+      setMoves([...moves, move]);
+      return r.feedback as Feedback;
+    },
+    [moves, reject, round],
+  );
+
+  const finish = useCallback(
+    (fb: Feedback) => {
+      if (!fb.done) return;
+      setDone(true);
+      setAnswer(fb.answer ?? "");
+      if (fb.won) {
+        setWon(true);
+        void fire(false, () => {});
+        // Papan peringkat menghitung menang yang dinilai server; beruntun tetap statistik lokal.
+        if (round) void submitRun(round.ticket, {});
+        const s = streak + 1;
+        setStreak(s);
+        store.set(streakKey(len), String(s));
+        if (s > best) {
+          setBest(s);
+          store.set(bestKey(len), String(s));
+        }
+      } else {
+        setStreak(0);
+        store.set(streakKey(len), "0");
+      }
+    },
+    [best, len, round, streak],
+  );
+
+  const submit = useCallback(async () => {
+    if (done || busy) return;
     if (cur.length < len) return reject("Kurang huruf");
     if (!isWord(len, cur)) return reject("Tidak ada di daftar kata");
     if (!round) return setMsg("Memuat soal…");
-
-    const next = [...rows, cur];
-    setRows(next);
+    const word = cur;
+    const fb = await send(word);
+    if (!fb?.f) return;
+    setRows((r) => [...r, { word, marks: fb.f! }]);
     setCur("");
     setMsg("");
-
-    if (cur === round.answer) {
-      void fire(false, () => {});
-      // Papan peringkat menghitung menang yang diperiksa server; beruntun tetap statistik lokal.
-      void submitRun(round.ticket, { len: round.len, guesses: next });
-      const s = streak + 1;
-      setStreak(s);
-      store.set(streakKey(len), String(s));
-      if (s > best) {
-        setBest(s);
-        store.set(bestKey(len), String(s));
-      }
-    } else if (next.length >= ROWS) {
-      setStreak(0);
-      store.set(streakKey(len), "0");
-    }
-  }, [best, cur, done, len, reject, round, rows, streak]);
+    finish(fb);
+  }, [busy, cur, done, finish, len, reject, round, send]);
 
   const type = useCallback(
     (ch: string) => {
-      if (done) return;
+      if (done || busy) return;
       setMsg("");
       setCur((c) => (c.length < len ? c + ch : c));
     },
-    [done, len],
+    [busy, done, len],
   );
 
   const back = useCallback(() => {
+    if (busy) return;
     setMsg("");
     setCur((c) => c.slice(0, -1));
-  }, []);
+  }, [busy]);
 
-  const hint = () => {
-    if (done || !round || revealed.length >= MAX_HINTS) return;
-    const i = nextHint(answer, rows, revealed);
-    if (i === null) return reject("Semua huruf sudah ketahuan");
-    setRevealed([...revealed, i]);
+  const hint = async () => {
+    if (done || busy || !round || revealed.length >= MAX_HINTS) return;
+    // Posisi yang masih bisa dibuka: belum dibuka dan belum pernah hijau.
+    const known = Array.from({ length: len }, (_, i) => revealed.some(([j]) => j === i) || rows.some((r) => r.marks[i] === "hit"));
+    if (known.every(Boolean)) return reject("Semua huruf sudah ketahuan");
+    const fb = await send(HINT);
+    if (!fb?.hint) return;
+    setRevealed((v) => [...v, fb.hint!]);
     setMsg("");
   };
 
@@ -135,7 +184,7 @@ export default function Furdle() {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof HTMLInputElement) return;
-      if (e.key === "Enter") return submit();
+      if (e.key === "Enter") return void submit();
       if (e.key === "Backspace") return back();
       if (/^[a-zA-Z]$/.test(e.key)) type(e.key.toLowerCase());
     };
@@ -146,15 +195,14 @@ export default function Furdle() {
   // Warna tiap huruf di papan tik: ambil penilaian terbaik yang pernah didapat.
   const keyMark = useMemo(() => {
     const m: Record<string, Mark> = {};
-    for (const g of rows) {
-      const marks = scoreGuess(g, answer);
-      for (let i = 0; i < answer.length; i++) {
-        const prev = m[g[i]];
-        if (!prev || MARK_RANK[marks[i]] > MARK_RANK[prev]) m[g[i]] = marks[i];
+    for (const { word, marks } of rows) {
+      for (let i = 0; i < word.length; i++) {
+        const prev = m[word[i]];
+        if (!prev || MARK_RANK[marks[i]] > MARK_RANK[prev]) m[word[i]] = marks[i];
       }
     }
     return m;
-  }, [answer, rows]);
+  }, [rows]);
 
   const hintsLeft = MAX_HINTS - revealed.length;
 
@@ -198,8 +246,8 @@ export default function Furdle() {
         </div>
         <button
           type="button"
-          onClick={hint}
-          disabled={done || !round || hintsLeft === 0}
+          onClick={() => void hint()}
+          disabled={done || busy || !round || hintsLeft === 0}
           className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] px-3 py-1 text-xs text-[var(--fg)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
         >
           <Bulb />
@@ -211,8 +259,8 @@ export default function Furdle() {
         {Array.from({ length: ROWS }, (_, r) => {
           const submitted = r < rows.length;
           const active = !submitted && r === rows.length;
-          const word = submitted ? rows[r] : active ? cur : "";
-          const marks = submitted ? scoreGuess(rows[r], answer) : null;
+          const word = submitted ? rows[r].word : active ? cur : "";
+          const marks = submitted ? rows[r].marks : null;
           return (
             <div
               // Baris aktif di-remount tiap `shake` naik supaya animasi goyang
@@ -224,7 +272,8 @@ export default function Furdle() {
                 // Huruf hasil bantuan muncul samar bergaris putus-putus di sel
                 // yang masih kosong, jadi terbaca sebagai petunjuk, bukan
                 // tebakan yang sudah dikirim.
-                const isHint = !submitted && !word[i] && revealed.includes(i);
+                const hintCh = revealed.find(([j]) => j === i)?.[1];
+                const isHint = !submitted && !word[i] && hintCh !== undefined;
                 return (
                   <span
                     key={i}
@@ -240,7 +289,7 @@ export default function Furdle() {
                     }
                     style={marks ? { animationDelay: `${i * 90}ms` } : undefined}
                   >
-                    {word[i] ?? (isHint ? answer[i] : "")}
+                    {word[i] ?? (isHint ? hintCh : "")}
                   </span>
                 );
               })}
@@ -252,7 +301,7 @@ export default function Furdle() {
       <p className="min-h-5 text-center text-xs text-[var(--dim)]">
         {done ? (
           <>
-            {won ? "Tepat! " : `Jawabannya ${answer.toUpperCase()}. `}
+            {won ? "Tepat! " : answer ? `Jawabannya ${answer.toUpperCase()}. ` : ""}
             <button
               onClick={() => start(len)}
               className="underline underline-offset-4 hover:text-[var(--fg)]"
@@ -268,7 +317,7 @@ export default function Furdle() {
       <div className="flex flex-col gap-1.5">
         {KEY_ROWS.map((row, i) => (
           <div key={row} className="furdle-keys">
-            {i === 2 && <Key wide label="↵" onPress={submit} />}
+            {i === 2 && <Key wide label="↵" onPress={() => void submit()} />}
             {[...row].map((ch) => (
               <Key key={ch} label={ch} mark={keyMark[ch]} onPress={() => type(ch)} />
             ))}

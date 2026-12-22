@@ -1,8 +1,20 @@
 // Logika SpellBee: 7 huruf, satu huruf tengah wajib dipakai. Kamus hanya
 // berisi kata 4-6 huruf, jadi tidak ada "pangram" -- targetnya semua kata.
+import type { FindRules } from "./wordfind";
 import { ANSWERS, WORDS } from "./words";
 
 export type Hive = { letters: string[]; center: string; words: string[] };
+
+/** Petunjuk tanpa batas (awalan 2 huruf + panjang); tidak ada menyerah. */
+export const BEE_RULES: FindRules = { hints: Infinity, prefix: 2, end: false };
+
+/** Yang boleh dilihat pemain: huruf luar (urut abjad, bukan urutan kata dasar), huruf tengah, jumlah kata. */
+export type BeeView = { letters: string; center: string; total: number };
+export const beeView = (h: Hive): BeeView => ({
+  letters: h.letters.filter((l) => l !== h.center).sort().join(""),
+  center: h.center,
+  total: h.words.length,
+});
 
 const ALL = [4, 5, 6] as const;
 const FILLER = "aiueonrktsmdlgbhpy";

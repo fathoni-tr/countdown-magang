@@ -14,8 +14,9 @@ import {
   LEVELS,
   MINE_COLORS,
   NUM_COLORS,
+  applyFeedback,
   bestKey,
-  encodeMove,
+  chordMask,
   flagAll,
   flagCount,
   generate,
@@ -29,11 +30,13 @@ import {
   msReveal,
   msWon,
   rng,
+  sealedMove,
   type Level,
   type MineCell,
+  type SealedFeedback,
 } from "@/lib/minesweeper";
 import { fire } from "@/lib/confetti";
-import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { getTicket, stepRun, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const LEVEL_KEY = "mines-level";
@@ -42,6 +45,23 @@ const LONG_PRESS_MS = 380;
 /** Ukuran sel maksimum per tingkat (piksel CSS), seperti papan Google. */
 const MAX_CELL: Record<Level["id"], number> = { mudah: 45, sedang: 30, sulit: 25 };
 const MIN_CELL = 22;
+/** Jarak antar-aksi yang dikirim ke server; sedikit di atas minStepMs verifier (100 ms). */
+const STEP_GAP_MS = 115;
+
+/** Ronde tersegel: ranjau hanya di server, papan klien diisi dari umpan balik langkah. */
+const isSealed = (t: RunTicket | null): t is RunTicket & { token: string; sealed: true } => !!t?.sealed && !!t.token;
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+
+function stepError(reason: string): string {
+  return reason === "network" || reason === "unavailable" || reason === "slow-down" || reason === "too-fast" || reason === "503"
+    ? "Koneksi ke server terputus, sel belum dibuka. Klik lagi."
+    : "Ronde ini ditolak server. Mulai ulang untuk main lagi.";
+}
+
+/** Aksi yang menunggu dikirim (ronde tersegel). chord = klik di angka yang sudah terbuka. */
+type Act = { r: number; c: number; chord: boolean };
+type Run = { round: number; ticket: RunTicket | null; queue: Act[]; busy: boolean; over: boolean; lastAt: number };
+const freshRun = (round: number): Run => ({ round, ticket: null, queue: [], busy: false, over: false, lastAt: 0 });
 
 type Status = "idle" | "play" | "won" | "lost";
 
@@ -77,13 +97,16 @@ export default function Minesweeper() {
   const [width, setWidth] = useState(480);
   const [cursor, setCursor] = useState<[number, number]>([0, 0]);
   const [kbd, setKbd] = useState(false);
-  // Klik pertama menunggu tiket sebentar: ranjau dipasang dari seed tiket + sel itu.
+  // Klik pertama menunggu tiket (+ langkah pertama di server) sebentar: ranjau dipasang dari seed + sel itu.
   const [pending, setPending] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
   const wrap = useRef<HTMLDivElement>(null);
-  // Rekaman ronde untuk papan peringkat: tiket + aksi yang mengubah papan (lib/minesweeper.ts encodeMove).
-  // `round` naik tiap ronde baru supaya tiket yang datang terlambat untuk ronde lama diabaikan.
-  const run = useRef<{ round: number; ticket: RunTicket | null; moves: number[] }>({ round: 0, ticket: null, moves: [] });
+  // Ronde untuk papan peringkat: tiket + antrean aksi ke server. `round` naik tiap ronde baru supaya
+  // tiket / balasan server yang terlambat untuk ronde lama diabaikan.
+  const run = useRef<Run>(freshRun(0));
+  // Cermin papan untuk kode async (balasan server datang setelah render lain).
+  const gridRef = useRef<MineCell[][] | null>(null);
   // Timer: total ms yang sudah lewat + titik mulai segmen berjalan (null = jeda).
   const clock = useRef<Clock>({ acc: 0, since: null });
   const press = useRef<{ t: ReturnType<typeof setTimeout> | null; x: number; y: number; done: boolean; touch: boolean }>({
@@ -146,10 +169,16 @@ export default function Minesweeper() {
     return () => clearTimeout(t);
   }, [status, shown, order.length]);
 
+  const put = useCallback((g: MineCell[][] | null) => {
+    gridRef.current = g;
+    setGrid(g);
+  }, []);
+
   const reset = useCallback((lv: Level) => {
-    run.current = { round: run.current.round + 1, ticket: null, moves: [] };
+    run.current = freshRun(run.current.round + 1);
     setPending(false);
-    setGrid(null);
+    setErr(null);
+    put(null);
     setStatus("idle");
     setOrder([]);
     setShown(0);
@@ -158,7 +187,7 @@ export default function Minesweeper() {
     setNewBest(false);
     clock.current = { acc: 0, since: null };
     setBest(Number(store.get(bestKey(lv.id))) || 0);
-  }, []);
+  }, [put]);
 
   const changeLevel = (id: string) => {
     const lv = levelOf(id);
@@ -169,20 +198,22 @@ export default function Minesweeper() {
   };
 
   const lose = (g: MineCell[][]) => {
+    run.current.over = true;
     setSecs(stopClock(clock.current));
     const hit = hitMine(g) ?? [0, 0];
     const ord = mineOrder(g, hit[0], hit[1]);
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setGrid(g);
+    put(g);
     setOrder(ord);
     setShown(reduce ? ord.length : 1);
     setStatus("lost");
   };
 
   const win = (g: MineCell[][]) => {
+    run.current.over = true;
     const t = stopClock(clock.current);
     setSecs(t);
-    setGrid(flagAll(g));
+    put(flagAll(g));
     setStatus("won");
     const prev = Number(store.get(bestKey(level.id))) || 0;
     if (isBetter(prev, t)) {
@@ -192,46 +223,119 @@ export default function Minesweeper() {
     }
     const wins = (Number(store.get(WINS_KEY)) || 0) + 1;
     store.set(WINS_KEY, String(wins));
-    // Server memutar ulang rekaman; waktu papan peringkat = jam server sejak klik pertama.
-    if (run.current.ticket) void submitRun(run.current.ticket, { level: level.id, moves: run.current.moves });
+    // Server menilai dari aksi di dalam token tersegel; waktu papan peringkat = jam server sejak klik
+    // pertama. Tiket lokal (offline) tidak dikirim.
+    const tk = run.current.ticket;
+    if (isSealed(tk)) void submitRun(tk, {});
     run.current.ticket = null;
     void fire(false, () => {});
   };
 
+  /** Papan hasil umpan balik server: kalah / menang / lanjut. */
+  const show = (res: { grid: MineCell[][]; dead: boolean; won: boolean }) => {
+    if (res.dead) return lose(res.grid);
+    if (res.won) return win(res.grid);
+    put(res.grid);
+  };
+
+  /** Kirim antrean aksi ke server satu per satu; sel baru terbuka setelah balasan datang. */
+  const pump = async (tk: RunTicket) => {
+    const me = run.current;
+    if (me.busy) return;
+    me.busy = true;
+    try {
+      while (me.queue.length && run.current === me && !me.over) {
+        const a = me.queue.shift()!;
+        const g = gridRef.current;
+        if (!g) break;
+        // Aksi dihitung ulang dari papan TERKINI: sel bisa sudah terbuka / diberi bendera sejak diklik.
+        const x = g[a.r][a.c];
+        let mv: number;
+        if (a.chord) {
+          const mask = chordMask(g, a.r, a.c);
+          if (mask === null) continue;
+          mv = sealedMove(level, a.r, a.c, mask);
+        } else {
+          if (x.revealed || x.flagged) continue;
+          mv = sealedMove(level, a.r, a.c);
+        }
+        const wait = me.lastAt + STEP_GAP_MS - performance.now();
+        if (wait > 0) await sleep(wait);
+        const res = await stepRun(tk, mv);
+        if (run.current !== me) return;
+        me.lastAt = performance.now();
+        const fb = res.ok ? (res.feedback as SealedFeedback | null) : null;
+        if (!res.ok || !Array.isArray(fb?.o)) {
+          me.queue = [];
+          setErr(stepError(res.ok ? "bad-reply" : res.reason));
+          return;
+        }
+        show(applyFeedback(gridRef.current ?? g, fb));
+      }
+    } finally {
+      me.busy = false;
+    }
+  };
+
   const dig = (r: number, c: number) => {
     if (status === "won" || status === "lost" || pending) return;
+    const grid = gridRef.current;
     if (!grid) {
       const my = run.current.round;
       setPending(true);
-      void getTicket("minesweeper", 2500).then((t) => {
+      setErr(null);
+      void getTicket("minesweeper", 2500, level.id).then(async (t) => {
         if (run.current.round !== my) return;
+        if (isSealed(t)) {
+          // Ranjau dipasang server saat langkah pertama ini; klien tidak pernah tahu seed-nya.
+          const res = await stepRun(t, sealedMove(level, r, c));
+          if (run.current.round !== my) return;
+          setPending(false);
+          const fb = res.ok ? (res.feedback as SealedFeedback | null) : null;
+          if (!res.ok || !Array.isArray(fb?.o)) return setErr(stepError(res.ok ? "bad-reply" : res.reason));
+          run.current.ticket = t;
+          run.current.lastAt = performance.now();
+          clock.current = { acc: 0, since: Date.now() };
+          setStatus("play");
+          return show(applyFeedback(msEmpty({ ...level }), fb));
+        }
+        // Offline / tanpa server: main lokal dari seed lokal, tidak masuk papan peringkat.
         setPending(false);
         run.current.ticket = t;
-        run.current.moves = [encodeMove(level, r, c, false)];
         const first = msReveal(generate(level, r, c, rng(t.seed)), r, c);
         clock.current = { acc: 0, since: Date.now() };
         setStatus("play");
         if (msWon(first.grid)) return win(first.grid);
-        setGrid(first.grid);
+        put(first.grid);
       });
       return;
     }
     const cell = grid[r][c];
     if (cell.flagged) return;
+    const tk = run.current.ticket;
+    if (isSealed(tk)) {
+      if (cell.revealed && chordMask(grid, r, c) === null) return;
+      const q = run.current.queue;
+      if (q.some((a) => a.r === r && a.c === c)) return;
+      q.push({ r, c, chord: cell.revealed });
+      setErr(null);
+      void pump(tk);
+      return;
+    }
     const res = cell.revealed ? msChord(grid, r, c) : msReveal(grid, r, c);
     if (res.grid === grid) return;
-    run.current.moves.push(encodeMove(level, r, c, false));
     if (res.dead) return lose(res.grid);
     if (msWon(res.grid)) return win(res.grid);
-    setGrid(res.grid);
+    put(res.grid);
   };
 
   const flag = (r: number, c: number) => {
+    const grid = gridRef.current;
     if (!grid || status !== "play") return;
     if (grid[r][c].revealed) return dig(r, c); // tandai di angka = chord
     navigator.vibrate?.(12);
-    run.current.moves.push(encodeMove(level, r, c, true));
-    setGrid(msFlag(grid, r, c));
+    // Bendera hanya di klien (juga di ronde tersegel); chord mengirim bendera tetangganya sebagai mask.
+    put(msFlag(grid, r, c));
   };
 
   /* ---------- geometri ---------- */
@@ -528,6 +632,14 @@ export default function Minesweeper() {
         </div>
       </div>
 
+      {err && (
+        <p role="alert" className="mt-2 text-center text-[12px] text-[#d32f2f]">
+          {err}{" "}
+          <button type="button" onClick={() => reset(level)} className="underline underline-offset-2">
+            Mulai ulang
+          </button>
+        </p>
+      )}
       <p className="mt-2 text-center text-[11px] text-[var(--dim)]">
         Klik kanan atau tahan untuk bendera · klik angka yang benderanya pas untuk membuka sekitarnya
       </p>

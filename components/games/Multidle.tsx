@@ -2,18 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { fire } from "@/lib/confetti";
-import { MARK_RANK, scoreGuess, type Mark } from "@/lib/games";
-import { LEN, MODES, isWord, pickAnswers } from "@/lib/multidle";
+import { MARK_RANK, type Mark } from "@/lib/games";
+import { GIVE_UP, LEN, MODES, SEALED, isWord, type Feedback } from "@/lib/multidle";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
-import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
+import { playStep, stepError } from "@/lib/wordplay";
 
 // Dordle / Quordle / Octordle / Sedecordle: satu tebakan dinilai di banyak papan sekaligus (lib/multidle.ts).
 const MODE_KEY = "multidle-mode";
 const winKey = (b: number) => `multidle-wins-${b}`;
 
-/** Ronde aktif: jawaban dibuat dari seed tiket supaya server bisa membuatnya ulang. */
-type Round = { mode: number; ticket: RunTicket; answers: string[] };
+/**
+ * Ronde aktif. Jawaban TIDAK ada di klien: tiap tebakan dinilai server (ronde tersegel) atau, kalau offline,
+ * oleh SEALED dengan seed lokal (lib/wordplay.ts). Jawaban baru diketahui saat ronde selesai.
+ */
+type Round = { mode: number; ticket: RunTicket };
 
 const CLASS: Record<Mark, string> = {
   hit: "bg-[var(--accent)] text-[var(--bg)]",
@@ -41,35 +44,43 @@ export default function Multidle() {
   const [mode, setMode] = useState(0);
   const [round, setRound] = useState<Round | null>(null);
   const [guesses, setGuesses] = useState<string[]>([]);
+  /** Warna tiap tebakan di tiap papan: marks[tebakan][papan] (dari umpan balik). */
+  const [marks, setMarks] = useState<Mark[][][]>([]);
+  /** Jawaban, hanya setelah ronde selesai. */
+  const [answers, setAnswers] = useState<string[] | null>(null);
   const [cur, setCur] = useState("");
   const [msg, setMsg] = useState("");
   const [wins, setWins] = useState(0);
   const [gaveUp, setGaveUp] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState<"" | "stats" | "info">("");
   const req = useRef(0);
+  const sending = useRef(false);
 
   const { boards, rows, name } = MODES[mode];
   const L = LAYOUT[boards];
-  // Selama tiket belum datang (biasanya sekejap) papan tampil kosong dengan jawaban "".
-  const answers = round?.answers ?? Array<string>(boards).fill("");
-  // Papan selesai di tebakan ke-berapa (-1 = belum).
-  const solvedAt = answers.map((a) => guesses.indexOf(a));
+  // Papan selesai di tebakan ke-berapa (-1 = belum): baris yang semuanya hijau.
+  const solvedAt = Array.from({ length: boards }, (_, b) => marks.findIndex((g) => g[b]?.every((m) => m === "hit")));
   const allSolved = solvedAt.every((s) => s >= 0);
   const lost = !allSolved && (gaveUp || guesses.length >= rows);
   const done = allSolved || lost;
 
   const start = useCallback((m: number) => {
     const id = ++req.current;
+    sending.current = false;
     setMode(m);
     setRound(null);
     setGuesses([]);
+    setMarks([]);
+    setAnswers(null);
     setCur("");
     setMsg("");
     setGaveUp(false);
+    setBusy(false);
     setWins(Number(store.get(winKey(MODES[m].boards))) || 0);
     store.set(MODE_KEY, String(m));
-    void getTicket("multidle").then((ticket) => {
-      if (id === req.current) setRound({ mode: m, ticket, answers: pickAnswers(MODES[m].boards, rng(ticket.seed)) });
+    void getTicket("multidle", 4000, String(m)).then((ticket) => {
+      if (id === req.current) setRound({ mode: m, ticket });
     });
   }, []);
 
@@ -80,33 +91,63 @@ export default function Multidle() {
     start(Number.isInteger(m) && m >= 0 && m < MODES.length ? m : 0);
   }, [start]);
 
+  /** Kirim satu langkah; null = gagal (pesan sudah tampil, state ronde tidak berubah). */
+  const send = async (move: string): Promise<Feedback | null> => {
+    if (!round || sending.current) return null;
+    const id = req.current;
+    sending.current = true;
+    setBusy(true);
+    const moves: string[] = [...guesses];
+    const r = await playStep(round.ticket, SEALED, String(round.mode), moves, move);
+    if (id !== req.current) return null;
+    sending.current = false;
+    setBusy(false);
+    if (!r.ok) {
+      setMsg(stepError(r.reason));
+      return null;
+    }
+    const fb = r.feedback as Feedback;
+    if (fb.answers) setAnswers(fb.answers);
+    return fb;
+  };
+
   // Tanpa useCallback: React Compiler yang memoisasi.
-  const submit = () => {
-    if (done) return;
+  const submit = async () => {
+    if (done || busy) return;
     if (cur.length < LEN) return setMsg("Kurang huruf");
     if (!isWord(cur)) return setMsg("Tidak ada di daftar kata");
     if (guesses.includes(cur)) return setMsg("Sudah pernah ditebak");
     if (!round) return setMsg("Memuat soal…");
-    const next = [...guesses, cur];
-    setGuesses(next);
+    const word = cur;
+    const fb = await send(word);
+    if (!fb?.f) return;
+    setGuesses([...guesses, word]);
+    setMarks([...marks, fb.f]);
     setCur("");
     setMsg("");
-    if (round.answers.every((a) => next.includes(a))) {
+    if (fb.won) {
       void fire(false, () => {});
-      // Papan peringkat: server memutar ulang tebakan; skor = menang, seri = tebakan ekstra.
-      void submitRun(round.ticket, { mode: round.mode, guesses: next });
+      // Papan peringkat: server menilai tiap tebakan; skor = menang, seri = tebakan ekstra.
+      void submitRun(round.ticket, {});
       const w = (Number(store.get(winKey(boards))) || 0) + 1;
       store.set(winKey(boards), String(w));
       setWins(w);
     }
   };
 
+  // Menyerah juga dinilai server (ronde selesai, jawaban dibuka).
+  const giveUp = async () => {
+    if (done || busy || !round) return;
+    const fb = await send(GIVE_UP);
+    if (fb?.done) setGaveUp(true);
+  };
+
   const type = (ch: string) => {
-    if (done) return;
+    if (done || busy) return;
     setMsg("");
     setCur((c) => (c.length < LEN ? c + ch : c));
   };
-  const back = () => setCur((c) => c.slice(0, -1));
+  const back = () => !busy && setCur((c) => c.slice(0, -1));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -116,9 +157,9 @@ export default function Multidle() {
       if (e.key === "Enter" && e.target instanceof HTMLButtonElement && !e.target.dataset.key) return;
       if (e.key === "Enter") {
         e.preventDefault();
-        return submit();
+        return void submit();
       }
-      if (e.key === "Backspace") return back();
+      if (e.key === "Backspace") return void back();
       if (/^[a-zA-Z]$/.test(e.key)) type(e.key.toLowerCase());
     };
     window.addEventListener("keydown", onKey);
@@ -128,15 +169,15 @@ export default function Multidle() {
 
   // Status tiap huruf per papan: penilaian terbaik sampai papan itu selesai.
   const boardMarks: Record<string, Mark>[] = [];
-  for (let b = 0; b < answers.length; b++) {
+  for (let b = 0; b < boards; b++) {
     const km: Record<string, Mark> = {};
     const upto = solvedAt[b] >= 0 ? solvedAt[b] + 1 : guesses.length;
     for (let r = 0; r < upto; r++) {
       const g = guesses[r];
-      const marks = scoreGuess(g, answers[b]);
+      const gm = marks[r][b];
       for (let i = 0; i < LEN; i++) {
         const p = km[g[i]];
-        if (!p || MARK_RANK[marks[i]] > MARK_RANK[p]) km[g[i]] = marks[i];
+        if (!p || MARK_RANK[gm[i]] > MARK_RANK[p]) km[g[i]] = gm[i];
       }
     }
     boardMarks.push(km);
@@ -173,8 +214,8 @@ export default function Multidle() {
           ))}
           <button
             type="button"
-            onClick={() => setGaveUp(true)}
-            disabled={done}
+            onClick={() => void giveUp()}
+            disabled={done || busy || !round}
             className={pill + " bg-[var(--card)] text-[var(--dim)] hover:text-[var(--fg)] disabled:opacity-40"}
           >
             Menyerah
@@ -239,7 +280,8 @@ export default function Multidle() {
       )}
 
       <div className={"grid gap-x-3 gap-y-4 sm:gap-x-5 " + L.cols}>
-        {answers.map((a, b) => {
+        {Array.from({ length: boards }, (_, b) => {
+          const a = answers?.[b] ?? "";
           const end = solvedAt[b] >= 0 ? solvedAt[b] + 1 : guesses.length;
           const shown = guesses.slice(0, end);
           const solved = solvedAt[b] >= 0;
@@ -248,15 +290,15 @@ export default function Multidle() {
           const remaining = rows - shown.length - (showInput ? 1 : 0);
           return (
             <div
-              key={`${b}-${a}`}
+              key={b}
               aria-label={`Papan ${b + 1}${solved ? ", selesai" : ""}`}
               className={"flex flex-col gap-[3px] transition-opacity " + (solved && !done ? "opacity-60" : "")}
             >
               {shown.map((g, r) => {
-                const marks = scoreGuess(g, a);
+                const gm = marks[r][b];
                 return (
                   <div key={r} className="grid grid-cols-5 gap-[3px]">
-                    {marks.map((m, i) => (
+                    {gm.map((m, i) => (
                       <span
                         key={i}
                         className={`grid place-content-center rounded-[3px] font-display uppercase leading-none ${L.strip} ${L.text} ${CLASS[m]}`}
@@ -308,7 +350,9 @@ export default function Multidle() {
           <>
             {allSolved
               ? `Semua tertebak dalam ${guesses.length} tebakan! `
-              : `Jawaban: ${answers.filter((_, b) => solvedAt[b] < 0).join(", ").toUpperCase()}. `}
+              : answers
+                ? `Jawaban: ${answers.filter((_, b) => solvedAt[b] < 0).join(", ").toUpperCase()}. `
+                : ""}
             <button onClick={() => start(mode)} className="underline underline-offset-4 hover:text-[var(--fg)]">
               Main lagi
             </button>
@@ -342,7 +386,7 @@ export default function Multidle() {
               </KeyButton>
             ))}
             {i === 2 && (
-              <KeyButton wide label="Enter" onPress={submit}>
+              <KeyButton wide label="Enter" onPress={() => void submit()}>
                 Enter
               </KeyButton>
             )}

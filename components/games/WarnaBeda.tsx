@@ -8,34 +8,45 @@
 // komponen ini hanya mengurus level, skor, dan tampilan.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { boardSeed, CELLS, makeKotak, type Kotak } from "@/lib/kotakwarna";
-import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { boardSeed, CELLS, makeKotak, MAX_RUN_LEVEL, type KotakFeedback } from "@/lib/kotakwarna";
+import { getTicket, stepRun, submitRun, type RunTicket } from "@/lib/player";
+import { stepError } from "@/lib/stepError";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "warnabeda-best";
 const NEXT_DELAY = 380;
-/** Level tertinggi yang masih dikirim ke papan peringkat (plafon papan). */
-const MAX_RUN_LEVEL = 200;
 
 type Phase = "start" | "playing" | "over";
+/** Papan yang tampil. odd = null: ronde tersegel, jawabannya masih di server. */
+type Board = { level: number; colors: string[]; odd: number | null };
+
+/** Ronde tersegel: papan tiap level dari server, kotak yang beda dinilai server. */
+const isSealed = (t: RunTicket | null): t is RunTicket & { token: string; sealed: true } => !!t?.sealed && !!t.token;
+const isColors = (c: unknown): c is string[] => Array.isArray(c) && c.length === CELLS && c.every((x) => typeof x === "string");
+const localBoard = (seed: number, level: number): Board => {
+  const k = makeKotak(boardSeed(seed, level), level);
+  return { level: k.level, colors: k.colors, odd: k.odd };
+};
 
 export default function WarnaBeda() {
   const [phase, setPhase] = useState<Phase>("start");
-  const [board, setBoard] = useState<Kotak>(() => makeKotak(1, 1));
+  const [board, setBoard] = useState<Board>(() => localBoard(1, 1));
   const [level, setLevel] = useState(1);
   const [best, setBest] = useState(0);
   const [newBest, setNewBest] = useState(false);
   const [picked, setPicked] = useState<number | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
   const [starting, setStarting] = useState(false);
 
   const bestRef = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Tiket sesi: papan level L = makeKotak(boardSeed(seed, L), L). picks = kotak yang dipilih tiap level.
+  // Tiket sesi. Tersegel: papan + penilaian dari server. Offline (token null): papan level L =
+  // makeKotak(boardSeed(seed lokal, L), L), tidak dikirim ke papan peringkat.
   const ticket = useRef<RunTicket | null>(null);
-  const picks = useRef<number[]>([]);
+  const gen = useRef(0);
 
   useEffect(() => {
     const b = Math.max(0, Math.floor(Number(store.get(BEST_KEY))) || 0);
@@ -49,17 +60,25 @@ export default function WarnaBeda() {
 
   const startGame = useCallback(async () => {
     if (timer.current) clearTimeout(timer.current);
+    const g = ++gen.current;
     setStarting(true);
     const t = await getTicket("warnabeda");
+    if (g !== gen.current) return;
     setStarting(false);
-    ticket.current = t;
-    picks.current = [];
-    setBoard(makeKotak(boardSeed(t.seed, 1), 1));
+    const v = (isSealed(t) ? t.view : null) as { c?: unknown } | null;
+    if (v && isColors(v.c)) {
+      ticket.current = t;
+      setBoard({ level: 1, colors: v.c, odd: null });
+    } else {
+      ticket.current = { ...t, token: null };
+      setBoard(localBoard(t.seed, 1));
+    }
     setLevel(1);
     setPicked(null);
     setRevealed(false);
     setLocked(false);
     setNewBest(false);
+    setErr(null);
     setPhase("playing");
   }, []);
 
@@ -73,37 +92,68 @@ export default function WarnaBeda() {
       store.set(BEST_KEY, String(lv));
       void fire(false, () => {});
     }
+    // Server menilai dari pilihan di dalam token tersegel; data klien diabaikan.
     const t = ticket.current;
-    if (t && lv <= MAX_RUN_LEVEL) void submitRun(t, { picks: picks.current.slice() });
+    if (isSealed(t) && lv <= MAX_RUN_LEVEL) void submitRun(t, {});
+    ticket.current = null;
   }, []);
+
+  /** Lanjut ke papan berikutnya setelah jeda NEXT_DELAY (pacing sebenarnya dijaga jam server). */
+  const advance = (next: Board) => {
+    timer.current = setTimeout(
+      () => {
+        setLevel(next.level);
+        setBoard(next);
+        setPicked(null);
+        setLocked(false);
+      },
+      NEXT_DELAY,
+    );
+  };
 
   const pick = (i: number) => {
     if (phase !== "playing" || locked) return;
-    picks.current.push(i);
     setPicked(i);
-    if (i !== board.odd) {
-      setLocked(true);
-      finish(level);
+    setLocked(true);
+    setErr(null);
+    const t = ticket.current;
+    if (!isSealed(t)) {
+      if (i !== board.odd) finish(level);
+      else advance(localBoard(t?.seed ?? 0, level + 1));
       return;
     }
+    // Tersegel: benar/salah + papan berikutnya hanya dari server. Gagal = pilihan tidak dihitung.
+    const g = gen.current;
 
-    setLocked(true);
-    const nextLevel = level + 1;
-    timer.current = setTimeout(() => {
-      setLevel(nextLevel);
-      setBoard(makeKotak(boardSeed(ticket.current?.seed ?? 0, nextLevel), nextLevel));
-      setPicked(null);
-      setLocked(false);
-    }, NEXT_DELAY);
+    void stepRun(t, i).then((res) => {
+      if (g !== gen.current) return;
+      const fb = res.ok ? (res.feedback as KotakFeedback | null) : null;
+      if (!res.ok || (fb?.ok !== 0 && fb?.ok !== 1)) {
+        setErr(stepError(res.ok ? "bad-reply" : res.reason));
+        setPicked(null);
+        setLocked(false);
+        return;
+      }
+      if (fb.ok === 0) {
+        setBoard((b) => ({ ...b, odd: fb.odd }));
+        finish(level);
+        return;
+      }
+      setBoard((b) => ({ ...b, odd: i }));
+      if (res.done || !isColors(fb.c)) finish(level);
+      else advance({ level: fb.lv ?? level + 1, colors: fb.c, odd: null });
+    });
   };
 
   const cellState = (i: number) =>
     phase === "over" && revealed && i === board.odd
       ? "ring-4 ring-emerald-500 ring-offset-2 ring-offset-[var(--bg)]"
       : picked === i
-        ? i === board.odd
-          ? "ring-2 ring-emerald-500"
-          : "ring-2 ring-red-500"
+        ? board.odd === null
+          ? "ring-2 ring-[var(--accent)]"
+          : i === board.odd
+            ? "ring-2 ring-emerald-500"
+            : "ring-2 ring-red-500"
         : "";
 
   return (
@@ -182,11 +232,15 @@ export default function WarnaBeda() {
 
       <p className="min-h-5 text-center text-xs text-[var(--dim)]" aria-live="polite">
         {phase === "playing"
-          ? locked && picked !== null && picked !== board.odd
-            ? "Bukan itu — yang berbeda disorot."
-            : locked
-              ? "Benar! Lanjut ke level berikutnya…"
-              : "Kotak mana yang warnanya berbeda?"
+          ? err
+            ? err
+            : locked && picked !== null && board.odd === null
+              ? "Memeriksa…"
+              : locked && picked !== null && picked !== board.odd
+                ? "Bukan itu — yang berbeda disorot."
+                : locked
+                  ? "Benar! Lanjut ke level berikutnya…"
+                  : "Kotak mana yang warnanya berbeda?"
           : "Sembilan kotak, satu warna beda."}
       </p>
 

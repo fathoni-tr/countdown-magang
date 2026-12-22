@@ -2,11 +2,15 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { fire } from "@/lib/confetti";
-import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { getTicket, stepRun, submitRun, type RunTicket } from "@/lib/player";
+import { stepError } from "@/lib/stepError";
 import { store } from "@/lib/storage";
 import {
+  AUTO,
+  MAX_SEALED_MOVES,
   RANK_LABEL,
   SUITS,
+  UNDO,
   allFaceUp,
   autoFinish,
   autoMoveTarget,
@@ -20,15 +24,19 @@ import {
   firstFoundationMove,
   foundationPile,
   getRun,
+  isHidden,
   isWon,
   moveCard,
   moveScore,
+  revealCards,
   timePenalty,
+  viewGame,
   winBonus,
   type Card,
   type Dst,
   type Game,
   type Loc,
+  type SolFeedback,
   type Suit,
 } from "@/lib/solitaire";
 
@@ -223,6 +231,10 @@ function Index({ card, ink, compact }: { card: Card; ink: string; compact: boole
 const CardFace = memo(function CardFace({ card, compact }: { card: Card; compact: boolean }) {
   const ink = color(card) === "red" ? RED : BLACK;
   let body: React.ReactNode;
+  if (card.rank < 1) {
+    // Kartu tersegel yang isinya belum dikirim server: gambar punggung, jangan pernah "muka kosong".
+    return <CardBack />;
+  }
   if (compact) {
     body = <Pip suit={card.suit} x={50} y={93} size={card.rank === 1 ? 54 : 46} fill={ink} />;
   } else if (card.rank === 1) {
@@ -347,6 +359,9 @@ const colX = (geo: Geo, c: number) => geo.p + c * (geo.cw + geo.g);
 type Where = "stock" | "waste" | "foundation" | "tableau";
 type CardPos = { x: number; y: number; z: number; up: boolean; where: Where; loc: Loc | null };
 
+/** Terbuka DAN isinya diketahui klien. Kartu tertutup ronde tersegel (id >= HANDLE) tetap punggung. */
+const faceUp = (c: Card) => c.up && !isHidden(c);
+
 function layout(game: Game, geo: Geo): { pos: Map<number, CardPos>; height: number } {
   const pos = new Map<number, CardPos>();
   game.stock.forEach((c, i) => pos.set(c.id, { x: colX(geo, 0), y: geo.topY, z: 1 + i, up: false, where: "stock", loc: null }));
@@ -359,7 +374,7 @@ function layout(game: Game, geo: Geo): { pos: Map<number, CardPos>; height: numb
       x: colX(geo, 1) + Math.max(0, i - fanStart) * fanStep,
       y: geo.topY,
       z: 100 + i,
-      up: true,
+      up: faceUp(c),
       where: "waste",
       loc: { zone: "waste" },
     }),
@@ -367,7 +382,7 @@ function layout(game: Game, geo: Geo): { pos: Map<number, CardPos>; height: numb
 
   game.foundations.forEach((pile, f) =>
     pile.forEach((c, i) =>
-      pos.set(c.id, { x: colX(geo, 3 + f), y: geo.topY, z: 200 + i, up: true, where: "foundation", loc: { zone: "foundation", pile: f } }),
+      pos.set(c.id, { x: colX(geo, 3 + f), y: geo.topY, z: 200 + i, up: faceUp(c), where: "foundation", loc: { zone: "foundation", pile: f } }),
     ),
   );
 
@@ -375,17 +390,17 @@ function layout(game: Game, geo: Geo): { pos: Map<number, CardPos>; height: numb
   const maxCol = geo.ch * 4.1;
   let tallest = geo.ch * 2.6;
   game.tableau.forEach((pile, t) => {
-    const downs = pile.filter((c) => !c.up).length;
+    const downs = pile.filter((c) => !faceUp(c)).length;
     const ups = pile.length - downs;
     let uOff = geo.uOff;
     const natural = downs * geo.dOff + Math.max(0, ups - 1) * uOff + geo.ch;
     if (natural > maxCol && ups > 1) uOff = Math.max(geo.ch * 0.15, (maxCol - geo.ch - downs * geo.dOff) / (ups - 1));
     let y = geo.tabY;
     pile.forEach((c, i) => {
-      pos.set(c.id, { x: colX(geo, t), y, z: 300 + i, up: c.up, where: "tableau", loc: { zone: "tableau", pile: t, index: i } });
-      y += c.up ? uOff : geo.dOff;
+      pos.set(c.id, { x: colX(geo, t), y, z: 300 + i, up: faceUp(c), where: "tableau", loc: { zone: "tableau", pile: t, index: i } });
+      y += faceUp(c) ? uOff : geo.dOff;
     });
-    const h = pile.length ? y - (pile[pile.length - 1].up ? uOff : geo.dOff) - geo.tabY + geo.ch : 0;
+    const h = pile.length ? y - (faceUp(pile[pile.length - 1]) ? uOff : geo.dOff) - geo.tabY + geo.ch : 0;
     tallest = Math.max(tallest, h);
   });
   return { pos, height: Math.ceil(geo.tabY + tallest + geo.p + 4) };
@@ -395,8 +410,9 @@ function layout(game: Game, geo: Geo): { pos: Map<number, CardPos>; height: numb
 /* Komponen                                                            */
 /* ------------------------------------------------------------------ */
 
-/** log = langkah pemain sejak pembagian (lib/solitaire.ts encodeMove), dikirim ke server saat menang. */
 type Play = { game: Game; score: number; log: number[] };
+/** Papan + riwayat undo sebelum satu langkah tersegel; dipulihkan kalau server menolak langkah itu. */
+type Snap = { play: Play; history: Play[] };
 type Drag = {
   loc: Loc;
   ids: number[];
@@ -414,10 +430,18 @@ const SUIT_NAME: Record<Suit, string> = { S: "sekop", H: "hati", D: "wajik", C: 
 const dstKey = (d: Dst | null) => (d ? `${d.zone[0]}${d.pile}` : "");
 const slotOf = (d: Dst) => (d.zone === "foundation" ? `f${d.pile}` : `t${d.pile}`);
 
+/** Ronde tersegel: kartu tertutup hanya di server (lib/solitaire.ts sealedView / sealedStep). */
+const isSealed = (t: RunTicket | null): t is RunTicket & { token: string; sealed: true } => !!t?.sealed && !!t.token;
+/** Jarak antar-langkah yang dikirim; sedikit di atas minStepMs verifier (150 ms). */
+const STEP_GAP_MS = 170;
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+
 export default function Solitaire() {
   const [play, setPlay] = useState<Play | null>(null);
   const [history, setHistory] = useState<Play[]>([]);
   const [seed, setSeed] = useState(0);
+  const [sealed, setSealed] = useState(false);
+  // Selesai otomatis ronde tersegel: "ask" = menunggu server, "go" = disetujui (semua kartu sudah dibuka).
   const [drawMode, setDrawMode] = useState<1 | 3>(1);
   const [elapsed, setElapsed] = useState(0);
   const [started, setStarted] = useState(false);
@@ -441,6 +465,10 @@ export default function Solitaire() {
   // tiket yang datang terlambat untuk pembagian lama diabaikan.
   const ticket = useRef<RunTicket | null>(null);
   const round = useRef(0);
+  /** Antrean langkah tersegel: langkah dikirim berurutan, tidak menumpuk. */
+  const stepChain = useRef<Promise<void>>(Promise.resolve());
+  /** AUTO (selesai otomatis) sudah dikirim untuk ronde ini. */
+  const autoAsked = useRef(false);
 
   const game = play?.game ?? null;
   const won = !!game && isWon(game);
@@ -455,10 +483,10 @@ export default function Solitaire() {
 
   /* ---------- permainan baru / ulang ---------- */
 
-  const begin = useCallback((s: number, draw: 1 | 3) => {
+  const begin = useCallback((s: number, draw: 1 | 3, pre?: Game | null) => {
     setSeed(s);
     setDrawMode(draw);
-    setPlay({ game: deal(s, draw), score: 0, log: [] });
+    setPlay({ game: pre ?? deal(s, draw), score: 0, log: [] });
     setHistory([]);
     setElapsed(0);
     setStarted(false);
@@ -469,6 +497,7 @@ export default function Solitaire() {
     setNote("");
     drag.current = null;
     cheered.current = false;
+    autoAsked.current = false;
     counted.current = false;
   }, []);
 
@@ -481,10 +510,13 @@ export default function Solitaire() {
       setPlay(null);
       setHistory([]);
       setResult(null);
-      void getTicket("solitaire").then((t) => {
+      void getTicket("solitaire", 4000, String(draw)).then((t) => {
         if (round.current !== my) return;
         ticket.current = t;
-        begin(t.seed, draw);
+        // Ronde tersegel: kartu tertutup hanya di server; papan awal dari view tiket.
+        const board = t.sealed && t.token && t.view ? viewGame(t.view, draw) : null;
+        setSealed(!!t.sealed && !!t.token);
+        begin(t.seed, draw, board);
       });
     },
     [begin],
@@ -547,20 +579,56 @@ export default function Solitaire() {
     }
   };
 
+  /**
+   * Kirim satu langkah ke server ronde tersegel (urut, berjarak STEP_GAP_MS) dan buka kartu yang
+   * baru terlihat dari umpan baliknya. Server menolak -> papan dikembalikan ke `snap`.
+   */
+  const pushStep = useCallback((code: number, snap: Snap) => {
+    const t = ticket.current;
+    if (!isSealed(t)) return;
+    stepChain.current = stepChain.current.then(async () => {
+      if (ticket.current !== t) return;
+      await sleep(STEP_GAP_MS);
+      const r = await stepRun(t, code);
+      if (ticket.current !== t) return;
+      if (r.ok) {
+        const pairs = (r.feedback as SolFeedback | null)?.r ?? [];
+        if (pairs.length) {
+          const known = new Map(pairs);
+          setPlay((p) => (p ? { ...p, game: revealCards(p.game, known) } : p));
+        }
+        if (r.done) setPlay((p) => (p ? { ...p, game: autoFinish(p.game) } : p));
+        return;
+      }
+      if (r.reason === "local") return;
+      setPlay(snap.play);
+      setHistory(snap.history);
+      setNote(stepError(r.reason));
+      ticket.current = null;
+      setSealed(false);
+    });
+  }, []);
+
   const tryMove = (from: Loc, to: Dst): boolean => {
     if (!play) return false;
+    if (sealed && play.log.length >= MAX_SEALED_MOVES) return false;
     const next = moveCard(play.game, from, to);
     if (!next) return false;
+    const snap: Snap = { play, history };
     apply({ game: next, score: play.score + moveScore(play.game, from, to), log: [...play.log, encodeMove(from, to)] });
+    pushStep(encodeMove(from, to), snap);
     return true;
   };
 
   const drawFromStock = () => {
     if (!play || won || autoplay) return;
+    if (sealed && play.log.length >= MAX_SEALED_MOVES) return;
     const g = play.game;
     const next = drawStock(g);
     if (next === g) return;
+    const snap: Snap = { play, history };
     apply({ game: next, score: play.score + drawScore(g), log: [...play.log, 0] });
+    pushStep(0, snap);
   };
 
   const undo = () => {
@@ -569,8 +637,10 @@ export default function Solitaire() {
     setDragIds(null);
     setHover(null);
     setHint(null);
+    const snap: Snap = { play: play!, history };
     setPlay(history[history.length - 1]);
     setHistory((h) => h.slice(0, -1));
+    pushStep(UNDO, snap);
   };
 
   const showHint = () => {
@@ -594,8 +664,8 @@ export default function Solitaire() {
   const switchDraw = (d: 1 | 3) => {
     if (d === drawMode) return;
     store.set(DRAW_KEY, String(d));
-    // Belum ada langkah: bagian kartu sama, cuma aturan ambilnya yang berubah.
-    if (started || history.length || !play) fresh(d);
+    // Ronde tersegel: aturan ambil ikut di tiket (?o=), jadi selalu minta pembagian baru.
+    if (sealed || started || history.length || !play) fresh(d);
     else begin(seed, d);
   };
 
@@ -603,6 +673,13 @@ export default function Solitaire() {
 
   useEffect(() => {
     if (!autoplay || !play || dragIds) return;
+    if (sealed) {
+      // Ronde tersegel: server yang menuntaskan sisanya (AUTO) dan mengembalikan papan akhir.
+      if (autoAsked.current) return;
+      autoAsked.current = true;
+      pushStep(AUTO, { play, history });
+      return;
+    }
     const t = setTimeout(() => {
       const g = play.game;
       const mv = firstFoundationMove(g);
@@ -616,7 +693,7 @@ export default function Solitaire() {
       }
     }, 95);
     return () => clearTimeout(t);
-  }, [autoplay, play, dragIds]);
+  }, [autoplay, play, dragIds, sealed, pushStep, history]);
 
   /* ---------- menang ---------- */
 
@@ -636,8 +713,8 @@ export default function Solitaire() {
     setStats((s) => ({ ...s, wins, best, bestScore }));
     setResult({ secs, score: final, bonus, record: prevBest === 0 || secs < prevBest });
     void fire(false, () => {});
-    // Server memutar ulang log dari pembagian seed tiket; waktu papan peringkat = jam server.
-    if (ticket.current) void submitRun(ticket.current, { draw: play.game.draw, log: play.log });
+    // Ronde tersegel: skor = hasil pemutaran ulang langkah di server, waktu = jam server.
+    if (ticket.current) void submitRun(ticket.current, {});
     ticket.current = null;
   }, [won, play, elapsed]);
 
