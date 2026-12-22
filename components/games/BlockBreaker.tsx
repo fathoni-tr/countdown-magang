@@ -30,7 +30,7 @@ import {
   type GameEvent,
   type PowerKind,
 } from "@/lib/blockbreaker";
-import { ticketPool } from "@/lib/arcaderun";
+import { NextTicket } from "@/lib/nextticket";
 import { fire } from "@/lib/confetti";
 import { InputLog } from "@/lib/inputlog";
 import { submitRun, type RunTicket } from "@/lib/player";
@@ -39,7 +39,7 @@ import { store } from "@/lib/storage";
 
 const BEST_KEY = "blockbreaker-best";
 const TWO_PI = Math.PI * 2;
-const tickets = ticketPool("blockbreaker");
+const tickets = new NextTicket("blockbreaker");
 
 type Phase = "start" | "playing" | "paused" | "clear" | "over";
 

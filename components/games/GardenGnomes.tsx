@@ -741,6 +741,8 @@ type Sim = {
   upright: number;
   /** Tiket papan peringkat sesi ini (null = taman lokal, sesi tidak dikirim). */
   ticket: RunTicket | null;
+  /** Tiket sesi ini sudah datang (atau gagal): taman sudah pasti, boleh melempar. */
+  ready: boolean;
   /** Lemparan sesi ini persis seperti yang dikirim: [sudut bulat, tenaga persen bulat]. */
   log: ThrowInput[];
   /** Nomor sesi, supaya tiket yang datang terlambat tidak dipakai sesi lain. */
@@ -771,6 +773,7 @@ const freshSim = (): Sim => ({
   still: false,
   upright: 0,
   ticket: null,
+  ready: false,
   log: [],
   session: 0,
 });
@@ -784,15 +787,17 @@ function submitSession(S: Sim) {
 
 /**
  * Sesi baru: taman lokal dulu supaya langsung tampil, lalu diganti taman dari seed tiket begitu
- * tiket datang -- asalkan belum ada lemparan (biasanya tiket sudah siap lebih dulu).
+ * tiket datang. Lemparan menunggu tiket (biasanya sudah siap lebih dulu) supaya sesi tidak gugur.
  */
 function newSession(S: Sim) {
   const id = ++S.session;
   S.course = createCourse((Math.random() * 2 ** 31) | 0);
   S.ticket = null;
+  S.ready = false;
   S.log = [];
   void tickets.take().then((t) => {
-    if (S.session !== id || S.log.length > 0 || S.phase !== "aim") return;
+    if (S.session !== id) return;
+    S.ready = true;
     S.ticket = t;
     S.course = createCourse(t.seed);
     S.hits.clear();
@@ -839,6 +844,11 @@ export default function GardenGnomes() {
   const throwNow = useCallback(() => {
     const S = simRef.current;
     if (S.phase !== "aim" || S.paused) return;
+    if (!S.ready) {
+      S.charge = null;
+      S.drag = null;
+      return;
+    }
     // Sudut derajat bulat dan tenaga persen bulat: persis nilai yang diputar ulang server.
     S.angle = Math.round(clampAngle(S.angle));
     const pct = Math.round(clampPower(S.power) * 100);

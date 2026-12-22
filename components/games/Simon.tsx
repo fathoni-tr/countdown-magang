@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { NextTicket } from "@/lib/nextticket";
+import { submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
 import {
@@ -21,8 +22,7 @@ import {
 const BEST_KEY = "simon-best";
 const MUTE_KEY = "simon-mute";
 const STRICT_KEY = "simon-strict";
-/** Tiket yang disiapkan lebih tua dari ini diminta ulang (tiket server kedaluwarsa 4 jam). */
-const TICKET_FRESH_MS = 10 * 60_000;
+const tickets = new NextTicket("simon");
 
 /* ----------------------------------------------------------------- audio */
 
@@ -139,7 +139,6 @@ export default function Simon() {
   // Nilai terbaru untuk callback penjadwal (setTimeout menangkap closure lama).
   const live = useRef({ phase: "idle" as Phase, seq: [] as Pad[], pos: 0, completed: 0, chances: CHANCES, strict: false, muted: false, best: 0 });
   // Tiket ronde (seed server) dan rekaman tekanan pemain untuk /api/run.
-  const ticketRef = useRef<{ t: RunTicket; at: number } | null>(null);
   const roundRef = useRef<{ ticket: RunTicket; rand: () => number; attempts: Pad[][][]; cur: Pad[] } | null>(null);
   // Naik tiap "Mulai" supaya await tiket yang telat tidak memulai ronde ganda.
   const startSeq = useRef(0);
@@ -159,11 +158,7 @@ export default function Simon() {
   }, []);
 
   // Tiket sudah diminta sebelum pemain menekan "Mulai" supaya klik tetap seketika.
-  useEffect(() => {
-    void getTicket("simon").then((t) => {
-      ticketRef.current ??= { t, at: Date.now() };
-    });
-  }, []);
+  useEffect(() => tickets.warm(), []);
 
   const clearTimers = useCallback(() => {
     for (const t of timers.current) window.clearTimeout(t);
@@ -235,12 +230,8 @@ export default function Simon() {
       commitAttempt();
       roundRef.current = null;
       // Tanpa token (offline / tiket lokal) submitRun tidak mengirim apa pun.
-      void submitRun(r.ticket, { levels: r.attempts });
+      void submitRun(r.ticket, { levels: r.attempts, strict: live.current.strict });
     }
-    // Siapkan tiket ronde berikutnya sambil pemain melihat hasil.
-    void getTicket("simon").then((t) => {
-      ticketRef.current ??= { t, at: Date.now() };
-    });
     if (done > live.current.best) {
       live.current.best = done;
       setBest(done);
@@ -287,9 +278,7 @@ export default function Simon() {
     const mine = ++startSeq.current;
     clearTimers();
     // Tiket ronde: seed server dipakai untuk seluruh urutan. Offline -> tiket lokal (tidak dikirim).
-    const cached = ticketRef.current;
-    ticketRef.current = null;
-    const ticket = (cached && Date.now() - cached.at < TICKET_FRESH_MS ? cached.t : null) ?? (await getTicket("simon"));
+    const ticket = await tickets.take();
     if (mine !== startSeq.current) return; // "Mulai" lain sudah menggantikan ronde ini
     const rand = rng(ticket.seed);
     roundRef.current = { ticket, rand, attempts: [[]], cur: [] };

@@ -8,7 +8,7 @@
 // image-rendering: pixelated, jadi tiap piksel sprite tetap kotak tajam.
 // Warna dibaca dari variabel tema setiap frame, jadi ganti tema langsung ikut.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ticketPool } from "@/lib/arcaderun";
+import { NextTicket } from "@/lib/nextticket";
 import { InputLog } from "@/lib/inputlog";
 import {
   BOOM,
@@ -50,7 +50,7 @@ import { submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
 const BEST_KEY = "spaceinvaders-best";
-const tickets = ticketPool("spaceinvaders");
+const tickets = new NextTicket("spaceinvaders");
 const DIGITS = [
   "###,#.#,#.#,#.#,###",
   ".#.,##.,.#.,.#.,###",

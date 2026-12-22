@@ -17,7 +17,7 @@ import {
   type Hit,
   type SizeId,
 } from "@/lib/colortiles";
-import { ticketPool } from "@/lib/arcaderun";
+import { NextTicket } from "@/lib/nextticket";
 import { fire } from "@/lib/confetti";
 import { submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
@@ -28,7 +28,7 @@ const MARK_KEY = "colortiles-marks";
 const bestKey = (s: SizeId) => `colortiles-best-${s}`;
 
 /** Tiket ronde: disiapkan di latar belakang supaya ronde baru tidak menunggu jaringan. */
-const pool = ticketPool("colortiles");
+const pool = new NextTicket("colortiles");
 
 type Phase = "ready" | "play" | "paused" | "over";
 type End = "time" | "stuck" | "clear";

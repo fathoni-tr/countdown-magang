@@ -68,6 +68,9 @@ export default function BluePuzzle() {
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ text: string; retry?: boolean } | null>(null);
   const session = useRef<Session | null>(null);
+  // Nomor permintaan sesi: balasan yang bukan dari permintaan terakhir dibuang. Tanpa ini sesi yang
+  // tersimpan bisa berbeda dari papan yang tampil, dan server menolak jawaban yang sebenarnya benar.
+  const req = useRef(0);
   // Klik bersih papan ini (sel yang diklik ganjil kali), dikirim ke server saat level selesai.
   const mask = useRef<boolean[]>([]);
 
@@ -90,9 +93,11 @@ export default function BluePuzzle() {
     setSessionLevel(ss?.level ?? null);
   }, []);
 
-  /** Sesi baru dari level 1. Offline / gagal -> tanpa sesi (semua papan latihan). */
-  const startSession = useCallback(async (): Promise<Session | null> => {
+  /** Sesi baru dari level 1. null = offline / gagal (semua papan latihan); undefined = sudah digantikan permintaan lain. */
+  const startSession = useCallback(async (): Promise<Session | null | undefined> => {
+    const id = ++req.current;
     const t = await getTicket("bluepuzzle");
+    if (id !== req.current) return undefined;
     const v = t.view as { lv?: unknown; b?: unknown } | undefined;
     if (!isSealed(t) || v?.lv !== 1 || !hexBoard(v.b, gridSize(1))) {
       adopt(null);
@@ -118,10 +123,10 @@ export default function BluePuzzle() {
       enter(saved);
       return;
     }
-    let live = true;
-    void startSession().then((ss) => live && enter(ss));
+    const seq = req;
+    void startSession().then((ss) => ss !== undefined && enter(ss));
     return () => {
-      live = false;
+      seq.current++;
     };
   }, [newBoard, startSession, adopt]);
 
@@ -252,6 +257,11 @@ export default function BluePuzzle() {
           {msg?.retry && (
             <button onClick={() => void sendLevel()} className="underline underline-offset-4 text-[var(--accent)] hover:text-[var(--fg)]">
               Kirim ulang
+            </button>
+          )}
+          {!ranked && sessionLevel !== null && ready && !saving && (
+            <button onClick={() => goTo(sessionLevel)} className="underline underline-offset-4 text-[var(--accent)] hover:text-[var(--fg)]">
+              Lanjut peringkat (level {sessionLevel})
             </button>
           )}
           <button onClick={restart} disabled={saving} className="underline underline-offset-4 hover:text-[var(--fg)] disabled:opacity-40">
