@@ -109,6 +109,78 @@ export const THEMES: Theme[] = [
     words: ["seruling", "angklung", "gamelan", "kendang", "sasando", "ukulele", "trompet", "saksofon", "keyboard", "suling", "kecapi", "rebana", "gitar"],
     spans: ["melodi", "orkestra", "harmoni"],
   },
+  {
+    id: "bumbu",
+    title: "Bumbu Dapur",
+    words: ["ketumbar", "kemiri", "lengkuas", "kunyit", "kencur", "merica", "bawang", "cabai", "serai", "terasi", "cengkih", "jahe", "pala", "garam", "kemangi"],
+    spans: ["rempah", "penyedap", "masakan"],
+  },
+  {
+    id: "sayur",
+    title: "Sayuran",
+    words: ["bayam", "kangkung", "wortel", "kubis", "buncis", "terong", "timun", "brokoli", "kentang", "selada", "tomat", "labu", "lobak", "pare", "seledri", "sawi", "kecambah", "labusiam", "kecipir", "kailan", "rebung", "jamur"],
+    spans: ["nabati", "berserat", "lalapan", "sayuran"],
+  },
+  {
+    id: "laut",
+    title: "Hewan Laut",
+    words: ["gurita", "kepiting", "udang", "kerang", "teripang", "penyu", "paus", "cumicumi", "lobster", "tongkol", "kakap", "kerapu", "tenggiri"],
+    spans: ["lautan", "bahari", "samudra"],
+  },
+  {
+    id: "burung",
+    title: "Jenis Burung",
+    words: ["merpati", "kenari", "elang", "gagak", "bangau", "kakaktua", "merak", "pipit", "jalak", "kutilang", "angsa", "camar", "perkutut", "rajawali", "pelikan"],
+    spans: ["unggas", "bersayap", "kicauan"],
+  },
+  {
+    id: "alam",
+    title: "Bentang Alam",
+    words: ["gunung", "sungai", "danau", "pantai", "lembah", "bukit", "hutan", "sawah", "tebing", "muara", "rawa", "teluk", "pulau", "kawah", "jurang", "samudra", "tanjung", "gletser", "daratan", "perairan", "pesisir", "ngarai", "sabana"],
+    spans: ["panorama", "alamraya", "geografi"],
+  },
+  {
+    id: "perabot",
+    title: "Perabot Rumah",
+    words: ["lemari", "kursi", "meja", "sofa", "kasur", "bantal", "guling", "cermin", "karpet", "tirai", "lampu", "bufet", "gorden", "selimut", "ranjang", "wastafel", "televisi", "akuarium", "kelambu", "lukisan", "etalase", "brankas", "kulkas"],
+    spans: ["perabot", "furnitur", "perabotan"],
+  },
+  {
+    id: "dapur",
+    title: "Peralatan Dapur",
+    words: ["wajan", "panci", "sendok", "garpu", "piring", "mangkuk", "pisau", "talenan", "cobek", "ulekan", "kompor", "spatula", "saringan", "parutan", "dandang", "kukusan"],
+    spans: ["memasak", "perkakas", "peralatan"],
+  },
+  {
+    id: "olahraga",
+    title: "Olahraga",
+    words: ["renang", "tinju", "voli", "basket", "tenis", "catur", "senam", "panahan", "silat", "karate", "futsal", "golf", "anggar", "gulat", "judo", "selancar", "maraton", "berkuda", "softbol"],
+    spans: ["atletik", "olahraga", "kebugaran"],
+  },
+  {
+    id: "pakaian",
+    title: "Pakaian",
+    words: ["kemeja", "celana", "jaket", "sweter", "kebaya", "sarung", "daster", "gamis", "rompi", "jubah", "peci", "topi", "dasi", "piama", "mantel", "kerudung", "kardigan", "seragam", "celemek"],
+    spans: ["busana", "sandang", "pakaian"],
+  },
+  {
+    id: "bunga",
+    title: "Bunga",
+    words: ["mawar", "melati", "anggrek", "kamboja", "teratai", "kenanga", "tulip", "dahlia", "aster", "bugenvil", "cempaka", "seroja", "sakura", "lili", "lavender"],
+    spans: ["kuntum", "puspita", "kembang"],
+  },
+  {
+    id: "minuman",
+    title: "Minuman",
+    words: ["kopi", "susu", "jamu", "bandrek", "bajigur", "wedang", "sirup", "limun", "cokelat", "yogurt", "dawet", "sekoteng", "soda", "cincau", "koktail", "markisa", "serbat", "secang", "rosela"],
+    spans: ["dahaga", "minuman", "kesegaran"],
+  },
+  {
+    id: "kota-sumatra",
+    title: "Kota di Sumatra",
+    words: ["medan", "padang", "jambi", "bengkulu", "binjai", "dumai", "sibolga", "langsa", "sabang", "solok", "pariaman", "metro", "kisaran", "bireuen", "kotabumi", "tarutung", "takengon", "muaradua"],
+    spans: ["minang", "andalas", "sumatra"],
+  },
 ];
 export type Rng = () => number;
 

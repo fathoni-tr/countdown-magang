@@ -12,6 +12,10 @@ import { NEW as NEW_1 } from "./krillion-data/new-1";
 import { NEW as NEW_2 } from "./krillion-data/new-2";
 import { NEW as NEW_3 } from "./krillion-data/new-3";
 import { NEW as NEW_4 } from "./krillion-data/new-4";
+import { NEW as NEW_5 } from "./krillion-data/new-5";
+import { NEW as NEW_6 } from "./krillion-data/new-6";
+import { NEW as NEW_7 } from "./krillion-data/new-7";
+import { NEW as NEW_8 } from "./krillion-data/new-8";
 
 /** Batas lama jumlah jawaban per prompt (dipertahankan untuk kompatibilitas). */
 export const MAX_ANSWERS = 10;
@@ -223,7 +227,7 @@ const pending: Record<string, Extra[]> = {};
 const queue = (id: string, x: Extra) => (pending[id] ??= []).push(x);
 
 for (const src of sources) for (const [id, x] of Object.entries(src)) queue(id, x);
-for (const n of [...NEW_1, ...NEW_2, ...NEW_3, ...NEW_4]) {
+for (const n of [...NEW_1, ...NEW_2, ...NEW_3, ...NEW_4, ...NEW_5, ...NEW_6, ...NEW_7, ...NEW_8]) {
   if (PROMPTS.some((p) => p.id === n.id)) {
     ALIAS_ERRORS.push(`prompt ganda: ${n.id}`);
     continue;
