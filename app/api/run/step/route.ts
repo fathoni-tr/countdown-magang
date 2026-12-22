@@ -42,6 +42,7 @@ export async function POST(req: Request) {
   if (!o.ok) return json({ reason: o.reason }, 400);
   const st = o.st;
   const sp = v.sealed;
+  if (sp.draw && st.q === undefined) return json({ reason: "expired" }, 400);
   if (st.d || st.m.length >= sp.maxMoves) return json({ reason: "over" }, 409);
   // Jam server: bot tidak bisa memadatkan langkah (tiket boleh ditimbun, langkah tidak).
   const wait = sp.stepMs?.(st.o, st.m, b.move) ?? sp.minStepMs;
@@ -50,7 +51,7 @@ export async function POST(req: Request) {
 
   let r: StepResult | null;
   try {
-    r = await sp.step(st.s, st.o, st.m, b.move);
+    r = await sp.step(st.s, st.o, st.m, b.move, st.q);
   } catch {
     r = null;
   }

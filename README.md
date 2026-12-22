@@ -99,6 +99,16 @@ Client-submitted numbers are never stored. A round is a server story:
 
 Residual: there are no accounts, so one person can still create many names, each with its own caps. Games whose full state is public (Sudoku, 2048, action games, Puzzle 15, ...) can still be solved by a scripted player at human speed — that is bounded only by pacing, caps, and the "can I prove the round" rule. Games whose answer is an image (Ishihara plates, flags, silhouettes, Wikimedia photos) can still be read by a computer-vision bot.
 
+### Question banks
+
+The ranked questions **and answers** for Connect, Phrazle, Mothshot, GeoGuesser and GeoGuesser Timeline are JSON files on the [`soal` branch](https://github.com/fathoni-tr/countdown-magang/tree/soal). Edit them on GitHub: production re-reads them at most every 5 minutes (GitHub's own cache can add about 5 more), without a deploy. `lib/runs/bank.ts` checks every file; if GitHub is down or a file is invalid, the last valid version stays in use.
+
+- Run `npm run soal` after editing. It checks each file, names the broken entry, and refreshes the fallback copies in `lib/runs/data/`.
+- Connect: only append. Its position in the list is the key that makes a puzzle count once per player.
+- The drawn questions are sealed inside the round token, so editing a bank never disturbs a round in progress.
+- The browser never receives these files. Offline play uses the small public `PRACTICE` lists in `lib/<game>.ts` (photos in `public/latihan/`) and is not ranked.
+- The files are readable by anyone who finds this repository. To close that, make the repository private and send a read-only GitHub token from `fetchBank`.
+
 No table seed is needed for Krillion: the server inserts the built-in answers from `lib/krillion.ts` lazily on first use.
 
 ## Using it for your own internship
@@ -171,6 +181,7 @@ lib/
   runs/                Round tickets + one server-side verifier per game (runs/games/<id>.ts)
   runs/sealed.ts       Sealed rounds: AES-GCM ticket holding the secret seed and the judged moves
   runs/guess.ts        Sealed-round helper for "one answer in N guesses" games
+  runs/bank.ts         Server-only question banks, read from the `soal` branch (fallback: runs/data/)
   http.ts              Capped body reads and per-IP rate limiting for API routes
   krillion-store.ts    Krillion answer storage: Supabase or memory
   game-list.ts         Game ids, names, categories, and links
@@ -183,12 +194,14 @@ lib/
 assets/fonts/          Fonts for the preview image (OFL)
 public/
   data/                Holiday lists
+  latihan/             Photos for offline practice rounds
   sw.js                Service worker (network-first; skips /api/)
   icon-192.png, icon-512.png
 scripts/
   closeword-build.mjs  Generates lib/closeword-data/
   gen-geo.mjs          Generates lib/geo/countries.ts
   krillion-sim.ts      Checks which typed answers Krillion does not know
+  soal.ts              Checks the `soal` branch and refreshes lib/runs/data/ (npm run soal)
 supabase/
   verified-runs.sql    Verified leaderboard tables, submit_run, start_run and advance_run RPCs
   purge-cheaters.sql   Bans a name and deletes its scores

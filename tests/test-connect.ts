@@ -1,7 +1,9 @@
 // Self-check data & logika Connect. Jalankan: npx tsx tests/test-connect.ts
 import assert from "node:assert/strict";
 import { COLORS, HINT, MAX_MISTAKES, PRACTICE, allWords, connectReplay, connectStep, decodeUsed, encodeUsed, judge, pickPuzzle, shuffle } from "../lib/connect";
-import { PUZZLES } from "../lib/runs/data/connect";
+import { BUNDLED } from "../lib/runs/bank";
+
+const PUZZLES = BUNDLED.connect;
 
 assert.ok(PUZZLES.length >= 20, "bank server minimal 20 teka-teki");
 assert.ok(PRACTICE.length >= 3, "bank latihan minimal 3 teka-teki");
@@ -55,7 +57,8 @@ assert.equal(encodeUsed([]), "");
 assert.equal(encodeUsed([0, 1, 2, 3, 5]), "f2");
 assert.deepEqual(decodeUsed("f2"), [0, 1, 2, 3, 5]);
 assert.deepEqual(decodeUsed(encodeUsed([20, 3, 7])), [3, 7, 20]);
-assert.equal(encodeUsed([4, 999, -1, 1.5]), "01", "indeks aneh dibuang");
+assert.equal(encodeUsed([4, 999, 128, -1, 1.5]), "01", "indeks aneh dibuang");
+assert.deepEqual(decodeUsed(encodeUsed([64, 127])), [64, 127], "bank boleh tumbuh sampai 128 soal");
 
 // Langkah ronde (dipakai server & klien offline).
 const wrong = [...p[0].words.slice(0, 3), p[1].words[0]];

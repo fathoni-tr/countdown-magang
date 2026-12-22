@@ -10,18 +10,23 @@ import { VERIFIERS } from "../lib/runs/registry";
 import { GAMES } from "../lib/leaderboard";
 import { GET as runGET, POST as runPOST } from "../app/api/run/route";
 import { HINT as C_HINT, encodeUsed, judge as connectJudge } from "../lib/connect";
-import { PUZZLES as CONNECT } from "../lib/runs/data/connect";
-import { puzzleIndex } from "../lib/runs/games/connect";
-import { HINT as P_HINT, ROWS as PHRAZLE_ROWS, lettersOnly } from "../lib/phrazle";
-import { phraseOf } from "../lib/runs/games/phrazle";
+import { BUNDLED } from "../lib/runs/bank";
+import { drawFrom } from "../lib/runs/games/connect";
+import { HINT as P_HINT, ROWS as PHRAZLE_ROWS, lettersOnly, pickPhrase } from "../lib/phrazle";
 import { HINT as S_HINT, dailyPuzzle } from "../lib/strands";
 import { liveDays, puzzleFor } from "../lib/runs/games/strands";
 import { HINT_PENALTY, LEVELS, makeBoard, type Difficulty } from "../lib/wordsearch";
 import { PUZZLES as CRYPTO, lettersOf, solve } from "../lib/cryptarithm";
-import { FACTS, MAX_POINTS, ROUND, judge as mothJudge, ln, pickRound } from "../lib/mothshot";
+import { MAX_POINTS, ROUND, judge as mothJudge, ln, pickRound } from "../lib/mothshot";
 
 const NOW = 1_800_000_000_000;
-const ctx = (seed: number, ageMs = 600_000): RunCtx => ({ seed, issuedAt: NOW - ageMs, now: NOW, ageMs });
+const CONNECT = BUNDLED.connect;
+const ctx = (seed: number, ageMs = 600_000, q?: unknown): RunCtx => ({ seed, issuedAt: NOW - ageMs, now: NOW, ageMs, q });
+// Soal di dalam token (SealedSpec.draw), dari bank yang sama dengan server.
+const puzzleIndex = (seed: number, opt: string) => drawFrom(CONNECT, seed, opt).i;
+const phraseOf = (seed: number) => pickPhrase(BUNDLED.phrazle, rng(seed));
+const cctx = (seed: number) => ctx(seed, undefined, drawFrom(CONNECT, seed, ""));
+const pctx = (seed: number) => ctx(seed, undefined, phraseOf(seed));
 const run = (game: string, data: unknown, c: RunCtx) => {
   const v = VERIFIERS[game] as Verifier;
   return v.verify(JSON.parse(JSON.stringify(data)), c) as RunResult | null;
@@ -41,20 +46,20 @@ for (const seed of seeds.slice(0, 4)) {
   const wrong = [...p[0]!.words.slice(0, 3), p[1]!.words[0]!];
   assert.equal(connectJudge(p, wrong, []).kind, "oneaway");
   const moves = [wrong, C_HINT, ...p.map((g) => [...g.words].reverse())];
-  assert.deepEqual(run("connect", d(moves), ctx(seed)), { score: 1, best: 1, round: `s${pi}` });
+  assert.deepEqual(run("connect", d(moves), cctx(seed)), { score: 1, best: 1, round: `s${pi}` });
   const lose = p[1]!.words.map((w) => [...p[0]!.words.slice(0, 3), w]);
-  assert.deepEqual(run("connect", d(lose), ctx(seed)), { score: 0, round: `s${pi}` }, "kalah tetap tercatat");
-  assert.equal(run("connect", d(moves.slice(0, 3)), ctx(seed)), null, "belum selesai");
-  assert.equal(run("connect", d([...moves, wrong]), ctx(seed)), null, "langkah setelah menang");
-  assert.equal(run("connect", d([wrong, wrong, ...p.map((g) => g.words)]), ctx(seed)), null, "tebakan sama dua kali");
-  assert.equal(run("connect", d([...lose, p[0]!.words]), ctx(seed)), null, "langkah setelah kalah");
-  assert.equal(run("connect", d([p[0]!.words, p[0]!.words, ...p.slice(1).map((g) => g.words)]), ctx(seed)), null, "grup terpecahkan dipakai lagi");
-  assert.equal(run("connect", d([["A", "B", "C", "D"], ...moves]), ctx(seed)), null, "kata asing");
-  assert.equal(run("connect", d(Array(5).fill(C_HINT)), ctx(seed)), null, "petunjuk kebanyakan");
+  assert.deepEqual(run("connect", d(lose), cctx(seed)), { score: 0, round: `s${pi}` }, "kalah tetap tercatat");
+  assert.equal(run("connect", d(moves.slice(0, 3)), cctx(seed)), null, "belum selesai");
+  assert.equal(run("connect", d([...moves, wrong]), cctx(seed)), null, "langkah setelah menang");
+  assert.equal(run("connect", d([wrong, wrong, ...p.map((g) => g.words)]), cctx(seed)), null, "tebakan sama dua kali");
+  assert.equal(run("connect", d([...lose, p[0]!.words]), cctx(seed)), null, "langkah setelah kalah");
+  assert.equal(run("connect", d([p[0]!.words, p[0]!.words, ...p.slice(1).map((g) => g.words)]), cctx(seed)), null, "grup terpecahkan dipakai lagi");
+  assert.equal(run("connect", d([["A", "B", "C", "D"], ...moves]), cctx(seed)), null, "kata asing");
+  assert.equal(run("connect", d(Array(5).fill(C_HINT)), cctx(seed)), null, "petunjuk kebanyakan");
   const other = seeds.find((s) => puzzleIndex(s, "") !== pi)!;
-  assert.equal(run("connect", d(moves), ctx(other)), null, "seed lain = soal lain");
-  assert.equal(run("connect", { opt: 5, moves }, ctx(seed)), null, "rusak");
-  assert.equal(run("connect", null, ctx(seed)), null);
+  assert.equal(run("connect", d(moves), cctx(other)), null, "seed lain = soal lain");
+  assert.equal(run("connect", { opt: "", moves: 5 }, cctx(seed)), null, "rusak");
+  assert.equal(run("connect", null, cctx(seed)), null);
 }
 {
   // Pilihan ronde = soal yang sudah dimainkan: server memilih yang belum.
@@ -73,20 +78,20 @@ for (const seed of seeds) {
   const answer = lettersOnly(phraseOf(seed).text);
   const miss = "Z".repeat(answer.length);
   const d = (moves: unknown[]) => ({ opt: "", moves });
-  assert.deepEqual(run("phrazle", d([miss, answer]), ctx(seed)), { score: 1, best: 1 });
-  assert.deepEqual(run("phrazle", d([answer]), ctx(seed)), { score: 1, best: 0 });
-  assert.deepEqual(run("phrazle", d([P_HINT, miss, P_HINT, answer]), ctx(seed)), { score: 1, best: 1 }, "petunjuk tidak mengubah skor");
-  assert.deepEqual(run("phrazle", d(Array(PHRAZLE_ROWS).fill(miss)), ctx(seed)), { score: 0 }, "kalah");
-  assert.equal(run("phrazle", d([miss]), ctx(seed)), null, "belum selesai");
-  assert.equal(run("phrazle", d([answer, answer]), ctx(seed)), null, "baris setelah menang");
-  assert.equal(run("phrazle", d([P_HINT, P_HINT, P_HINT, answer]), ctx(seed)), null, "petunjuk kebanyakan");
-  assert.equal(run("phrazle", d(Array(PHRAZLE_ROWS + 1).fill(miss)), ctx(seed)), null, "baris kebanyakan");
-  assert.equal(run("phrazle", d([answer.toLowerCase()]), ctx(seed)), null, "huruf kecil");
-  assert.equal(run("phrazle", d([answer + "A"]), ctx(seed)), null, "panjang salah");
+  assert.deepEqual(run("phrazle", d([miss, answer]), pctx(seed)), { score: 1, best: 1 });
+  assert.deepEqual(run("phrazle", d([answer]), pctx(seed)), { score: 1, best: 0 });
+  assert.deepEqual(run("phrazle", d([P_HINT, miss, P_HINT, answer]), pctx(seed)), { score: 1, best: 1 }, "petunjuk tidak mengubah skor");
+  assert.deepEqual(run("phrazle", d(Array(PHRAZLE_ROWS).fill(miss)), pctx(seed)), { score: 0 }, "kalah");
+  assert.equal(run("phrazle", d([miss]), pctx(seed)), null, "belum selesai");
+  assert.equal(run("phrazle", d([answer, answer]), pctx(seed)), null, "baris setelah menang");
+  assert.equal(run("phrazle", d([P_HINT, P_HINT, P_HINT, answer]), pctx(seed)), null, "petunjuk kebanyakan");
+  assert.equal(run("phrazle", d(Array(PHRAZLE_ROWS + 1).fill(miss)), pctx(seed)), null, "baris kebanyakan");
+  assert.equal(run("phrazle", d([answer.toLowerCase()]), pctx(seed)), null, "huruf kecil");
+  assert.equal(run("phrazle", d([answer + "A"]), pctx(seed)), null, "panjang salah");
   const other = seeds.find((s) => lettersOnly(phraseOf(s).text) !== answer)!;
-  assert.equal(run("phrazle", d([answer]), ctx(other)), null, "seed lain");
+  assert.equal(run("phrazle", d([answer]), pctx(other)), null, "seed lain");
 }
-assert.equal(run("phrazle", { opt: "", moves: [["A"]] }, ctx(1)), null, "rusak");
+assert.equal(run("phrazle", { opt: "", moves: [["A"]] }, pctx(1)), null, "rusak");
 
 /* ---------------------------------------------------------------- strands (tersegel) */
 for (const seed of seeds.slice(0, 6)) {
@@ -168,21 +173,18 @@ assert.equal(run("cryptarithm", { puzzle: 99, assign: {} }, ctx(1)), null, "soal
   // Nilai acuan poin: kalau berubah di mesin lain, hasil klien dan server bisa beda.
   assert.deepEqual([1, 2, 2.5, 4, 7, 9.99, 11, 50, 99].map((x) => mothJudge(x * 132, 132).points), [200, 100, 86, 61, 38, 25, 24, 8, 0]);
   for (const seed of seeds) {
-    const facts = pickRound([], ROUND, rng(seed));
-    const exact = facts.map((f) => FACTS[f]!.a);
-    assert.deepEqual(run("mothshot", { facts, guesses: exact }, ctx(seed)), { score: ROUND * MAX_POINTS });
-    const rough = facts.map((f, i) => FACTS[f]!.a * (1 + i * 0.37));
-    const want = facts.reduce((s, f, i) => s + mothJudge(rough[i]!, FACTS[f]!.a).points, 0);
-    assert.deepEqual(run("mothshot", { facts, guesses: rough }, ctx(seed)), { score: want });
-    assert.equal(run("mothshot", { facts, guesses: exact }, ctx(seed, 3000)), null, "terlalu cepat");
-    assert.equal(run("mothshot", { facts: [facts[0], ...facts.slice(0, -1)], guesses: exact }, ctx(seed)), null, "soal kembar");
-    assert.equal(run("mothshot", { facts, guesses: exact.slice(1) }, ctx(seed)), null, "tebakan kurang");
-    assert.equal(run("mothshot", { facts, guesses: [0, ...exact.slice(1)] }, ctx(seed)), null, "tebakan 0");
-    assert.equal(run("mothshot", { facts, guesses: [-5, ...exact.slice(1)] }, ctx(seed)), null, "tebakan negatif");
-    assert.equal(run("mothshot", { facts, guesses: ["132", ...exact.slice(1)] }, ctx(seed)), null, "tebakan teks");
-    assert.equal(run("mothshot", { facts: [...facts.slice(1), 9999], guesses: exact }, ctx(seed)), null, "soal asing");
+    const q = pickRound(BUNDLED.mothshot, rng(seed));
+    const c = ctx(seed, undefined, q);
+    const exact = q.map((f) => f.a);
+    assert.deepEqual(run("mothshot", { opt: "", moves: exact }, c), { score: ROUND * MAX_POINTS });
+    const rough = q.map((f, i) => f.a * (1 + i * 0.37));
+    const want = q.reduce((n, f, i) => n + mothJudge(rough[i]!, f.a).points, 0);
+    assert.deepEqual(run("mothshot", { opt: "", moves: rough }, c), { score: want });
+    for (const moves of [exact.slice(1), [...exact, 1], [0, ...exact.slice(1)], [-5, ...exact.slice(1)], ["132", ...exact.slice(1)], "x"])
+      assert.equal(run("mothshot", { opt: "", moves }, c), null, "tebakan tidak sah");
+    // Bentuk lama (soal dipilih klien) tidak diterima lagi.
+    assert.equal(run("mothshot", { facts: [0, 1, 2, 3, 4], guesses: exact }, c), null, "soal dari klien");
   }
-  assert.equal(run("mothshot", { facts: [0, 1, 2, 3, 4], guesses: [1e-300, 1e300, 5e-324, 1.7e308, 1] }, ctx(1))?.score !== undefined, true, "tebakan ekstrem tetap berhingga");
 }
 
 /* ---------------------------------------------------------------- route: skor & tingkat diterima /api/run */
@@ -213,14 +215,6 @@ async function testRoute() {
       assert.deepEqual(r, { status: 200, body: { ok: true, score: 1, best: 59 } }, "wordsearch sulit");
       Date.now = realNow;
     }
-    {
-      const t = await ticket("mothshot");
-      later();
-      const facts = pickRound([], ROUND, rng(t.seed));
-      const r = await post("mothshot", t.token, { facts, guesses: facts.map((f) => FACTS[f]!.a) });
-      assert.deepEqual(r, { status: 200, body: { ok: true, score: 1000 } }, "mothshot");
-      Date.now = realNow;
-    }
     for (const [k, pi] of [0, 0].entries()) {
       const t = await ticket("cryptarithm");
       later();
@@ -230,7 +224,7 @@ async function testRoute() {
       else assert.equal(r.status, 409, "soal yang sama tidak dihitung dua kali");
     }
     // Game tersegel: tiket tanpa seed (soal & penilaian di server, lihat test-runs-sealed-g4.ts).
-    for (const g of ["connect", "phrazle", "strands"]) {
+    for (const g of ["connect", "phrazle", "strands", "mothshot"]) {
       const t = (await ticket(g)) as Record<string, unknown>;
       assert.equal(t.sealed, true, `${g}: tersegel`);
       assert.ok(!("seed" in t), `${g}: seed tidak dikirim`);

@@ -6,15 +6,17 @@ import { readFileSync } from "node:fs";
 import { GET as runGET, POST as runPOST } from "../app/api/run/route";
 import { POST as stepPOST } from "../app/api/run/step/route";
 import { COLORS, HINT as C_HINT, PRACTICE as C_PRACTICE, allWords, encodeUsed } from "../lib/connect";
-import { PRACTICE as P_PRACTICE, HINT as P_HINT, lettersOnly } from "../lib/phrazle";
-import { PUZZLES } from "../lib/runs/data/connect";
-import { PHRASES } from "../lib/runs/data/phrazle";
+import { PRACTICE as P_PRACTICE, HINT as P_HINT, lettersOnly, type Phrase } from "../lib/phrazle";
+import { BUNDLED } from "../lib/runs/bank";
 import { puzzleFor, inDict } from "../lib/runs/games/strands";
 import { VERIFIERS } from "../lib/runs/registry";
 import { openSealed } from "../lib/runs/sealed";
 import { issueTicket } from "../lib/runs/ticket";
 import { CELLS, HINT as S_HINT, HINT_EVERY, neighbors, type Puzzle } from "../lib/strands";
 import { ymd } from "../lib/time";
+
+const PUZZLES = BUNDLED.connect;
+const PHRASES = BUNDLED.phrazle;
 
 type Game = "connect" | "phrazle" | "strands";
 let ip = 0;
@@ -36,12 +38,13 @@ const submit = async (game: Game, token: string, name: string, data?: unknown) =
   const r = await runPOST(new Request(`http://countdown.test/api/run?game=${game}`, { method: "POST", body: JSON.stringify({ token, name, key: KEY, data }), headers: H() }));
   return { status: r.status, body: (await r.json()) as Record<string, unknown> };
 };
-/** Seed rahasia dari token -- HANYA uji (proses server). Mewakili pemain yang tahu jawabannya. */
-const seedOf = (game: Game, token: string) => {
+/** Isi rahasia token -- HANYA uji (proses server). Mewakili pemain yang tahu jawabannya. */
+const opened = (game: Game, token: string) => {
   const o = openSealed(token, game, 1e9);
   assert.ok(o.ok);
-  return o.st.s;
+  return o.st;
 };
+const seedOf = (game: Game, token: string) => opened(game, token).s;
 /** Mainkan langkah berurutan; kembalikan token terakhir + umpan balik. */
 async function playAll(game: Game, token: string, moves: unknown[]) {
   const fbs: StepJson[] = [];
@@ -89,7 +92,7 @@ async function main() {
     const t = (await ticket("phrazle")).body;
     const v = t.view as { lens: number[]; cat: string };
     assert.deepEqual(Object.keys(v).sort(), ["cat", "lens"], "view hanya bentuk + kategori");
-    const text = await phraseText(t.token);
+    const { text } = opened("phrazle", t.token).q as Phrase;
     assert.ok(PHRASES.some((p) => p.text === text));
     assert.deepEqual(v.lens, text.split(" ").map((w) => w.length));
     const answer = lettersOnly(text);
@@ -183,12 +186,6 @@ async function main() {
 
   for (const g of ["connect", "phrazle", "strands"] as Game[]) VERIFIERS[g]!.sealed!.minStepMs = minStep[g];
   console.log("test-runs-sealed-g4: semua lolos");
-}
-
-/** Frasa ronde dari token (hanya uji). */
-async function phraseText(token: string) {
-  const { phraseOf } = await import("../lib/runs/games/phrazle");
-  return phraseOf(seedOf("phrazle", token)).text;
 }
 
 /** Jalur kata kamus (bukan tema) di papan. */

@@ -225,8 +225,10 @@ begin
 
   -- Bersih-bersih sesekali: tiket kedaluwarsa setelah beberapa jam dan kunci harian setelah
   -- sehari, jadi baris lebih dari 3 hari tidak lagi dibutuhkan untuk mencegah dobel hitung.
+  -- KECUALI kunci per soal (Connect 's12', Cryptarithm 'p12'): soal yang sama dihitung sekali
+  -- SELAMANYA per pemain, jadi barisnya tidak boleh hilang.
   if random() < 0.01 then
-    delete from public.score_runs where created_at < now() - interval '3 days';
+    delete from public.score_runs where created_at < now() - interval '3 days' and round !~ '^[ps][0-9]+$';
   end if;
   return 'ok';
 end;

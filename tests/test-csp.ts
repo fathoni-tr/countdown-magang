@@ -3,7 +3,7 @@
 // foto GeoGuesser diblokir browser tanpa pesan yang jelas di layar.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PLACES } from "../lib/geoguesser";
+import { BUNDLED } from "../lib/runs/bank";
 import { flagUrl } from "../lib/geo/guess";
 
 const cfg = readFileSync("next.config.ts", "utf8");
@@ -14,7 +14,7 @@ assert.ok(policy, "nilai img-src tidak bisa dibaca");
 const src = policy as string;
 
 // Domain yang harus diizinkan: semua host foto GeoGuesser + host bendera Flagle.
-const hosts = new Set([...PLACES.map((p) => new URL(p.photo).origin), new URL(flagUrl("ID")).origin]);
+const hosts = new Set([...BUNDLED.geoguesser.map((p) => new URL(p.photo).origin), new URL(flagUrl("ID")).origin]);
 for (const h of hosts) assert.ok(src.includes(h), `img-src harus mengizinkan ${h}, sekarang: ${src}`);
 
 // Dasar-dasar yang tidak boleh hilang.

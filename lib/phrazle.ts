@@ -2,7 +2,7 @@
 // tetap), dinilai per huruf terhadap seluruh frasa. Logika murni + bank latihan.
 //
 // Ronde berperingkat TERSEGEL (lib/runs/games/phrazle.ts): frasa dipilih server dari seed rahasia
-// dan bank lib/runs/data/phrazle.ts (hanya server); klien cuma dapat bentuk frasa + kategori, tiap
+// dan bank di branch `soal` (lib/runs/bank.ts, hanya server); klien cuma dapat bentuk frasa + kategori, tiap
 // baris & petunjuk dinilai server (phrazleStep). PRACTICE di sini hanya untuk main offline.
 import { scoreGuess, type Mark } from "./games";
 import { rng, subSeed, type Seed } from "./rng";

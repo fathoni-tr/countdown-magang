@@ -4,8 +4,10 @@ import {
   HINT, MAX_HINTS, PRACTICE, ROWS, isSolved, lettersOf, lettersOnly, phrazleReplay, phrazleStep, pickHintLetter, pickHintPos, pickPhrase,
   scorePhrase, wordLengths, wrongOf,
 } from "../lib/phrazle";
-import { PHRASES } from "../lib/runs/data/phrazle";
+import { BUNDLED } from "../lib/runs/bank";
 import { rng } from "../lib/rng";
+
+const PHRASES = BUNDLED.phrazle;
 
 assert.ok(PHRASES.length >= 60, "bank server minimal 60 frasa");
 assert.ok(PRACTICE.length >= 10, "bank latihan minimal 10 frasa");

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   GEOTIMELINE,
   MAX_ROUND_POINTS,
   MAX_TOTAL,
+  PRACTICE,
   ROUNDS,
-  SHOTS,
   daysInMonth,
   fmtDate,
   isRoundF,
@@ -15,6 +15,9 @@ import {
   type RoundF,
   type Ymd,
 } from "../lib/geotimeline";
+import { BUNDLED } from "../lib/runs/bank";
+
+const SHOTS = [...BUNDLED.geotimeline, ...PRACTICE];
 
 // ---------- data foto ----------
 assert.ok(SHOTS.length >= 30, `jumlah foto ${SHOTS.length}`);
@@ -29,6 +32,8 @@ for (const s of SHOTS) {
   // Tanggal hanya punya satu sumber (field `date`): tahunnya tidak ditulis ulang di teks.
   assert.ok(!`${s.name} ${s.desc}`.includes(String(s.date[0])), `${s.id}: tahun ditulis ulang di teks`);
 }
+
+for (const p of PRACTICE) assert.ok(existsSync(`public/latihan/${p.id}.jpg`), `foto latihan ${p.id}`);
 
 // ---------- tanggal ----------
 assert.equal(daysInMonth(2024, 2), 29);
@@ -80,6 +85,10 @@ async function rounds() {
   assert.deepEqual(await v({ opt: "", moves }), { score: total });
   assert.equal(await v({ opt: "", moves: moves.slice(0, 4) }), null, "belum selesai");
   assert.equal(await v(null), null);
+  // Server: soal dari token (q), bukan soal latihan.
+  const q = BUNDLED.geotimeline.slice(0, ROUNDS);
+  assert.equal(((await sp.step(seed, "", [], [2000, 1, 1], q))!.feedback as RoundF).name, q[0].name);
+  assert.deepEqual(await GEOTIMELINE.verify({ moves: q.map((s) => s.date) }, { seed, issuedAt: 0, now: 1, ageMs: 1, q }), { score: MAX_TOTAL });
 }
 
 void rounds().then(() => console.log(`semua tes GeoGuesser Timeline lulus (${SHOTS.length} foto)`));

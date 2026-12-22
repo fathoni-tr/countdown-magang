@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { byCode } from "../lib/geo/countries";
 import { haversineKm } from "../lib/geo/map";
 import {
@@ -10,17 +11,19 @@ import {
   type RoundF,
   MAX_ROUND_POINTS,
   MAX_TOTAL,
-  PLACES,
+  PRACTICE,
   ROUNDS,
   commonsPage,
   fmtCoord,
-  pickPlaces,
-  placeById,
   roundScore,
   scoreGuess,
   shuffle,
   totalPoints,
 } from "../lib/geoguesser";
+import { BUNDLED } from "../lib/runs/bank";
+
+const PLACES = [...BUNDLED.geoguesser, ...PRACTICE];
+const placeById = new Map(PLACES.map((p) => [p.id, p]));
 
 // ---------- data tempat ----------
 assert.ok(PLACES.length >= 40, `jumlah tempat ${PLACES.length}`);
@@ -84,16 +87,13 @@ assert.deepEqual(base, [1, 2, 3, 4, 5], "shuffle tidak boleh mengubah aslinya");
 assert.deepEqual([...copy].sort(), base, "shuffle harus permutasi");
 
 for (let i = 0; i < 30; i++) {
-  const picked = pickPlaces();
-  assert.equal(picked.length, ROUNDS);
-  assert.equal(new Set(picked.map((p) => p.id)).size, ROUNDS, "tempat ganda dalam satu sesi");
+  for (const list of [BUNDLED.geoguesser, PRACTICE]) {
+    const picked = placesFromSeed(i, list);
+    assert.equal(new Set(picked.map((p) => p.id)).size, ROUNDS, "lima tempat berbeda dalam satu sesi");
+    assert.ok(picked.every((p) => list.includes(p)));
+  }
 }
-const avoid = PLACES.slice(0, 3).map((p) => p.id);
-for (let i = 0; i < 30; i++) {
-  const picked = pickPlaces(ROUNDS, avoid);
-  assert.ok(picked.every((p) => !avoid.includes(p.id)), "tempat yang dihindari tetap terpilih");
-}
-assert.equal(pickPlaces(500).length, 500 > PLACES.length ? PLACES.length : 500);
+for (const p of PRACTICE) assert.ok(existsSync(`public/latihan/${p.id}.jpg`), `foto latihan ${p.id}`);
 
 // ---------- format koordinat ----------
 assert.equal(fmtCoord(0, 0), "0,0°U 0,0°T");
@@ -127,6 +127,10 @@ async function rounds() {
   const v = (data: unknown) => GEOGUESSER.verify(data, { seed, issuedAt: 0, now: 1, ageMs: 1 });
   assert.deepEqual(await v({ opt: "", moves: pins }), { score: total });
   assert.equal(await v({ opt: "", moves: pins.slice(0, 4) }), null, "belum selesai");
+  // Server: soal dari token (q), bukan soal latihan.
+  const q = BUNDLED.geoguesser.slice(0, ROUNDS);
+  assert.equal(((await sp.step(seed, "", [], [0, 0], q))!.feedback as RoundF).name, q[0].name);
+  assert.deepEqual(await GEOGUESSER.verify({ moves: q.map((p) => [p.lat, p.lng]) }, { seed, issuedAt: 0, now: 1, ageMs: 1, q }), { score: MAX_TOTAL });
 }
 
 console.log(`tempat GeoGuesser: ${PLACES.length} (${PLACES.filter((p) => p.country === "ID").length} Indonesia)`);
