@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { COLORS, HINT, MAX_MISTAKES, PRACTICE, allWords, connectStep, encodeUsed, shuffle, type Color, type ConnectFeedback, type Group } from "@/lib/connect";
+import { COLORS, HINT, MAX_MISTAKES, MAX_USED_CHARS, PRACTICE, allWords, connectStep, encodeUsed, shuffle, type Color, type ConnectFeedback, type Group } from "@/lib/connect";
 import { getTicket, stepRun, submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
 import { stepError } from "@/lib/stepError";
@@ -38,7 +38,7 @@ type Run = { t: RunTicket; view: View; hist: Hist };
 function readUsed(): number[] {
   try {
     const v = JSON.parse(store.get(USED_KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((n) => Number.isInteger(n) && n >= 0 && n < 64) : [];
+    return Array.isArray(v) ? v.filter((n) => Number.isInteger(n) && n >= 0 && n < 4 * MAX_USED_CHARS) : [];
   } catch {
     return [];
   }

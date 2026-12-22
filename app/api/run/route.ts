@@ -42,7 +42,8 @@ export async function GET(req: Request) {
   const st = newSealed(game, opt);
   let view: unknown;
   try {
-    view = await v.sealed.view?.(st.s, opt);
+    if (v.sealed.draw) st.q = await v.sealed.draw(st.s, opt);
+    view = await v.sealed.view?.(st.s, opt, st.q);
   } catch {
     return json({ reason: "unavailable" }, 503);
   }
@@ -73,13 +74,15 @@ export async function POST(req: Request) {
   const now = Date.now();
   const ttl = v.ttlMs ?? DEFAULT_TTL_MS;
 
-  let seed: number, issuedAt: number, nonce: string, data: unknown;
+  let seed: number, issuedAt: number, nonce: string, data: unknown, q: unknown;
   let unranked: string | null = null;
   if (v.sealed) {
     // Tiket biasa (seed terbuka) TIDAK diterima untuk game tersegel.
     const o = openSealed(b.token, game, ttl, now);
     if (!o.ok) return json({ reason: o.reason }, 400);
-    ({ t: issuedAt, n: nonce } = o.st);
+    // Token dari sebelum game ini punya bank soal: soalnya tidak ada di dalamnya.
+    if (v.sealed.draw && o.st.q === undefined) return json({ reason: "expired" }, 400);
+    ({ t: issuedAt, n: nonce, q } = o.st);
     seed = o.st.s as unknown as number; // teks 128 bit, lihat RunCtx.seed
     data = { opt: o.st.o, moves: o.st.m };
     // Skor masuk ke nama yang diikat saat langkah pertama, bukan nama di kiriman ini.
@@ -95,7 +98,7 @@ export async function POST(req: Request) {
 
   let r: RunResult | null;
   try {
-    r = await v.verify(data, { seed, issuedAt, now, ageMs: now - issuedAt, nonce });
+    r = await v.verify(data, { seed, issuedAt, now, ageMs: now - issuedAt, nonce, q });
   } catch {
     r = null;
   }

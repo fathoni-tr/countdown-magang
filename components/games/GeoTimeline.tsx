@@ -14,6 +14,7 @@ import {
   MIN_YEAR,
   MONTHS,
   MONTH_POINTS,
+  PRACTICE,
   ROUNDS,
   YEAR_POINTS,
   daysInMonth,
@@ -24,6 +25,7 @@ import {
   type Ymd,
 } from "@/lib/geotimeline";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { cachePractice, practicePhoto } from "@/lib/practice";
 import DateTuner from "./DateTuner";
 
 const GAME = "geotimeline";
@@ -34,10 +36,10 @@ type Answer = { guess: Ymd; f: RoundF };
 
 /**
  * Foto ronde k. Tersegel: lewat proxy server (nama berkas Commons bisa memuat tanggalnya, jadi tidak
- * dikirim); token saat ronde dimulai memuat k langkah, cukup untuk membuka foto ronde k. Lokal: dari seed.
+ * dikirim); token saat ronde dimulai memuat k langkah, cukup untuk membuka foto ronde k. Lokal: foto latihan dari seed.
  */
 const photoFor = (t: RunTicket, k: number) =>
-  t.sealed && t.token ? `/api/run/photo/timeline?k=${k}&t=${encodeURIComponent(t.token)}` : shotsFromSeed(t.seed)[k].photo;
+  t.sealed && t.token ? `/api/run/photo/timeline?k=${k}&t=${encodeURIComponent(t.token)}` : practicePhoto(shotsFromSeed(t.seed)[k].id);
 
 const num = (n: number) => n.toLocaleString("id-ID");
 
@@ -92,6 +94,7 @@ export default function GeoTimeline() {
   // Dimuat setelah mount (acak saat render = hydration mismatch).
   useEffect(() => {
     void deal();
+    void cachePractice(PRACTICE.map((p) => p.id));
   }, [deal]);
 
   /** Nilai tebakan ronde ini (server untuk tiket tersegel). Gagal -> pesan, ronde tidak maju. */
@@ -194,7 +197,7 @@ export default function GeoTimeline() {
         <div className="flex w-full flex-col gap-3 md:flex-row md:items-start">
           <div className="relative w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--card)] md:flex-1">
             {photo ? (
-              // Foto Wikimedia Commons (tiket lokal) atau lewat proxy (tersegel). Utuh, tidak dipotong.
+              // Foto latihan (tiket lokal) atau lewat proxy (tersegel). Utuh, tidak dipotong.
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={photo}

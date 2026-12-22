@@ -21,6 +21,7 @@ export type SealedState = {
   /** seed rahasia 128 bit (hex) */ s: string;
   /** waktu tiket dibuat (ms, jam server) */ t: number;
   /** pilihan ronde (mis. panjang kata / tingkat), "" = tidak ada */ o: string;
+  /** soal ronde ini + jawabannya (SealedSpec.draw) */ q?: unknown;
   /** langkah yang sudah diterima server, berurutan */ m: unknown[];
   /** waktu langkah terakhir diterima (ms, jam server); = t kalau belum ada langkah */ l: number;
   /** ronde sudah selesai menurut server (langkah berikutnya ditolak) */ d?: 1;

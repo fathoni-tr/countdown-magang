@@ -16,7 +16,7 @@ import { GIVE_UP, globleAnswer } from "../lib/globle";
 import { flagleFromSeed } from "../lib/flagle";
 import { townleAnswer } from "../lib/townle";
 import { CELLS, SPARE, isRiddle, solveRiddle, validAnswer, type Move, type Riddle } from "../lib/georiddle";
-import { MAX_TOTAL, ROUNDS, placesFromSeed, scoreGuess } from "../lib/geoguesser";
+import { MAX_TOTAL, ROUNDS, scoreGuess, type Place } from "../lib/geoguesser";
 import { localTicket } from "../lib/player";
 import { VERIFIERS } from "../lib/runs/registry";
 import { openSealed } from "../lib/runs/sealed";
@@ -54,12 +54,13 @@ async function step(game: string, token: string, move: unknown): Promise<StepJso
 }
 const submit = (game: string, token: string, name: string, data?: unknown) =>
   runPOST(new Request(`http://countdown.test/api/run?game=${game}`, { method: "POST", body: JSON.stringify({ token, name, key: KEY, data }), headers: H() }));
-/** HANYA tes (server): seed rahasia di dalam token, untuk bot "jujur" yang pada akhirnya menemukan jawaban. */
-const secret = (game: string, token: string) => {
+/** HANYA tes (server): isi rahasia token, untuk bot "jujur" yang pada akhirnya menemukan jawaban. */
+const opened = (game: string, token: string) => {
   const o = openSealed(token, game, 1e9);
   assert.ok(o.ok);
-  return o.st.s;
+  return o.st;
 };
+const secret = (game: string, token: string) => opened(game, token).s;
 
 type GuessGame = { id: string; max: number; answer: (seed: Seed) => string; all: string[] };
 const guessGames: GuessGame[] = [
@@ -175,7 +176,7 @@ async function riddleFlow() {
 async function guesserFlow() {
   const t = await ticket("geoguesser");
   assert.ok(!("seed" in t) && t.view === undefined);
-  const places = placesFromSeed(secret("geoguesser", t.token));
+  const places = opened("geoguesser", t.token).q as Place[];
   // Foto lewat proxy: hanya ronde yang sedang/sudah dimainkan; isi diteruskan tanpa URL Wikimedia.
   const realFetch = globalThis.fetch;
   const fetched: string[] = [];

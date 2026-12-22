@@ -1,7 +1,7 @@
 // Connect: logika murni + bank latihan (gaya NYT Connections, bahasa Indonesia).
 //
 // Ronde berperingkat TERSEGEL (lib/runs/games/connect.ts): soal dipilih server dari seed rahasia dan
-// bank lib/runs/data/connect.ts (hanya server); klien cuma dapat 16 kata teracak, tiap kiriman 4 kata
+// bank di branch `soal` (lib/runs/bank.ts, hanya server); klien cuma dapat 16 kata teracak, tiap kiriman 4 kata
 // & petunjuk dinilai server (connectStep). PRACTICE di sini hanya untuk main offline.
 export type Color = "kuning" | "hijau" | "biru" | "ungu";
 export const COLORS: Color[] = ["kuning", "hijau", "biru", "ungu"];
@@ -62,11 +62,13 @@ export function pickPuzzle(used: number[], total: number, rnd: () => number = Ma
   return { index, used: [...pool, index] };
 }
 
+/** Panjang maksimum pilihan ronde (sama dengan batas ?o= di /api/run): 4 soal per karakter = 128 soal. */
+export const MAX_USED_CHARS = 32;
 
 // Daftar soal terpakai -> pilihan ronde (?o=): heksadesimal, tiap karakter = 4 soal (bit i%4).
 export function encodeUsed(used: readonly number[]): string {
   const d: number[] = [];
-  for (const i of used) if (Number.isInteger(i) && i >= 0 && i < 4 * 16) d[i >> 2] = (d[i >> 2] ?? 0) | (1 << (i & 3));
+  for (const i of used) if (Number.isInteger(i) && i >= 0 && i < 4 * MAX_USED_CHARS) d[i >> 2] = (d[i >> 2] ?? 0) | (1 << (i & 3));
   return Array.from(d, (x) => (x ?? 0).toString(16)).join("").replace(/0+$/, "");
 }
 

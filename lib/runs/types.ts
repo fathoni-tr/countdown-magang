@@ -18,6 +18,8 @@ export type RunCtx = {
    * verifier tersegel hanya boleh meneruskannya ke fungsi yang menerima Seed, bukan menghitung dengannya.
    */
   seed: number;
+  /** Soal ronde ini dari token (hanya game dengan SealedSpec.draw). */
+  q?: unknown;
   /** Nonce ronde (unik; untuk kunci ronde tanpa membocorkan seed ke database). */
   nonce?: string;
   /** Waktu server saat tiket dibuat (ms epoch). */
@@ -69,13 +71,19 @@ export type StepResult = {
 export type SealedSpec = {
   /** Validasi pilihan ronde dari ?o= (mis. panjang kata, tingkat). Kembalikan null = tidak sah. Default: harus kosong. */
   opt?(raw: string): string | null;
+  /**
+   * Ambil soal dari bank server (lib/runs/bank.ts) saat tiket dibuat. Hasilnya (JSON, termasuk jawabannya)
+   * disegel di dalam token lalu diteruskan sebagai `q` ke view/step dan ctx.q ke verify. Tanpa ini, soal
+   * harus bisa dibuat ulang dari seed saja.
+   */
+  draw?(seed: Seed, opt: string): unknown | Promise<unknown>;
   /** Data awal yang boleh dilihat pemain (tanpa jawaban). Default: tidak ada. */
-  view?(seed: Seed, opt: string): unknown | Promise<unknown>;
+  view?(seed: Seed, opt: string, q?: unknown): unknown | Promise<unknown>;
   /**
    * Nilai satu langkah. `moves` = langkah yang sudah diterima sebelumnya (sudah sah). Kembalikan null =
    * langkah ditolak (tidak dicatat, ronde tetap). TIDAK tepercaya: validasi bentuk `move`.
    */
-  step(seed: Seed, opt: string, moves: readonly unknown[], move: unknown): StepResult | null | Promise<StepResult | null>;
+  step(seed: Seed, opt: string, moves: readonly unknown[], move: unknown, q?: unknown): StepResult | null | Promise<StepResult | null>;
   /** Jumlah langkah maksimum satu ronde. */
   maxMoves: number;
   /**

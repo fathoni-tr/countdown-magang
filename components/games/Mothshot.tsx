@@ -2,15 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { fire } from "@/lib/confetti";
-import { FACTS, LEVELS, MAX_POINTS, ROUND, STEPS, fmt, judge, parseGuess, pickRound, shareText, type Shot } from "@/lib/mothshot";
-import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { LEVELS, MAX_POINTS, MOTHSHOT, ROUND, STEPS, fmt, isAsks, isShotF, parseGuess, shareText, type Ask, type Shot, type ShotF } from "@/lib/mothshot";
+import { getTicket, localTicket, submitRun, type RunTicket } from "@/lib/player";
+import { stepError } from "@/lib/stepError";
 import { store } from "@/lib/storage";
+import { playStep, viewOf } from "@/lib/wordplay";
 
 // Skor total tetap memakai kunci lama supaya poin pemain lama tidak hilang.
 const TOTAL_KEY = "mothshot-points";
 const BEST_KEY = "mothshot-best";
 const ROUNDS_KEY = "mothshot-rounds";
-const SEEN_KEY = "mothshot-seen";
+/** Galat langkah yang membuat ronde tidak bisa dilanjutkan. */
+const DEAD = new Set(["expired", "bad-token", "stale", "over"]);
 
 // Palet adegan malam: bingkai game selalu malam, di tema terang maupun gelap.
 const C = {
@@ -34,16 +37,7 @@ const MONO: CSSProperties = {
 const SHADOW = "-1px -1px 0 #0b0a1f, 1px -1px 0 #0b0a1f, -1px 1px 0 #0b0a1f, 2px 2px 0 #0b0a1f";
 
 type Phase = "ask" | "fly" | "result" | "summary";
-type Played = Shot & { guess: number; idx: number };
-
-function readSeen(): number[] {
-  try {
-    const v: unknown = JSON.parse(store.get(SEEN_KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((x): x is number => Number.isInteger(x) && x >= 0 && x < FACTS.length) : [];
-  } catch {
-    return [];
-  }
-}
+type Played = ShotF & { guess: number };
 
 const num = (k: string) => Math.max(0, Math.floor(Number(store.get(k)) || 0));
 
@@ -51,7 +45,9 @@ const num = (k: string) => Math.max(0, Math.floor(Number(store.get(k)) || 0));
 const STEP_LABEL = STEPS.map((r) => (r >= 2 ? `≤${r}×` : `≤${Math.round((r - 1) * 100)}%`));
 
 export default function Mothshot() {
-  const [qs, setQs] = useState<number[] | null>(null);
+  const [qs, setQs] = useState<Ask[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [dead, setDead] = useState(false);
   const [shots, setShots] = useState<Played[]>([]);
   const [phase, setPhase] = useState<Phase>("ask");
   const [text, setText] = useState("");
@@ -66,18 +62,20 @@ export default function Mothshot() {
   const actionRef = useRef<HTMLButtonElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const touched = useRef(false);
-  // Papan peringkat: tiket diambil di latar saat ronde mulai; di akhir ronde server menilai ulang
-  // soal + tebakan (lib/runs/games/mothshot.ts).
-  const ticket = useRef<Promise<RunTicket> | null>(null);
+  // Tiket ronde. Tersegel: soal & jawaban hanya di server (lib/runs/games/mothshot.ts), tiap tebakan
+  // dinilai lewat playStep. Lokal (offline): soal latihan, dinilai di klien, tidak masuk papan.
+  const ticket = useRef<RunTicket | null>(null);
+  const busyRef = useRef(false);
+  const gen = useRef(0);
 
-  const newRound = useCallback(() => {
+  const newRound = useCallback(async () => {
+    const my = ++gen.current;
     window.clearTimeout(timer.current);
-    let seen = readSeen();
-    if (seen.length + ROUND > FACTS.length) seen = [];
-    const picked = pickRound(seen);
-    store.set(SEEN_KEY, JSON.stringify([...seen, ...picked]));
-    ticket.current = getTicket("mothshot");
-    setQs(picked);
+    ticket.current = null;
+    busyRef.current = false;
+    setBusy(false);
+    setDead(false);
+    setQs(null);
     setShots([]);
     setPhase("ask");
     setText("");
@@ -86,17 +84,28 @@ export default function Mothshot() {
     setNewBest(false);
     setFlight({ alt: 0, ms: 900 });
     setStats({ best: num(BEST_KEY), total: num(TOTAL_KEY), rounds: num(ROUNDS_KEY) });
+    let t = await getTicket("mothshot");
+    let view = await viewOf(t, MOTHSHOT.sealed!);
+    if (!isAsks(view)) {
+      // Balasan server tidak dikenali (mis. versi lama): main latihan saja.
+      t = localTicket("mothshot");
+      view = await viewOf(t, MOTHSHOT.sealed!);
+    }
+    if (my !== gen.current || !isAsks(view)) return;
+    ticket.current = t;
+    setQs(view);
   }, []);
 
   useEffect(() => {
-    // Soal diacak setelah mount supaya render server tidak beda dengan klien.
+    // Soal diambil setelah mount supaya render server tidak beda dengan klien.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    newRound();
+    void newRound();
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
     setReduce(mq.matches);
     const on = () => setReduce(mq.matches);
     mq.addEventListener("change", on);
     return () => {
+      gen.current++;
       mq.removeEventListener("change", on);
       window.clearTimeout(timer.current);
     };
@@ -110,19 +119,32 @@ export default function Mothshot() {
   }, [phase, help, qs]);
 
   const qi = phase === "ask" ? shots.length : Math.max(0, shots.length - 1);
-  const fact = qs ? FACTS[qs[Math.min(qi, qs.length - 1)]] : null;
+  const fact = qs ? qs[Math.min(qi, qs.length - 1)] : null;
   const last = shots.at(-1);
   const roundScore = shots.reduce((s, x) => s + x.points, 0);
 
-  const submit = () => {
-    if (!qs || !fact || phase !== "ask") return;
+  const submit = async () => {
+    const t = ticket.current;
+    if (!t || !fact || phase !== "ask" || dead || busyRef.current) return;
     touched.current = true;
     const n = parseGuess(text);
     if (n === null) {
       setErr("Belum terbaca. Coba 1.250, 661,5, 2,5rb atau 3jt");
       return;
     }
-    const shot: Played = { ...judge(n, fact.a), guess: n, idx: qs[shots.length] };
+    busyRef.current = true;
+    setBusy(true);
+    const r = await playStep(t, MOTHSHOT.sealed!, "", shots.map((s) => s.guess), n);
+    if (t !== ticket.current) return;
+    busyRef.current = false;
+    setBusy(false);
+    if (!r.ok || !isShotF(r.feedback)) {
+      const reason = r.ok ? "bad-reply" : r.reason;
+      setDead(DEAD.has(reason));
+      setErr(stepError(reason));
+      return;
+    }
+    const shot: Played = { ...r.feedback, guess: n };
     const next = [...shots, shot];
     setShots(next);
     setErr("");
@@ -144,10 +166,8 @@ export default function Mothshot() {
       store.set(ROUNDS_KEY, String(rounds));
       setNewBest(score > prevBest);
       setStats({ best, total, rounds });
-      const t = ticket.current;
-      const data = { facts: qs, guesses: next.map((x) => x.guess) };
-      ticket.current = null;
-      if (t) void t.then((tk) => submitRun(tk, data));
+      // Server menilai dari tebakan di dalam token (data diabaikan).
+      void submitRun(t, {});
     }
   };
 
@@ -241,7 +261,8 @@ export default function Mothshot() {
               className="mt-3.5"
               onSubmit={(e) => {
                 e.preventDefault();
-                submit();
+                if (dead) void newRound();
+                else void submit();
               }}
             >
               <label
@@ -256,7 +277,8 @@ export default function Mothshot() {
                     setText(e.target.value);
                     setErr("");
                   }}
-                  disabled={phase !== "ask"}
+                  disabled={phase !== "ask" || dead}
+                  readOnly={busy}
                   inputMode="text"
                   autoComplete="off"
                   autoCorrect="off"
@@ -284,9 +306,9 @@ export default function Mothshot() {
               <button
                 type="submit"
                 className="ms-btn ms-go mt-3 h-12 w-full text-[18px] font-black tracking-[0.22em]"
-                disabled={phase !== "ask"}
+                disabled={phase !== "ask" || busy}
               >
-                TERBANG!
+                {dead ? "RONDE BARU" : busy ? "MENILAI…" : "TERBANG!"}
               </button>
             </form>
           </Card>
@@ -311,12 +333,12 @@ export default function Mothshot() {
             </div>
             <dl className="mt-3 grid grid-cols-2 gap-px text-[12px]" style={{ background: C.cardHi }}>
               <Stat k="Tebakanmu" v={fmt(last.guess)} unit={fact.unit} />
-              <Stat k="Jawaban" v={fmt(fact.a)} unit={fact.unit} hi />
+              <Stat k="Jawaban" v={fmt(last.a)} unit={fact.unit} hi />
               <Stat k="Akurasi" v={`${Math.floor(last.acc)}%`} />
               <Stat k="Tebakanmu" v={last.dir === "exact" ? "Tepat!" : last.dir === "up" ? "Kekecilan" : "Kebesaran"} />
             </dl>
             <p className="mt-2.5 text-[12px] leading-snug" style={{ color: C.dim }}>
-              {fact.note}
+              {last.note}
             </p>
             <button ref={actionRef} type="button" onClick={proceed} className="ms-btn ms-go mt-3 h-11 w-full text-[15px] font-black tracking-[0.16em]">
               {shots.length >= ROUND ? "LIHAT HASIL" : "SOAL BERIKUTNYA"}
@@ -347,7 +369,7 @@ export default function Mothshot() {
                   <span className="min-w-0">
                     <span className="block truncate font-bold">{LEVELS[s.level]}</span>
                     <span className="block truncate text-[10px]" style={{ color: C.dim }}>
-                      {FACTS[s.idx].cat} · {Math.floor(s.acc)}%
+                      {qs[i].cat} · {Math.floor(s.acc)}%
                     </span>
                   </span>
                   <span className="font-black tabular-nums" style={{ color: C.yellow }}>
@@ -368,7 +390,7 @@ export default function Mothshot() {
               >
                 {copied === "ok" ? "TERSALIN" : copied === "fail" ? "GAGAL" : "SALIN"}
               </button>
-              <button ref={actionRef} type="button" onClick={newRound} className="ms-btn ms-go h-11 text-[13px] font-black tracking-[0.12em]">
+              <button ref={actionRef} type="button" onClick={() => void newRound()} className="ms-btn ms-go h-11 text-[13px] font-black tracking-[0.12em]">
                 MAIN LAGI
               </button>
             </div>
@@ -378,7 +400,7 @@ export default function Mothshot() {
 
       <p className="sr-only" aria-live="polite">
         {phase === "result" && last && fact
-          ? `Ngengat sampai ${LEVELS[last.level]}. Jawaban ${fmt(fact.a)} ${fact.unit}, akurasi ${Math.floor(last.acc)} persen, ${last.points} poin.`
+          ? `Ngengat sampai ${LEVELS[last.level]}. Jawaban ${fmt(last.a)} ${fact.unit}, akurasi ${Math.floor(last.acc)} persen, ${last.points} poin.`
           : phase === "summary"
             ? `Ronde selesai, ${roundScore} poin.`
             : ""}

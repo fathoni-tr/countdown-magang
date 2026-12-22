@@ -1,0 +1,254 @@
+[
+  {
+    "kuning": ["Bumbu dapur","BAWANG JAHE KUNYIT LENGKUAS"],
+    "hijau": ["Sayuran","KOL BAYAM KANGKUNG WORTEL"],
+    "biru": ["Alat musik","GONG KENDANG SULING ANGKLUNG"],
+    "ungu": ["TELUR ___","DADAR ASIN CEPLOK REBUS"]
+  },
+  {
+    "kuning": ["Pulau","BALI JAWA SUMBA FLORES"],
+    "hijau": ["Kendaraan umum","BECAK BAJAJ ANGKOT OJEK"],
+    "biru": ["Bagian wajah","ALIS PIPI DAGU DAHI"],
+    "ungu": ["KAKI ___","LIMA TANGAN LANGIT GUNUNG"]
+  },
+  {
+    "kuning": ["Minuman","TEH KOPI JUS SUSU"],
+    "hijau": ["Makanan khas","RENDANG GUDEG RAWON PEMPEK"],
+    "biru": ["Nama hari","SENIN RABU KAMIS SABTU"],
+    "ungu": ["ES ___","KRIM BATU CENDOL DAWET"]
+  },
+  {
+    "kuning": ["Anggota tubuh","TANGAN KAKI LENGAN BETIS"],
+    "hijau": ["Profesi","GURU DOKTER PETANI NELAYAN"],
+    "biru": ["Suku & bahasa","JAWA SUNDA BATAK BUGIS"],
+    "ungu": ["SAKIT ___","KEPALA GIGI HATI PERUT"]
+  },
+  {
+    "kuning": ["Bagian rumah","ATAP DINDING LANTAI PINTU"],
+    "hijau": ["Negara ASEAN","LAOS BRUNEI MYANMAR THAILAND"],
+    "biru": ["Kota di Sumatra","MEDAN PADANG JAMBI BATAM"],
+    "ungu": ["JAM ___","TANGAN KARET PASIR MALAM"]
+  },
+  {
+    "kuning": ["Perlengkapan sekolah","PENSIL PENGGARIS BUKU TAS"],
+    "hijau": ["Mata pelajaran","FISIKA KIMIA BIOLOGI SEJARAH"],
+    "biru": ["Alat musik","GITAR BIOLA PIANO DRUM"],
+    "ungu": ["BUKU ___","HARIAN TAMU KAS SAKU"]
+  },
+  {
+    "kuning": ["Burung","ELANG MERPATI GAGAK KUTILANG"],
+    "hijau": ["Hewan buas","SINGA HARIMAU BUAYA SERIGALA"],
+    "biru": ["Serangga","LEBAH SEMUT KUPU LALAT"],
+    "ungu": ["ORANG ___","TUA UTAN LAIN PINTAR"]
+  },
+  {
+    "kuning": ["Lauk","TEMPE TAHU IKAN AYAM"],
+    "hijau": ["Olahraga","BOLA TENIS RENANG SILAT"],
+    "biru": ["Kota Jawa Tengah","SOLO TEGAL KUDUS SEMARANG"],
+    "ungu": ["PAPAN ___","TULIS CATUR SELANCAR KETIK"]
+  },
+  {
+    "kuning": ["Nama bulan","JULI MEI JUNI MARET"],
+    "hijau": ["Keluarga","AYAH IBU KAKAK ADIK"],
+    "biru": ["Mata uang","RUPIAH DOLAR EURO YEN"],
+    "ungu": ["MATA ___","HARI ANGIN AIR UANG"]
+  },
+  {
+    "kuning": ["Pakaian","BAJU CELANA ROK JAKET"],
+    "hijau": ["Aksesori","TOPI SYAL DASI SABUK"],
+    "biru": ["Alas kaki","SEPATU SANDAL BOT SELOP"],
+    "ungu": ["ANAK ___","TANGGA EMAS BUAH KUNCI"]
+  },
+  {
+    "kuning": ["Tokoh wayang","ARJUNA BIMA SEMAR GATOTKACA"],
+    "hijau": ["Pahlawan","KARTINI HATTA SUDIRMAN HASANUDIN"],
+    "biru": ["Candi","BOROBUDUR PRAMBANAN MENDUT SEWU"],
+    "ungu": ["RUMAH ___","SAKIT MAKAN TANGGA ADAT"]
+  },
+  {
+    "kuning": ["Perangkat","LAPTOP PONSEL TABLET KAMERA"],
+    "hijau": ["Media sosial","TIKTOK TWITTER THREADS WHATSAPP"],
+    "biru": ["Komputer","MOUSE LAYAR CPU KEYBOARD"],
+    "ungu": ["MEJA ___","MAKAN TULIS HIJAU RIAS"]
+  },
+  {
+    "kuning": ["Ikan","LELE NILA GURAME BANDENG"],
+    "hijau": ["Reptil & amfibi","KODOK KADAL ULAR KURA"],
+    "biru": ["Hewan peliharaan","KUCING ANJING HAMSTER KELINCI"],
+    "ungu": ["SATE ___","AYAM KAMBING PADANG USUS"]
+  },
+  {
+    "kuning": ["Hari raya","LEBARAN NATAL NYEPI WAISAK"],
+    "hijau": ["Bulan Hijriah","RAMADAN SYAWAL MUHARAM RAJAB"],
+    "biru": ["Kue Lebaran","KETUPAT OPOR NASTAR KASTENGEL"],
+    "ungu": ["AIR ___","MATA TERJUN MINUM KELAPA"]
+  },
+  {
+    "kuning": ["Permainan papan/kartu","CATUR DOMINO UNO MONOPOLI"],
+    "hijau": ["Permainan tradisional","ENGKLEK GASING CONGKLAK GOBAK"],
+    "biru": ["Perlengkapan olahraga","RAKET BOLA JARING SEPATU"],
+    "ungu": ["TANGAN ___","KANAN BESI DINGIN PANJANG"]
+  },
+  {
+    "kuning": ["Rempah","PALA CENGKEH KETUMBAR LADA"],
+    "hijau": ["Bagian pohon","AKAR BATANG RANTING DAUN"],
+    "biru": ["Bunga","MAWAR MELATI ANGGREK TERATAI"],
+    "ungu": ["BUAH ___","TANGAN HATI BIBIR PIKIRAN"]
+  },
+  {
+    "kuning": ["Organ tubuh","JANTUNG PARU GINJAL HATI"],
+    "hijau": ["Gejala penyakit","FLU BATUK DEMAM PUSING"],
+    "biru": ["Tenaga kesehatan","DOKTER PERAWAT BIDAN APOTEKER"],
+    "ungu": ["KAMAR ___","MANDI TIDUR TAMU KERJA"]
+  },
+  {
+    "kuning": ["Tempat belanja","PASAR TOKO MALL WARUNG"],
+    "hijau": ["Tempat ibadah","MASJID GEREJA PURA VIHARA"],
+    "biru": ["Tempat belajar","SEKOLAH KAMPUS PESANTREN SANGGAR"],
+    "ungu": ["KEPALA ___","DESA BATU SUKU KELUARGA"]
+  },
+  {
+    "kuning": ["Satuan ukur","METER LITER GRAM DETIK"],
+    "hijau": ["Bangun ruang/datar","BULAT KUBUS SEGITIGA KERUCUT"],
+    "biru": ["Operasi hitung","TAMBAH KURANG KALI BAGI"],
+    "ungu": ["UANG ___","SAKU LOGAM KERTAS MUKA"]
+  },
+  {
+    "kuning": ["Arah mata angin","UTARA SELATAN TIMUR BARAT"],
+    "hijau": ["Waktu dalam sehari","PAGI SIANG SORE SUBUH"],
+    "biru": ["Benda langit","BULAN BINTANG MATAHARI KOMET"],
+    "ungu": ["PASAR ___","MALAM SENI LOAK MURAH"]
+  },
+  {
+    "kuning": ["Tarian daerah","SAMAN KECAK PENDET JAIPONG"],
+    "hijau": ["Senjata tradisional","KERIS CELURIT MANDAU RENCONG"],
+    "biru": ["Kain & busana adat","BATIK KEBAYA SONGKET ULOS"],
+    "ungu": ["KOPI ___","SUSU HITAM TUBRUK JAHE"]
+  },
+  {
+    "kuning": ["Hewan laut","HIU PAUS GURITA CUMI"],
+    "hijau": ["Alat tukang","PALU GERGAJI OBENG TANG"],
+    "biru": ["Kota di Kalimantan","PONTIANAK SAMARINDA TARAKAN SINGKAWANG"],
+    "ungu": ["SURAT ___","KABAR IZIN CINTA TUGAS"]
+  },
+  {
+    "kuning": ["Buah","MANGGA PEPAYA DURIAN SALAK"],
+    "hijau": ["Alat kebersihan","SAPU PEL KEMOCENG PENGKI"],
+    "biru": ["Ibu kota provinsi di Sulawesi","MAKASSAR MANADO PALU KENDARI"],
+    "ungu": ["MINYAK ___","GORENG TANAH ZAITUN WIJEN"]
+  },
+  {
+    "kuning": ["Negara Eropa","ITALIA SPANYOL BELANDA SWISS"],
+    "hijau": ["Angkutan air","PERAHU RAKIT FERI SAMPAN"],
+    "biru": ["Seniman","PELUKIS PENYANYI PENARI PEMATUNG"],
+    "ungu": ["KERETA ___","API KUDA BAYI GANTUNG"]
+  },
+  {
+    "kuning": ["Hewan di kebun binatang","GAJAH JERAPAH ZEBRA PANDA"],
+    "hijau": ["Istilah bulu tangkis","SMES SERVIS NETTING LOB"],
+    "biru": ["Kota di Jawa Barat","BOGOR BEKASI CIREBON DEPOK"],
+    "ungu": ["RAJA ___","AMPAT DANGDUT UDANG MIDAS"]
+  },
+  {
+    "kuning": ["Alat makan","SENDOK GARPU PIRING MANGKUK"],
+    "hijau": ["Kerabat","KAKEK NENEK PAMAN BIBI"],
+    "biru": ["Gaya renang","BEBAS DADA PUNGGUNG KUPU"],
+    "ungu": ["TUKANG ___","BECAK KAYU CUKUR PARKIR"]
+  },
+  {
+    "kuning": ["Warna","MERAH UNGU ABU COKELAT"],
+    "hijau": ["Alat ukur","TIMBANGAN TERMOMETER PENGGARIS METERAN"],
+    "biru": ["Sungai di Indonesia","KAPUAS MUSI MAHAKAM CILIWUNG"],
+    "ungu": ["BINTANG ___","LAUT JATUH FILM TAMU"]
+  },
+  {
+    "kuning": ["Kue","BOLU LAPIS DONAT ONDE"],
+    "hijau": ["Istilah sepak bola","GOL PENALTI OFSAID KORNER"],
+    "biru": ["Provinsi","ACEH RIAU MALUKU BANTEN"],
+    "ungu": ["BOLA ___","BASKET VOLI LAMPU MATA"]
+  },
+  {
+    "kuning": ["Bagian kendaraan","SETIR KNALPOT SPION KLAKSON"],
+    "hijau": ["Alat tulis & gambar","PULPEN SPIDOL KRAYON KAPUR"],
+    "biru": ["Rumah adat","JOGLO GADANG TONGKONAN HONAI"],
+    "ungu": ["GULA ___","PASIR JAWA AREN BATU"]
+  },
+  {
+    "kuning": ["Perlengkapan tidur","BANTAL GULING SELIMUT SPREI"],
+    "hijau": ["Penyedap di meja makan","KECAP SAMBAL CUKA GARAM"],
+    "biru": ["Negara di Asia","JEPANG CINA INDIA KOREA"],
+    "ungu": ["JERUK ___","NIPIS BALI PURUT KEPROK"]
+  },
+  {
+    "kuning": ["Bencana alam","BANJIR GEMPA TSUNAMI LONGSOR"],
+    "hijau": ["Bagian kepala","RAMBUT TELINGA HIDUNG MULUT"],
+    "biru": ["Alat musik daerah","SASANDO KOLINTANG TIFA REBAB"],
+    "ungu": ["KACANG ___","TANAH HIJAU PANJANG METE"]
+  },
+  {
+    "kuning": ["Pengemudi","PILOT SOPIR MASINIS NAKHODA"],
+    "hijau": ["Tempat menginap","HOTEL VILA LOSMEN HOSTEL"],
+    "biru": ["Planet","MERKURIUS VENUS MARS JUPITER"],
+    "ungu": ["BAWANG ___","MERAH PUTIH BOMBAY DAUN"]
+  },
+  {
+    "kuning": ["Peralatan dapur listrik/gas","BLENDER KOMPOR OVEN KULKAS"],
+    "hijau": ["Unggas","ITIK ANGSA KALKUN PUYUH"],
+    "biru": ["Kerajaan Nusantara","MAJAPAHIT SRIWIJAYA KUTAI KEDIRI"],
+    "ungu": ["IKAN ___","ASIN PARI MAS TERI"]
+  },
+  {
+    "kuning": ["Bela diri","KARATE JUDO SILAT TINJU"],
+    "hijau": ["Batu permata","INTAN ZAMRUD SAFIR RUBI"],
+    "biru": ["Perlengkapan berkemah","TENDA SENTER KOMPAS RANSEL"],
+    "ungu": ["KAPAL ___","SELAM PESIAR INDUK PERANG"]
+  },
+  {
+    "kuning": ["Minuman tradisional","JAMU BAJIGUR BANDREK SEKOTENG"],
+    "hijau": ["Perasaan","SENANG SEDIH MARAH TAKUT"],
+    "biru": ["Nama bulan","JANUARI APRIL AGUSTUS OKTOBER"],
+    "ungu": ["POHON ___","NATAL KELUARGA BERINGIN JATI"]
+  },
+  {
+    "kuning": ["Alat musik tiup","TEROMPET SAKSOFON HARMONIKA SERULING"],
+    "hijau": ["Bagian sepeda","PEDAL SADEL RANTAI RODA"],
+    "biru": ["Punakawan","SEMAR GARENG PETRUK BAGONG"],
+    "ungu": ["KEMBANG ___","API SEPATU GULA KOL"]
+  },
+  {
+    "kuning": ["Serangga","NYAMUK KECOAK RAYAP JANGKRIK"],
+    "hijau": ["Zodiak","LEO ARIES VIRGO PISCES"],
+    "biru": ["Gunung berapi","KERINCI AGUNG TAMBORA KELUD"],
+    "ungu": ["TALI ___","PUSAT SEPATU PINGGANG RAFIA"]
+  },
+  {
+    "kuning": ["Penutup kepala","PECI HELM BLANGKON KERUDUNG"],
+    "hijau": ["Perhiasan","CINCIN KALUNG GELANG ANTING"],
+    "biru": ["Bahasa pemrograman","PYTHON JAVA RUBY SWIFT"],
+    "ungu": ["TANDA ___","TANGAN SERU TANYA JASA"]
+  },
+  {
+    "kuning": ["Bentang alam","PANTAI LEMBAH BUKIT GURUN"],
+    "hijau": ["Tempat naik-turun penumpang","TERMINAL STASIUN BANDARA DERMAGA"],
+    "biru": ["Bahan makanan pokok","BERAS JAGUNG SAGU SINGKONG"],
+    "ungu": ["HARI ___","IBU BURUH GURU BUMI"]
+  },
+  {
+    "kuning": ["Hewan bertanduk","RUSA BANTENG KERBAU KAMBING"],
+    "hijau": ["Perlengkapan jahit","JARUM BENANG GUNTING KANCING"],
+    "biru": ["Lomba 17 Agustus","KARUNG KELERENG KERUPUK PINANG"],
+    "ungu": ["SAPU ___","TANGAN LIDI IJUK JAGAT"]
+  },
+  {
+    "kuning": ["Genre film","HOROR KOMEDI DRAMA AKSI"],
+    "hijau": ["Bagian buku","SAMPUL HALAMAN JUDUL BAB"],
+    "biru": ["Istilah keuangan","TABUNGAN BUNGA CICILAN UTANG"],
+    "ungu": ["JALAN ___","TOL RAYA TIKUS BUNTU"]
+  },
+  {
+    "kuning": ["Alat komunikasi jadul","TELEGRAM RADIO FAKS PAGER"],
+    "hijau": ["Satuan waktu","DETIK MENIT WINDU ABAD"],
+    "biru": ["Suku di Indonesia","ASMAT DAYAK MINANG TORAJA"],
+    "ungu": ["KAYU ___","MANIS BAKAR LAPIS JATI"]
+  }
+]

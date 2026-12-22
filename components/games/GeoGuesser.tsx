@@ -9,8 +9,9 @@ import { fire } from "@/lib/confetti";
 import { byCode } from "@/lib/geo/countries";
 import { loadWorldLite, type World } from "@/lib/geo/map";
 import { playStep, stepError } from "@/lib/geo/run";
-import { GEOGUESSER, MAX_ROUND_POINTS, MAX_TOTAL, ROUNDS, fmtCoord, isRoundF, placesFromSeed, type Guess, type RoundF } from "@/lib/geoguesser";
+import { GEOGUESSER, MAX_ROUND_POINTS, MAX_TOTAL, PRACTICE, ROUNDS, fmtCoord, isRoundF, placesFromSeed, type Guess, type RoundF } from "@/lib/geoguesser";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
+import { cachePractice, practicePhoto } from "@/lib/practice";
 
 const GREEN = "#22a55a";
 const SPHERE = { type: "Sphere" } as const;
@@ -29,10 +30,10 @@ type CanvasData = { world: World | null; pin: Guess | null; answer: Answer | nul
 
 /**
  * Foto ronde k. Tersegel: lewat proxy server (URL Wikimedia menyebut nama tempatnya, jadi tidak dikirim);
- * token saat ronde dimulai memuat k langkah, cukup untuk membuka foto ronde k. Lokal: langsung dari seed.
+ * token saat ronde dimulai memuat k langkah, cukup untuk membuka foto ronde k. Lokal: foto latihan dari seed.
  */
 const photoFor = (t: RunTicket, k: number) =>
-  t.sealed && t.token ? `/api/run/photo?k=${k}&t=${encodeURIComponent(t.token)}` : placesFromSeed(t.seed)[k].photo;
+  t.sealed && t.token ? `/api/run/photo?k=${k}&t=${encodeURIComponent(t.token)}` : practicePhoto(placesFromSeed(t.seed)[k].id);
 
 /** Proyeksi ekuirektangular yang pas di kotak w x h. */
 const projectionFor = (w: number, h: number) => geoEquirectangular().fitExtent([[0, 0], [w, h]], SPHERE);
@@ -246,6 +247,7 @@ export default function GeoGuesser() {
   useEffect(() => {
     let alive = true;
     void deal();
+    void cachePractice(PRACTICE.map((p) => p.id));
     loadWorldLite()
       .then((w) => alive && setWorld(w))
       .catch(() => alive && setFailed(true));
@@ -452,7 +454,7 @@ export default function GeoGuesser() {
             <div className="relative w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--card)] md:flex-1">
               <div className="grid aspect-[4/3] w-full place-items-center text-sm text-[var(--dim)]">Memuat foto…</div>
               {photo && (
-                // Foto Wikimedia Commons (tiket lokal) atau lewat proxy /api/run/photo (tersegel).
+                // Foto latihan (tiket lokal) atau lewat proxy /api/run/photo (tersegel).
                 // key: elemen baru tiap ronde, supaya foto ronde lalu tidak tertinggal selama yang baru dimuat.
                 // eslint-disable-next-line @next/next/no-img-element
                 <img

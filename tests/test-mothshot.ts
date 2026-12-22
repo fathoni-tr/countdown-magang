@@ -1,6 +1,10 @@
 // Self-check Mothshot. Jalankan: npx tsx tests/test-mothshot.ts
 import assert from "node:assert/strict";
-import { FACTS, LEVELS, MAX_POINTS, ROUND, STEPS, altitude, fmt, judge, parseGuess, pickRound, shareText } from "../lib/mothshot";
+import { LEVELS, MAX_POINTS, MOTHSHOT, PRACTICE, ROUND, STEPS, altitude, fmt, judge, parseGuess, pickRound, isAsks, isShotF, shareText } from "../lib/mothshot";
+import { rng } from "../lib/rng";
+import { BUNDLED } from "../lib/runs/bank";
+
+const FACTS = [...BUNDLED.mothshot, ...PRACTICE];
 
 // Bank soal
 assert.ok(FACTS.length >= 60, `bank soal >= 60 (sekarang ${FACTS.length})`);
@@ -87,20 +91,14 @@ for (const g of [1, 13, 70, 120, 131, 132, 500, 1e5]) {
 }
 
 // pickRound
-const all = FACTS.map((_, i) => i);
-const r = pickRound([]);
-assert.equal(r.length, ROUND);
-assert.equal(new Set(r).size, ROUND, "soal tidak dobel dalam satu ronde");
-assert.equal(new Set(r.map((i) => FACTS[i].cat)).size, ROUND, "kategori beragam");
-assert.deepEqual(pickRound(all.slice(1), 1), [0], "utamakan yang belum keluar");
-const re = pickRound(all);
-assert.equal(new Set(re).size, ROUND, "semua sudah keluar -> tetap 5 soal berbeda");
-assert.ok(pickRound([], ROUND, () => 0.999999).every((i) => i >= 0 && i < FACTS.length));
-for (let t = 0; t < 200; t++) {
-  const x = pickRound(all.slice(0, FACTS.length - 3));
-  assert.equal(new Set(x).size, ROUND);
-  assert.ok(x.filter((i) => i >= FACTS.length - 3).length === 3, "tiga soal sisa ikut keluar");
+for (let seed = 0; seed < 200; seed++) {
+  for (const list of [BUNDLED.mothshot, PRACTICE]) {
+    const r = pickRound(list, rng(seed));
+    assert.equal(new Set(r).size, ROUND, "lima soal berbeda");
+    assert.equal(new Set(r.map((x) => x.cat)).size, ROUND, "kategori beragam");
+  }
 }
+assert.equal(pickRound(PRACTICE.map((x) => ({ ...x, cat: "ALAM" })), () => 0.999999).length, ROUND, "satu kategori saja tetap 5 soal");
 
 // fmt & share
 assert.equal(fmt(1904569), "1.904.569");
@@ -110,4 +108,20 @@ const txt = shareText([judge(132, 132), judge(66, 132)], 300);
 assert.ok(txt.startsWith("Mothshot · 300/400 poin"), txt);
 assert.ok(txt.includes("1. ▮▮▮▮▮▮▮▮▮ Bulan · 100%") && txt.includes("2. ▮▮▮▮▮▯▯▯▯ Awan · 50%"), txt);
 
-console.log("test-mothshot OK", FACTS.length, "soal");
+// Ronde (server tersegel & klien offline memakai MOTHSHOT yang sama)
+async function rounds() {
+  const sp = MOTHSHOT.sealed!;
+  const view = await sp.view!(7, "");
+  assert.ok(isAsks(view));
+  assert.deepEqual(view.map((x) => Object.keys(x).sort()), Array(ROUND).fill(["cat", "q", "unit"]), "view tanpa jawaban");
+  assert.deepEqual(view.map((x) => x.q), pickRound(PRACTICE, rng(7)).map((x) => x.q), "offline: soal latihan");
+  const q = BUNDLED.mothshot.slice(0, ROUND);
+  const r = (await sp.step(7, "", [], q[0].a, q))!;
+  assert.ok(isShotF(r.feedback) && r.feedback.a === q[0].a && r.feedback.points === MAX_POINTS && !r.done);
+  assert.equal((await sp.step(7, "", [1, 1, 1, 1], 5e-324, q))!.done, true);
+  assert.ok(isShotF(JSON.parse(JSON.stringify((await sp.step(7, "", [], 5e-324, q))!.feedback))), "tebakan ekstrem selamat lewat JSON");
+  for (const bad of [0, -1, "5", null, NaN, Infinity, [5]]) assert.equal(await sp.step(7, "", [], bad, q), null);
+  assert.equal(await sp.step(7, "", [1, 1, 1, 1, 1], 5, q), null, "lebih dari 5 soal");
+}
+
+void rounds().then(() => console.log("test-mothshot OK", FACTS.length, "soal"));

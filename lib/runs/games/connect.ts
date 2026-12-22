@@ -1,6 +1,6 @@
 // Verifier papan peringkat untuk "connect" (mode add: 1 = menang, best = jumlah salah). TERSEGEL.
 //
-// Soal dipilih server dari seed rahasia + bank khusus server (lib/runs/data/connect.ts). Klien hanya
+// Soal dipilih server dari seed rahasia + bank khusus server (lib/runs/bank.ts), disegel di token. Klien hanya
 // menerima view { no, total, words } (nomor soal + 16 kata teracak). Tiap kiriman 4 kata / HINT ("?")
 // dinilai server lewat /api/run/step (connectStep): benar -> warna + nama + kata grup, salah ->
 // "tinggal satu"/salah, kalah -> semua grup. verify() memutar ulang langkah DARI TOKEN.
@@ -10,8 +10,8 @@
 // DITAMBAH di belakang, jangan diurut ulang; awalan beda dari `p` lama milik bank publik): tiap soal dihitung SEKALI per
 // pemain (percobaan pertama, termasuk kalah -- setelah kalah jawabannya ditampilkan), jadi menghafal
 // bank tidak menambah skor melebihi jumlah soal.
-import { PUZZLES } from "../data/connect";
-import { MAX_MISTAKES, allWords, connectReplay, connectStep, decodeUsed, encodeUsed, pickPuzzle, shuffle } from "../../connect";
+import { bank } from "../bank";
+import { MAX_MISTAKES, MAX_USED_CHARS, allWords, connectReplay, connectStep, decodeUsed, encodeUsed, pickPuzzle, shuffle, type Puzzle } from "../../connect";
 import { rng, subSeed, type Seed } from "../../rng";
 import type { Verifier } from "../types";
 
@@ -19,26 +19,30 @@ import type { Verifier } from "../types";
 export const MIN_MS_PER_MOVE = 1000;
 /** 4 grup + MAX_MISTAKES - 1 salah (menang) atau MAX_MISTAKES salah + 3 grup (kalah), + 4 petunjuk. */
 const MAX_MOVES = 4 + MAX_MISTAKES - 1 + 4;
-const MAX_OPT = Math.ceil(PUZZLES.length / 4);
+const OPT = new RegExp(`^[0-9a-f]{0,${MAX_USED_CHARS}}$`);
 
-/** Indeks soal ronde ini dari seed + daftar terpakai. */
-export const puzzleIndex = (seed: Seed, opt: string) => pickPuzzle(decodeUsed(opt), PUZZLES.length, rng(seed)).index;
+/** Soal ronde ini (di dalam token): indeks di bank, ukuran bank, isi soal. */
+export type Drawn = { i: number; total: number; p: Puzzle };
+export const drawFrom = (list: readonly Puzzle[], seed: Seed, opt: string): Drawn => {
+  const i = pickPuzzle(decodeUsed(opt), list.length, rng(seed)).index;
+  return { i, total: list.length, p: list[i]! };
+};
 
 export const verifier: Verifier | null = {
   mode: "add",
   dailyCap: 40,
   sealed: {
     opt(raw) {
-      if (!new RegExp(`^[0-9a-f]{0,${MAX_OPT}}$`).test(raw)) return null;
-      return encodeUsed(decodeUsed(raw).filter((i) => i < PUZZLES.length));
+      return OPT.test(raw) ? encodeUsed(decodeUsed(raw)) : null;
     },
-    view(seed, opt) {
-      const pi = puzzleIndex(seed, opt);
+    draw: async (seed, opt) => drawFrom(await bank("connect"), seed, opt),
+    view(seed, _opt, q) {
+      const { i, total, p } = q as Drawn;
       // Urutan ubin dari aliran acak terpisah (bukan urutan grup).
-      return { no: pi + 1, total: PUZZLES.length, words: shuffle(allWords(PUZZLES[pi]!), rng(subSeed(seed, 0x5bd1e995))) };
+      return { no: i + 1, total, words: shuffle(allWords(p), rng(subSeed(seed, 0x5bd1e995))) };
     },
-    step(seed, opt, moves, move) {
-      const fb = connectStep(PUZZLES[puzzleIndex(seed, opt)]!, moves, move);
+    step(_seed, _opt, moves, move, q) {
+      const fb = connectStep((q as Drawn).p, moves, move);
       if (!fb) return null;
       return { feedback: fb, ...(fb.k !== "hint" && fb.done ? { done: true } : {}) };
     },
@@ -48,11 +52,11 @@ export const verifier: Verifier | null = {
   // data = { opt, moves } dari token tersegel, bukan dari klien.
   verify(data, ctx) {
     if (typeof data !== "object" || data === null) return null;
-    const { opt, moves } = data as { opt?: unknown; moves?: unknown };
-    if (typeof opt !== "string" || !Array.isArray(moves) || moves.length > MAX_MOVES) return null;
-    const pi = puzzleIndex(ctx.seed, opt);
-    const st = connectReplay(PUZZLES[pi]!, moves);
+    const { moves } = data as { moves?: unknown };
+    if (!Array.isArray(moves) || moves.length > MAX_MOVES) return null;
+    const { i, p } = ctx.q as Drawn;
+    const st = connectReplay(p, moves);
     if (!st?.done) return null;
-    return st.solved.length === 4 ? { score: 1, best: st.mistakes, round: `s${pi}` } : { score: 0, round: `s${pi}` };
+    return st.solved.length === 4 ? { score: 1, best: st.mistakes, round: `s${i}` } : { score: 0, round: `s${i}` };
   },
 };
