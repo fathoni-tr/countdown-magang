@@ -20,6 +20,6 @@ export const verifier: Verifier | null = {
     // Murah dulu: +1 detik karena langkah pertama terjadi seketika dan jam tidak persis sama.
     if (ctx.ageMs + 1000 < d.ticks * MIN_MS_PER_TICK) return null;
     const apples = replay(d, ctx.seed);
-    return apples === null ? null : { score: apples };
+    return apples === null ? null : { score: apples, level: `${d.size as string}${d.wrap ? "-tembus" : ""}` };
   },
 };

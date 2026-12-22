@@ -73,7 +73,7 @@ async function testFurdle() {
       const answer = furdle.pickAnswer(len, rng(seed));
       const wrong = WORDS[len].find((w) => w !== answer)!;
       const moves = [wrong, furdle.HINT, wrong, answer]; // tebakan ulang boleh; bantuan tidak dihitung
-      assert.deepEqual(await check("furdle", opt, moves, ctx(seed)), { score: 1, best: 3 }, `furdle ${len} ${seed}`);
+      assert.deepEqual(await check("furdle", opt, moves, ctx(seed)), { score: 1, best: 3, level: opt }, `furdle ${len} ${seed}`);
       const s2 = other(seed, (s) => furdle.pickAnswer(len, rng(s)) === answer);
       await rejects("furdle", opt, [wrong, answer], ctx(s2), "seed lain");
       const first = (await play("furdle", seed, opt, [wrong])).feedback as furdle.Feedback;
@@ -115,7 +115,7 @@ async function testMultidle() {
       const answers = multidle.pickAnswers(m.boards, rng(seed));
       const filler = ANSWERS[5].filter((w) => !answers.includes(w)).slice(0, 2);
       const moves = [...filler, ...answers];
-      assert.deepEqual(await check("multidle", opt, moves, ctx(seed)), { score: 1, best: 2 }, `multidle ${mode} ${seed}`);
+      assert.deepEqual(await check("multidle", opt, moves, ctx(seed)), { score: 1, best: 2, level: m.name.toLowerCase() }, `multidle ${mode} ${seed}`);
       await rejects("multidle", opt, moves, ctx(other(seed, () => false)), "seed lain");
       const fb = (await play("multidle", seed, opt, [filler[0]])).feedback as multidle.Feedback;
       assert.equal(fb.f!.length, m.boards, "warna per papan");
@@ -124,7 +124,7 @@ async function testMultidle() {
       await rejects("multidle", opt, [...filler, ...answers.slice(1)], ctx(seed), "belum semua papan");
     }
   const answers = multidle.pickAnswers(2, rng(3));
-  assert.deepEqual(await check("multidle", "0", answers, ctx(3)), { score: 1, best: 0 });
+  assert.deepEqual(await check("multidle", "0", answers, ctx(3)), { score: 1, best: 0, level: "dordle" });
   const give = (await play("multidle", 3, "0", [multidle.GIVE_UP])).feedback as multidle.Feedback;
   assert.deepEqual([give.done, give.won, give.answers], [true, false, answers], "menyerah: jawaban dibuka");
   await rejects("multidle", "0", [multidle.GIVE_UP], ctx(3), "menyerah tidak dihitung");

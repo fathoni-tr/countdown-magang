@@ -79,6 +79,6 @@ export const verifier: Verifier | null = {
     const st = strandsReplay(puzzleFor(ctx.seed, day), moves, inDict);
     if (!st?.done) return null;
     const hints = moves.filter((m) => m === HINT).length;
-    return { score: 1, best: hints, ...(day ? { round: `d${day}` } : {}) };
+    return { score: 1, best: hints, level: day ? "harian" : "bebas", ...(day ? { round: `d${day}` } : {}) };
   },
 };

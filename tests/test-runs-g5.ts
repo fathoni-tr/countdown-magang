@@ -21,8 +21,8 @@ import {
   type MineCell,
   type SealedFeedback as MsFeedback,
 } from "../lib/minesweeper";
-import { RANKED_SIZE as P15, isSolved as p15Solved, shuffle as p15Shuffle, slideAt, type Board } from "../lib/puzzle15";
-import { RANKED_SIZE as MEM, deal as memDeal, hiddenDeal, isWon as memWon, revealTap, type MemFeedback, type MemState } from "../lib/memory";
+import { SIZES as P15_SIZES, isSolved as p15Solved, shuffle as p15Shuffle, slideAt, type Board } from "../lib/puzzle15";
+import { SIZES as MEM_SIZES, deal as memDeal, hiddenDeal, isWon as memWon, revealTap, type MemFeedback, type MemState } from "../lib/memory";
 import {
   allFaceUp,
   autoFinish,
@@ -318,11 +318,16 @@ function solve15(start: Board, n: number): number[] {
 
 {
   const g = "puzzle15";
-  for (const seed of seeds) {
+  const old = solve15(p15Shuffle(4, rng(1)), 4);
+  assert.deepEqual(run(g, { taps: old }, ctx(1)), { score: 1, best: old.length, level: "4x4" }, "puzzle15: klien lama tanpa size = 4x4");
+  assert.equal(run(g, { size: 3, taps: old }, ctx(1)), null, "puzzle15: ukuran ditukar");
+  for (const size of [2, 6, "4", null]) assert.equal(run(g, { size, taps: old }, ctx(1)), null, "puzzle15: ukuran asing");
+  for (const P15 of P15_SIZES) for (const seed of P15 === 5 ? seeds.slice(0, 1) : seeds) {
+    const run = (id: string, data: { taps: unknown }, c: RunCtx) => V(id).verify({ size: P15, ...data }, c) as RunResult | null;
     const taps = solve15(p15Shuffle(P15, rng(seed)), P15);
     const r = run(g, { taps }, ctx(seed));
     routeOk(g, r);
-    assert.deepEqual(r, { score: 1, best: taps.length }, "puzzle15: best = ubin berpindah");
+    assert.deepEqual(r, { score: 1, best: taps.length, level: `${P15}x${P15}` }, "puzzle15: best = ubin berpindah");
     assert.equal(run(g, { taps }, ctx(seed, taps.length * 60 - 1001)), null, "puzzle15: terlalu cepat");
     assert.ok(run(g, { taps }, ctx(seed, taps.length * 60 - 1000)), "puzzle15: tepat di batas");
     assert.equal(run(g, { taps }, ctx(seed + 7)), null, "puzzle15: seed lain");
@@ -334,6 +339,7 @@ function solve15(start: Board, n: number): number[] {
   }
   // Geser banyak ubin sekali ketuk: dihitung sesuai ubin yang berpindah.
   {
+    const P15 = 4;
     const seed = 77;
     const b = p15Shuffle(P15, rng(seed));
     const hole = b.indexOf(0);
@@ -341,7 +347,7 @@ function solve15(start: Board, n: number): number[] {
     const first = slideAt(b, P15, far)!;
     assert.ok(first.moved >= 2);
     const rest = solve15(first.board, P15);
-    assert.deepEqual(run(g, { taps: [far, ...rest] }, ctx(seed)), { score: 1, best: first.moved + rest.length });
+    assert.deepEqual(run(g, { taps: [far, ...rest] }, ctx(seed)), { score: 1, best: first.moved + rest.length, level: "4x4" });
   }
   assert.equal(run(g, { taps: Array(5001).fill(0) }, ctx(1)), null, "puzzle15: kepanjangan");
   junk(g, 1);
@@ -354,13 +360,15 @@ function solve15(start: Board, n: number): number[] {
   const g = "memory";
   const sp = V(g).sealed!;
   assert.ok(sp.minStepMs >= 200 && sp.minStepMs <= 300, "memory: jeda langkah server");
-  for (const seed of seeds) {
+  for (const MEM of MEM_SIZES) for (const seed of seeds) {
+    const N = MEM.cols * MEM.rows;
+    const run = (id: string, data: object, c: RunCtx) => V(id).verify({ opt: MEM.id, ...data }, c) as RunResult | null;
     // Bot "manusia" ronde tersegel: hanya tahu gambar kartu yang sudah dibuka server. Pasangan yang sudah
     // diketahui dibuka duluan, selain itu buka dua kartu baru (sering salah).
     let st: MemState = hiddenDeal(MEM);
     const taps: number[] = [];
     const tap = (i: number) => {
-      const res = step<MemFeedback>(g, seed, "", taps, i);
+      const res = step<MemFeedback>(g, seed, MEM.id, taps, i);
       assert.ok(res, "memory: ketukan sah diterima");
       taps.push(i);
       st = revealTap(st, i, res.feedback.f);
@@ -389,30 +397,31 @@ function solve15(start: Board, n: number): number[] {
       }
       const k = fresh();
       // Kartu yang sedang terbuka / sudah cocok: server menolak (tidak mengubah papan, tidak dicatat).
-      assert.equal(step(g, seed, "", taps, i), null, "memory: kartu terbuka ditolak");
+      assert.equal(step(g, seed, MEM.id, taps, i), null, "memory: kartu terbuka ditolak");
       tap(k);
       known.set(k, st.cards[k]!.face);
     }
     // Gambar dari server = pembagian seed (sumber kebenaran tetap server).
     assert.deepEqual(st.cards.map((c) => c.face), memDeal(MEM, rng(seed)).cards.map((c) => c.face));
-    const r = run(g, { opt: "", moves: taps }, ctx(seed));
+    const r = run(g, { moves: taps }, ctx(seed));
     routeOk(g, r);
-    assert.deepEqual(r, { score: 1, best: st.moves }, "memory: best = langkah");
-    assert.ok(st.moves >= 8 && st.moves <= 20);
-    assert.equal(step(g, seed, "", taps, 0), null, "memory: ketukan setelah menang");
+    assert.deepEqual(r, { score: 1, best: st.moves, level: MEM.id }, "memory: best = langkah");
+    assert.ok(st.moves >= N / 2 && st.moves <= N * 1.25);
+    assert.equal(step(g, seed, MEM.id, taps, 0), null, "memory: ketukan setelah menang");
     assert.equal(run(g, { moves: taps }, ctx(seed, taps.length * 250 - 1001)), null, "memory: terlalu cepat");
     assert.equal(run(g, { moves: taps }, ctx(seed ^ 0xff)), null, "memory: seed lain");
     assert.equal(run(g, { moves: taps.slice(0, -1) }, ctx(seed)), null, "memory: belum selesai");
     assert.equal(run(g, { moves: [...taps, 0] }, ctx(seed)), null, "memory: ketukan setelah menang");
     assert.equal(run(g, { moves: [taps[0], taps[0], ...taps.slice(1)] }, ctx(seed)), null, "memory: ketukan tanpa efek");
-    assert.equal(run(g, { moves: taps.map((t, i) => (i === 2 ? 16 : t)) }, ctx(seed)), null, "memory: index di luar papan");
+    assert.equal(run(g, { moves: taps.map((t, i) => (i === 2 ? N : t)) }, ctx(seed)), null, "memory: index di luar papan");
     assert.equal(run(g, { moves: taps.map((t, i) => (i === 2 ? -1 : t)) }, ctx(seed)), null, "memory: index negatif");
-    assert.equal(step(g, seed, "", [], 16), null, "memory: langkah di luar papan");
-    assert.equal(step(g, seed, "", [], "3"), null, "memory: langkah bukan angka");
+    assert.equal(step(g, seed, MEM.id, [], N), null, "memory: langkah di luar papan");
+    assert.equal(step(g, seed, MEM.id, [], "3"), null, "memory: langkah bukan angka");
     // Rekaman format lama ({ taps }) tidak lagi dibaca.
     assert.equal(run(g, { taps }, ctx(seed)), null, "memory: format lama ditolak");
+    for (const opt of ["9x9", undefined, MEM_SIZES.find((s) => s !== MEM)!.id]) assert.equal(run(g, { opt, moves: taps }, ctx(seed)), null, "memory: ukuran ditukar");
   }
-  assert.equal(run(g, { moves: Array(601).fill(0) }, ctx(1)), null, "memory: kepanjangan");
+  assert.equal(run(g, { opt: "4x4", moves: Array(601).fill(0) }, ctx(1)), null, "memory: kepanjangan");
   junk(g, 1);
   console.log("  ok  memory");
 }
@@ -498,7 +507,7 @@ function solveSol(seed: number, draw: 1 | 3, cap: number): SolMove[] | null {
     const cardMoves = log.filter((m) => m !== 0).length;
     const r = run(g, sub(draw, log), ctx(seed, 183_700));
     routeOk(g, r);
-    assert.deepEqual(r, { score: 1, best: 183 });
+    assert.deepEqual(r, { score: 1, best: 183, level: String(draw) });
 
     // Selesai-otomatis (AUTO): hanya sah setelah semua kartu tableau terbuka dan sisanya pasti tuntas.
     // Jalur komponen: log berhenti begitu syaratnya terpenuhi, lalu kirim AUTO.
@@ -513,7 +522,7 @@ function solveSol(seed: number, draw: 1 | 3, cap: number): SolMove[] | null {
       st = "draw" in m ? drawStock(st) : moveCard(st, m.from, m.to)!;
     }
     assert.ok(cut > 0 && cut < log.length, "solitaire: selesai-otomatis terpicu sebelum akhir");
-    assert.deepEqual(run(g, sub(draw, [...log.slice(0, cut), -2]), ctx(seed)), { score: 1, best: 3600 }, "solitaire: selesai-otomatis");
+    assert.deepEqual(run(g, sub(draw, [...log.slice(0, cut), -2]), ctx(seed)), { score: 1, best: 3600, level: String(draw) }, "solitaire: selesai-otomatis");
     // Satu langkah sebelum syaratnya terpenuhi: AUTO ditolak.
     assert.equal(run(g, sub(draw, [...log.slice(0, cut - 1), -2]), ctx(seed)), null, "solitaire: selesai-otomatis belum berlaku");
 

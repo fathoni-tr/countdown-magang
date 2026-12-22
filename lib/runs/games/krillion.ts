@@ -54,6 +54,6 @@ export const verifier: Verifier | null = {
       }),
     );
     const score = pts.reduce((a, b) => a + b, 0);
-    return d.daily ? { score, round: `d${d.day as number}` } : { score };
+    return d.daily ? { score, level: "harian", round: `d${d.day as number}` } : { score, level: "latihan" };
   },
 };

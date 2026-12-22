@@ -8,7 +8,6 @@ import {
   hiddenDeal,
   isMismatch,
   isWon,
-  RANKED_SIZE,
   revealTap,
   SIZES,
   sizeOf,
@@ -23,7 +22,7 @@ import { store } from "@/lib/storage";
 
 const SIZE_KEY = "memory-size";
 const BEST_KEY = "memory-best-"; // + id ukuran -> "langkah,detik"
-const WINS_KEY = "memory-wins"; // menang di 4x4 (dilaporkan ke papan skor)
+const WINS_KEY = "memory-wins"; // menang di semua ukuran
 /** Lama pasangan salah tetap terbuka sebelum ditutup otomatis. */
 const MISMATCH_MS = 850;
 /** Jarak antar-ketukan yang dikirim ke server; sedikit di atas minStepMs verifier (250 ms). */
@@ -54,20 +53,20 @@ function readBest(id: string): Best {
 }
 
 type Run = {
-  round: number;
+  size: MemSize;
+  /** Tiket masih diminta; ketukan masuk antrean dulu supaya ronde tidak kehilangan peringkat. */
+  waiting: boolean;
   ticket: RunTicket | null;
-  /** Ketukan yang sudah mengubah papan. */
-  taps: number[];
-  /** Ronde tersegel: ketukan yang menunggu giliran dikirim ke server (urut). */
+  /** Ketukan yang menunggu tiket / giliran dikirim ke server (urut). */
   queue: number[];
   busy: boolean;
   lastAt: number;
 };
-const freshRun = (round: number): Run => ({ round, ticket: null, taps: [], queue: [], busy: false, lastAt: 0 });
+const freshRun = (size: MemSize): Run => ({ size, waiting: true, ticket: null, queue: [], busy: false, lastAt: -Infinity });
 
 export default function MemoryGame() {
   const [size, setSize] = useState<MemSize>(() => sizeOf(store.get(SIZE_KEY)));
-  const [st, setSt] = useState<MemState>(() => deal(sizeOf(store.get(SIZE_KEY))));
+  const [st, setSt] = useState<MemState>(() => hiddenDeal(sizeOf(store.get(SIZE_KEY))));
   const [best, setBest] = useState<Best>(() => readBest(sizeOf(store.get(SIZE_KEY)).id));
   const [ms, setMs] = useState(0);
   const [running, setRunning] = useState(false);
@@ -81,9 +80,8 @@ export default function MemoryGame() {
   // Cermin state untuk kode async (balasan server datang setelah render lain).
   const stRef = useRef(st);
   const msRef = useRef(0);
-  // Rekaman ronde 4x4 untuk papan peringkat. `round` naik tiap kocokan supaya tiket / balasan
-  // server yang terlambat untuk kocokan lama diabaikan.
-  const run = useRef<Run>(freshRun(0));
+  // Ronde berjalan. Tiap kocokan = objek baru, jadi tiket / balasan server untuk kocokan lama diabaikan.
+  const run = useRef<Run>(freshRun(size));
   const won = isWon(st);
   const secs = Math.floor(ms / 1000);
 
@@ -91,27 +89,6 @@ export default function MemoryGame() {
     stRef.current = n;
     setSt(n);
   }, []);
-
-  /**
-   * Ronde baru. Kartu langsung dibagi dengan seed lokal (semuanya tertutup); ukuran 4x4 lalu meminta
-   * tiket dan, selama belum ada kartu yang diketuk, mengganti papan: tiket tersegel = kartu tanpa gambar
-   * (gambar datang dari server per ketukan), tiket lokal (offline) = bagi ulang dari seed lokalnya.
-   */
-  const arm = useCallback(
-    (sz: MemSize) => {
-      const my = run.current.round + 1;
-      run.current = freshRun(my);
-      if (sz.id !== RANKED_SIZE.id) return;
-      void getTicket("memory").then((t) => {
-        if (run.current.round !== my || run.current.taps.length) return;
-        run.current.ticket = t;
-        put(isSealed(t) ? hiddenDeal(sz) : deal(sz, rng(t.seed)));
-      });
-    },
-    [put],
-  );
-
-  useEffect(() => arm(size), [arm]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Pasangan salah ditutup sendiri setelah sebentar (ketuk kartu lain menutupnya lebih cepat).
   useEffect(() => {
@@ -135,9 +112,107 @@ export default function MemoryGame() {
     return () => clearInterval(id);
   }, [running]);
 
+  const finish = (n: MemState) => {
+    const r = run.current;
+    setRunning(false);
+    const t = Math.max(1, Math.floor(msRef.current / 1000));
+    const best = readBest(r.size.id);
+    const isRecord = !best || n.moves < best.moves || (n.moves === best.moves && t < best.secs);
+    if (isRecord) {
+      store.set(BEST_KEY + r.size.id, `${n.moves},${t}`);
+      setBest({ moves: n.moves, secs: t });
+    }
+    setRecord(isRecord && !!best);
+    void fire(false, () => {});
+    const w = (Number(store.get(WINS_KEY)) || 0) + 1;
+    store.set(WINS_KEY, String(w));
+    // Server menilai dari ketukan di dalam token tersegel; tiket lokal (offline) tidak dikirim.
+    if (isSealed(r.ticket)) void submitRun(r.ticket, {});
+  };
+
+  /** Papan berubah dari `prev` ke `n`: animasi pasangan baru + selesai kalau menang. */
+  const after = (prev: MemState, n: MemState) => {
+    const newly = n.cards.flatMap((c, k) => (c.matched && !prev.cards[k].matched ? [k] : []));
+    if (newly.length) setPopped(newly);
+    if (isWon(n)) finish(n);
+  };
+
+  /** Kirim antrean ketukan ke server satu per satu; gambar kartu baru tampil setelah balasan datang. */
+  const pump = async (r: Run, tk: RunTicket) => {
+    if (r.busy) return;
+    r.busy = true;
+    try {
+      while (r.queue.length && run.current === r) {
+        const i = r.queue[0];
+        if (isWon(stRef.current) || noOp(stRef.current, i)) {
+          r.queue.shift();
+          setPending([...r.queue]);
+          continue;
+        }
+        const wait = r.lastAt + STEP_GAP_MS - performance.now();
+        if (wait > 0) await sleep(wait);
+        // Dihitung dari waktu kirim, bukan balasan, supaya jeda jaringan tidak ditambah lagi.
+        r.lastAt = performance.now();
+        const res = await stepRun(tk, i);
+        if (run.current !== r) return;
+        r.queue.shift();
+        const fb = res.ok ? (res.feedback as MemFeedback | null) : null;
+        if (!res.ok || typeof fb?.f !== "number") {
+          r.queue = [];
+          setPending([]);
+          setErr(stepError(res.ok ? "bad-reply" : res.reason));
+          return;
+        }
+        const prev = stRef.current;
+        const n = revealTap(prev, i, fb.f);
+        put(n);
+        setPending([...r.queue]);
+        after(prev, n);
+        if (isWon(n)) return;
+      }
+    } finally {
+      r.busy = false;
+    }
+  };
+
+  /** Main lokal (offline): flip() menutup pasangan salah yang masih terbuka lebih dulu. */
+  const tapLocal = (i: number) => {
+    const prev = stRef.current;
+    const n = flip(prev, i);
+    if (n === prev) return;
+    put(n);
+    after(prev, n);
+  };
+
+  /**
+   * Ronde baru. Papan tertutup sampai tiket datang: tiket tersegel = kartu tanpa gambar (gambar datang dari server per
+   * ketukan), tiket lokal (offline) = bagi ulang dari seed lokalnya. Ketukan sebelum tiket datang
+   * menunggu di antrean, lalu dijalankan di papan yang baru.
+   */
+  const arm = (sz: MemSize) => {
+    const r = freshRun(sz);
+    run.current = r;
+    void getTicket("memory", 4000, sz.id).then((t) => {
+      if (run.current !== r) return;
+      r.waiting = false;
+      r.ticket = t;
+      if (isSealed(t)) {
+        void pump(r, t);
+        return;
+      }
+      put(deal(sz, rng(t.seed)));
+      const early = r.queue;
+      r.queue = [];
+      setPending([]);
+      early.forEach(tapLocal);
+    });
+  };
+
+  useEffect(() => arm(size), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const newGame = (sz: MemSize) => {
     arm(sz);
-    put(deal(sz));
+    put(hiddenDeal(sz));
     msRef.current = 0;
     setMs(0);
     setRunning(false);
@@ -156,96 +231,23 @@ export default function MemoryGame() {
     newGame(sz);
   };
 
-  /** Papan berubah dari `prev` ke `n`: animasi pasangan baru + selesai kalau menang. */
-  const after = (prev: MemState, n: MemState) => {
-    const newly = n.cards.flatMap((c, k) => (c.matched && !prev.cards[k].matched ? [k] : []));
-    if (newly.length) setPopped(newly);
-    if (isWon(n)) finish(n);
-  };
-
-  const finish = (n: MemState) => {
-    setRunning(false);
-    const t = Math.max(1, Math.floor(msRef.current / 1000));
-    const isRecord = !best || n.moves < best.moves || (n.moves === best.moves && t < best.secs);
-    if (isRecord) {
-      store.set(BEST_KEY + size.id, `${n.moves},${t}`);
-      setBest({ moves: n.moves, secs: t });
-    }
-    setRecord(isRecord && !!best);
-    void fire(false, () => {});
-    if (size.id !== RANKED_SIZE.id) return;
-    const w = (Number(store.get(WINS_KEY)) || 0) + 1;
-    store.set(WINS_KEY, String(w));
-    // Server menilai dari ketukan di dalam token tersegel; tiket lokal (offline) tidak dikirim.
-    const tk = run.current.ticket;
-    if (isSealed(tk)) void submitRun(tk, {});
-    run.current.ticket = null;
-  };
-
-  /** Kirim antrean ketukan ke server satu per satu; gambar kartu baru tampil setelah balasan datang. */
-  const pump = async (tk: RunTicket) => {
-    const r = run.current;
-    if (r.busy) return;
-    r.busy = true;
-    try {
-      while (r.queue.length && run.current === r) {
-        const i = r.queue[0];
-        if (isWon(stRef.current) || noOp(stRef.current, i)) {
-          r.queue.shift();
-          setPending([...r.queue]);
-          continue;
-        }
-        const wait = r.lastAt + STEP_GAP_MS - performance.now();
-        if (wait > 0) await sleep(wait);
-        const res = await stepRun(tk, i);
-        if (run.current !== r) return;
-        r.lastAt = performance.now();
-        r.queue.shift();
-        const fb = res.ok ? (res.feedback as MemFeedback | null) : null;
-        if (!res.ok || typeof fb?.f !== "number") {
-          r.queue = [];
-          setPending([]);
-          setErr(stepError(res.ok ? "bad-reply" : res.reason));
-          return;
-        }
-        const prev = stRef.current;
-        const n = revealTap(prev, i, fb.f);
-        r.taps.push(i);
-        put(n);
-        setPending([...r.queue]);
-        after(prev, n);
-        if (isWon(n)) return;
-      }
-    } finally {
-      r.busy = false;
-    }
-  };
-
   const tap = (i: number) => {
     if (won) return;
     const r = run.current;
     const tk = r.ticket;
-    if (isSealed(tk)) {
-      // Tersegel: kartu langsung mulai berbalik (animasi menutupi jeda jaringan), gambarnya diisi saat
-      // balasan server datang. Ketukan cepat masuk antrean dan dikirim berurutan.
+    if (r.waiting || isSealed(tk)) {
+      // Ketukan cepat masuk antrean dan dikirim berurutan; kartu berbalik begitu gambarnya diketahui.
       const s = stRef.current;
       if (s.cards[i]?.matched || r.queue.includes(i) || (!r.queue.length && noOp(s, i))) return;
       r.queue.push(i);
       setPending([...r.queue]);
       setErr(null);
       if (!running) setRunning(true);
-      void pump(tk);
+      if (isSealed(tk)) void pump(r, tk);
       return;
     }
-    // Main lokal (ukuran lain / offline): flip() menutup pasangan salah yang masih terbuka lebih dulu;
-    // ketukan yang tidak mengubah papan diabaikan.
-    const prev = stRef.current;
-    const n = flip(prev, i);
-    if (n === prev) return;
-    r.taps.push(i);
-    put(n);
     if (!running) setRunning(true);
-    after(prev, n);
+    tapLocal(i);
   };
 
   const onKey = (e: KeyboardEvent) => {
@@ -310,7 +312,9 @@ export default function MemoryGame() {
         style={{ gridTemplateColumns: `repeat(${size.cols}, minmax(0, 1fr))`, maxWidth: size.cols === 4 ? 400 : 520 }}
       >
         {st.cards.map((c, i) => {
-          const up = c.matched || st.open.includes(i) || pending.includes(i);
+          // Kartu yang gambarnya belum datang dari server tetap tertutup (berdenyut), bukan terbuka kosong.
+          const up = c.matched || st.open.includes(i) || (pending.includes(i) && c.face >= 0);
+          const wait = pending.includes(i) && !up;
           const face = c.face >= 0 ? FACES[c.face] : null;
           return (
             <button
@@ -323,11 +327,11 @@ export default function MemoryGame() {
               tabIndex={i === focus ? 0 : -1}
               onFocus={() => setFocus(i)}
               onClick={() => tap(i)}
-              aria-label={`Kartu ${i + 1}, ${up ? (face ? face.name : "membuka") + (c.matched ? ", cocok" : "") : "tertutup"}`}
+              aria-label={`Kartu ${i + 1}, ${up ? (face?.name ?? "") + (c.matched ? ", cocok" : "") : wait ? "membuka" : "tertutup"}`}
               aria-disabled={c.matched || won}
               className="mem-card aspect-square rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
             >
-              <span className={"mem-inner" + (up ? " mem-up" : "") + (c.matched && popped.includes(i) ? " mem-pop" : "")}>
+              <span className={"mem-inner" + (up ? " mem-up" : wait ? " mem-wait" : "") + (c.matched && popped.includes(i) ? " mem-pop" : "")}>
                 <span className="mem-face mem-back">
                   <CardBack />
                 </span>
@@ -598,6 +602,8 @@ const CSS = `
 .mem-card { perspective: 700px; padding: 0; background: none; border: 0; }
 .mem-inner { position: relative; display: block; width: 100%; height: 100%; transform-style: preserve-3d; transition: transform 420ms cubic-bezier(.3,.75,.3,1); }
 .mem-inner.mem-up { transform: rotateY(180deg); }
+.mem-inner.mem-wait { transform: scale(.94); animation: mem-wait 700ms ease-in-out 150ms infinite alternate; }
+@keyframes mem-wait { to { opacity: .6; } }
 .mem-face { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 0.75rem; overflow: hidden; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .mem-back { box-shadow: inset 0 -3px 0 rgba(0,0,0,.18); }
 .mem-front { transform: rotateY(180deg); background: #fbf8f1; border: 1px solid var(--line); box-shadow: inset 0 -3px 0 rgba(0,0,0,.06); }
@@ -605,10 +611,10 @@ const CSS = `
 .mem-pop { animation: mem-pop 360ms cubic-bezier(.3,.7,.4,1.4) 380ms; }
 @keyframes mem-pop { 0% { transform: rotateY(180deg) scale(1); } 45% { transform: rotateY(180deg) scale(1.09); } 100% { transform: rotateY(180deg) scale(1); } }
 @media (hover: hover) {
-  .mem-card[aria-disabled="false"]:hover .mem-inner:not(.mem-up) { transform: translateY(-2px); }
+  .mem-card[aria-disabled="false"]:hover .mem-inner:not(.mem-up):not(.mem-wait) { transform: translateY(-2px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .mem-inner { transition-duration: 1ms; }
-  .mem-pop { animation: none; }
+  .mem-pop, .mem-inner.mem-wait { animation: none; }
 }
 `;

@@ -67,8 +67,8 @@ export const isWon = (s: MemState) => s.cards.every((c) => c.matched);
 
 /* ---------- rekaman ronde (papan peringkat) ---------- */
 
-/** Ukuran yang masuk papan peringkat. */
-export const RANKED_SIZE: MemSize = SIZES[1];
+/** Pilihan ronde (?o=) = id ukuran. "" = klien lama yang hanya mengenal 4x4. */
+export const optSize = (opt: unknown): MemSize | undefined => (opt === "" ? SIZES[1] : SIZES.find((s) => s.id === opt));
 /** Plafon ketukan per ronde. */
 export const MAX_TAPS = 600;
 

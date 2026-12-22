@@ -193,6 +193,7 @@ supabase/
   verified-runs.sql    Verified leaderboard tables, submit_run, start_run and advance_run RPCs
   purge-cheaters.sql   Bans a name and deletes its scores
   import-old-scores.sql  One-off copy of the old leaderboard into the verified one
+  backfill-4x4.sql     One-off copy of old Memory and Puzzle 15 totals into their 4x4 boards
   schema.sql, leaderboard-best.sql  Old (unverified) leaderboard, kept for reference
   krillion.sql         Krillion answers table and RPC
 tests/                 self-checks run by npm test (including the sealed-round route tests)
@@ -216,7 +217,7 @@ Because messages live in a single server process's memory, visitors only see eac
 
 Scores are never taken from the browser. When a round starts the game asks `GET /api/run?game=<id>` for a signed ticket with a server-chosen seed, builds the round from that seed, and records the player's moves. At the end it sends `POST /api/run?game=<id> { token, name, data }`. The game's verifier in `lib/runs/games/<id>.ts` replays or re-checks the round with the same pure logic and the server stores the score it computed itself. Each ticket counts once, rounds faster than real time are rejected, and each player has a daily cap per game.
 
-`/api/leaderboard` returns the top 10 for `?game=<id>`. Games with difficulty levels also have one board per level (`&level=mudah`, and so on) next to the total. `best` is the tie-breaker for games that measure fewest guesses, fastest time, or similar. There are no accounts: a name belongs to the first browser that uses it, and a bot that really plays a valid round can still score, so scores are not meant for prizes.
+`/api/leaderboard` returns the top 10 for `?game=<id>`. Games with difficulty levels, board sizes, or modes also have one board for each (`&level=mudah`, `&level=4x4`, and so on) next to the total. `best` is the tie-breaker for games that measure fewest guesses, fastest time, or similar. There are no accounts: a name belongs to the first browser that uses it, and a bot that really plays a valid round can still score, so scores are not meant for prizes.
 
 `/api/krillion` serves a prompt's answers and accepts `POST { prompt, answer }`. Normalization maps spelling variants to a canonical answer, and an answer becomes part of the official pool after three submissions. Both endpoints use Supabase when the environment variables are set and an in-memory fallback otherwise.
 

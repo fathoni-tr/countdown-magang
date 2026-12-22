@@ -42,7 +42,7 @@ const main = async () => {
   assert.equal((last!.feedback as { answer: string }).answer, answer, "jawaban dibuka saat kalah");
 
   const ctx = { seed: seed as unknown as number, issuedAt: 0, now: 60_000, ageMs: 60_000 };
-  assert.deepEqual(await verifier.verify({ opt: "5", moves: [other, answer] }, ctx), { score: 1, best: 2 });
+  assert.deepEqual(await verifier.verify({ opt: "5", moves: [other, answer] }, ctx), { score: 1, best: 2, level: "5" });
   assert.equal(await verifier.verify({ opt: "5", moves: lose }, ctx), null);
   assert.equal(await verifier.verify({ opt: "x", moves: [answer] }, ctx), null);
   assert.equal(await verifier.verify(null, ctx), null);

@@ -8,8 +8,8 @@ import { GET as runGET, POST as runPOST } from "../app/api/run/route";
 import { POST as stepPOST } from "../app/api/run/step/route";
 import { flip as bpFlip, bitsHex, gridSize, hexBoard, levelBoard, solved as bpSolved } from "../lib/bluepuzzle";
 import { NONE, decodeDots, makeTest } from "../lib/ishihara";
-import { top } from "../lib/leaderboard";
-import { RANKED_SIZE as MEM, deal as memDeal, hiddenDeal, isWon as memWon, revealTap, type MemState } from "../lib/memory";
+import { boardId, top } from "../lib/leaderboard";
+import { SIZES as MEM_SIZES, deal as memDeal, hiddenDeal, isWon as memWon, revealTap, type MemSize, type MemState } from "../lib/memory";
 import { LEVELS as MS_LEVELS, applyFeedback, chordMask, generate, msEmpty, msFlag, sealedMove, type MineCell } from "../lib/minesweeper";
 import { rng } from "../lib/rng";
 import { openSealed } from "../lib/runs/sealed";
@@ -55,9 +55,9 @@ function sealedTicket(t: { status: number; body: J }) {
   return t.body.token as string;
 }
 
-async function memory() {
+async function memory(MEM: MemSize) {
   const g = "memory";
-  const t = await ticket(g);
+  const t = await ticket(g, MEM.id);
   let token = sealedTicket(t);
   assert.ok(!("view" in t.body), "memory: tidak ada data kartu di tiket");
   const fast = await step(g, token, 0);
@@ -99,10 +99,12 @@ async function memory() {
     await tap(k);
     known.set(k, st.cards[k]!.face);
   }
-  assert.ok(st.moves >= 8);
+  assert.ok(st.moves >= (MEM.cols * MEM.rows) / 2);
   const ok = await submit(g, token, "MemoriJujur", { taps: [0, 1], score: 99, best: 1 });
   assert.equal(ok.status, 200);
   assert.deepEqual(ok.body, { ok: true, score: 1, best: st.moves }, "memory: skor dari token, data klien diabaikan");
+  const lb = await top(boardId(g, MEM.id));
+  assert.deepEqual(lb, [{ name: who, score: 1, best: st.moves }], `memory: papan ${MEM.id}`);
   assert.equal((await submit(g, token, "MemoriJujur")).status, 409, "memory: token sekali pakai");
   tick(300);
   assert.equal((await step(g, token, 0)).status, 409, "memory: ronde selesai");
@@ -312,7 +314,7 @@ async function bluepuzzle() {
 }
 
 async function main() {
-  await memory();
+  for (const size of MEM_SIZES) await memory(size);
   await minesweeper();
   await ishihara();
   await bluepuzzle();
