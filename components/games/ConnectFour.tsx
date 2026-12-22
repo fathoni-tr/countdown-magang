@@ -20,6 +20,7 @@ import { fire } from "@/lib/confetti";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 
+const MODE_KEY = "connectfour-mode";
 const LEVEL_KEY = "connectfour-level";
 const WINS_KEY = "connectfour-wins";
 const ME: Player = 1;
@@ -35,8 +36,13 @@ const CHIP: Record<Player, string> = { 1: "var(--bb-1)", 2: "var(--bb-4)" };
 type Move = { col: number; p: Player };
 type Result = { kind: "win"; player: Player; cells: number[] } | { kind: "draw" } | null;
 type Game = { board: Board; turn: Player; history: Move[]; result: Result };
+type Mode = "cpu" | "duo";
+type Table = { roundNo: number; game: Game; tally: { me: number; cpu: number; draw: number } };
 
 const fresh = (first: Player): Game => ({ board: emptyBoard(), turn: first, history: [], result: null });
+// Giliran pertama bergantian tiap ronde.
+const firstOf = (roundNo: number): Player => (roundNo % 2 === 0 ? ME : CPU);
+const newTable = (): Table => ({ roundNo: 0, game: fresh(ME), tally: { me: 0, cpu: 0, draw: 0 } });
 
 function replay(history: Move[], first: Player): Game {
   let g = fresh(first);
@@ -49,9 +55,9 @@ export default function ConnectFour() {
     const v = store.get(LEVEL_KEY);
     return v === "mudah" || v === "sulit" ? v : "sedang";
   });
-  const [roundNo, setRoundNo] = useState(0);
-  const [game, setGame] = useState<Game>(() => fresh(ME));
-  const [tally, setTally] = useState({ me: 0, cpu: 0, draw: 0 });
+  const [mode, setMode] = useState<Mode>(() => (store.get(MODE_KEY) === "duo" ? "duo" : "cpu"));
+  // Tiap mode punya mejanya sendiri: main 2 pemain tidak mengubah ronde terverifikasi lawan komputer.
+  const [tables, setTables] = useState<Record<Mode, Table>>(() => ({ cpu: newTable(), duo: newTable() }));
   const [wins, setWins] = useState(() => Number(store.get(WINS_KEY)) || 0);
   const [sel, setSel] = useState(3);
   const [hover, setHover] = useState<number | null>(null);
@@ -60,9 +66,14 @@ export default function ConnectFour() {
   const [ticket, setTicket] = useState<RunTicket | null>(null);
   const cols = useRef<(HTMLButtonElement | null)[]>([]);
 
+  const { roundNo, game, tally } = tables[mode];
   const { board, turn, result, history } = game;
-  const first: Player = roundNo % 2 === 0 ? ME : CPU;
-  const cpuTurn = turn === CPU && !result;
+  const duo = mode === "duo";
+  const first = firstOf(roundNo);
+  const cpuTurn = !duo && turn === CPU && !result;
+  const patch = (p: (t: Table) => Partial<Table>) => setTables((all) => ({ ...all, [mode]: { ...all[mode], ...p(all[mode]) } }));
+  const setGame = (g: Game) => patch(() => ({ game: g }));
+  const count = (k: keyof Table["tally"]) => patch((t) => ({ tally: { ...t.tally, [k]: t.tally[k] + 1 } }));
   const lastIdx = (() => {
     const m = history.at(-1);
     if (!m) return -1;
@@ -79,25 +90,30 @@ export default function ConnectFour() {
     const history = [...g.history, { col, p }];
     setGame({ board: nb, turn: p === ME ? CPU : ME, history, result: res });
     if (!res) return;
-    if (res.kind === "draw") return setTally((t) => ({ ...t, draw: t.draw + 1 }));
-    if (res.player === CPU) return setTally((t) => ({ ...t, cpu: t.cpu + 1 }));
-    setTally((t) => ({ ...t, me: t.me + 1 }));
+    if (res.kind === "draw") return count("draw");
+    count(res.player === ME ? "me" : "cpu");
+    if (!duo && res.player === CPU) return;
     // Confetti menunggu keping terakhir mendarat.
     setTimeout(() => void fire(false, () => {}), 420);
+    // 2 pemain tidak pernah dihitung atau dikirim ke papan peringkat.
+    if (duo) return;
     const n = wins + 1;
     setWins(n);
     store.set(WINS_KEY, String(n));
     if (ticket) void submitRun(ticket, { level, first, moves: history.map((m) => m.col).join("") });
   };
 
-  // Tiket diambil tiap ronde baru (gagal/offline = tiket lokal, ronde tidak dikirim).
+  // Tiket diambil tiap ronde baru lawan komputer (gagal/offline = tiket lokal, ronde tidak dikirim).
+  // Tiket yang sudah ada dipertahankan saat pindah mode, karena langkah komputer bergantung padanya.
+  const needTicket = !duo && !ticket;
   useEffect(() => {
+    if (!needTicket) return;
     let live = true;
     void getTicket("connectfour").then((t) => live && setTicket(t));
     return () => {
       live = false;
     };
-  }, [roundKey]);
+  }, [needTicket, roundKey]);
 
   // Giliran komputer: pencarian dicicil satu kolom akar per tik supaya UI
   // tetap responsif di level sulit. Menunggu tiket karena acaknya berasal dari seed tiket.
@@ -124,27 +140,37 @@ export default function ConnectFour() {
   const undo = () => {
     if (cpuTurn || result) return;
     const h = history.slice();
-    // Buang langkah sampai satu langkah pemain ikut terbuang.
+    // 2 pemain: satu langkah. Lawan komputer: buang sampai satu langkah pemain ikut terbuang.
     while (h.length) {
-      if (h.pop()!.p === ME) break;
+      if (h.pop()!.p === ME || duo) break;
     }
     setGame(replay(h, first));
   };
-  const canUndo = !cpuTurn && !result && history.some((m) => m.p === ME);
+  const canUndo = !cpuTurn && !result && history.some((m) => duo || m.p === ME);
 
-  const restart = (no: number) => {
-    setRoundNo(no);
-    setGame(fresh(no % 2 === 0 ? ME : CPU));
+  // Ronde baru lawan komputer selalu memakai tiket baru.
+  const dropTicket = () => {
     setTicket(null);
     setRoundKey((k) => k + 1);
+  };
+  const restart = (no: number) => {
+    patch(() => ({ roundNo: no, game: fresh(firstOf(no)) }));
+    if (!duo) dropTicket();
+  };
+
+  const switchMode = (m: Mode) => {
+    if (m === mode) return;
+    setMode(m);
+    setHover(null);
+    store.set(MODE_KEY, m);
   };
 
   const switchLevel = (l: C4Level) => {
     if (l === level) return;
     setLevel(l);
     store.set(LEVEL_KEY, l);
-    setTally({ me: 0, cpu: 0, draw: 0 });
-    restart(0);
+    setTables((all) => ({ ...all, cpu: newTable() }));
+    dropTicket();
   };
 
   const onKey = (e: KeyboardEvent) => {
@@ -167,18 +193,23 @@ export default function ConnectFour() {
   };
 
   const preview = !result && !cpuTurn ? (hover ?? sel) : null;
+  const name = (p: Player) => (duo ? `Pemain ${p}` : p === ME ? "Kamu" : "Komputer");
   const status =
     result?.kind === "win"
-      ? result.player === ME
-        ? "Kamu menang!"
-        : "Komputer menang."
+      ? duo
+        ? `${name(result.player)} menang!`
+        : result.player === ME
+          ? "Kamu menang!"
+          : "Komputer menang."
       : result
         ? "Seri. Papan penuh."
         : cpuTurn
           ? "Komputer berpikir…"
-          : history.length === 0
-            ? "Kamu duluan. Pilih kolom."
-            : "Giliranmu";
+          : duo
+            ? `Giliran ${name(turn)}`
+            : history.length === 0
+              ? "Kamu duluan. Pilih kolom."
+              : "Giliranmu";
 
   return (
     <div className="flex w-[min(94vw,520px)] flex-col gap-3">
@@ -189,23 +220,16 @@ export default function ConnectFour() {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="radiogroup" aria-label="Tingkat" className="flex rounded-full border border-[var(--line)] p-0.5 text-xs">
-          {LEVELS.map((o) => (
-            <button
-              key={o.id}
-              type="button"
-              role="radio"
-              aria-checked={level === o.id}
-              onClick={() => switchLevel(o.id)}
-              className={
-                "rounded-full px-3 py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] " +
-                (level === o.id ? "bg-[var(--fg)] text-[var(--bg)]" : "text-[var(--dim)] hover:text-[var(--fg)]")
-              }
-            >
-              {o.label}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="Mode"
+          value={mode}
+          options={[
+            { id: "cpu", label: "Lawan komputer" },
+            { id: "duo", label: "2 pemain" },
+          ]}
+          onChange={switchMode}
+        />
+        {!duo && <Segmented label="Tingkat" value={level} options={LEVELS} onChange={switchLevel} />}
         <button
           type="button"
           onClick={undo}
@@ -217,9 +241,9 @@ export default function ConnectFour() {
       </div>
 
       <div className="grid grid-cols-3 gap-2">
-        <Score label="Kamu" chip={ME} value={tally.me} active={!result && turn === ME} />
+        <Score label={name(ME)} chip={ME} value={tally.me} active={!result && turn === ME} />
         <Score label="Seri" value={tally.draw} active={false} />
-        <Score label="Komputer" chip={CPU} value={tally.cpu} active={!result && turn === CPU} />
+        <Score label={name(CPU)} chip={CPU} value={tally.cpu} active={!result && turn === CPU} />
       </div>
 
       <div className="relative mx-auto w-full max-w-[460px] select-none" onMouseLeave={() => setHover(null)}>
@@ -341,9 +365,48 @@ export default function ConnectFour() {
         )}
       </div>
       <p className="text-left text-[0.7rem] text-[var(--dim)]">
-        Tombol 1–7 atau ← → lalu Enter. Menang:{" "}
-        <span className="font-display tabular-nums text-[var(--fg)]">{wins}</span>. Giliran pertama bergantian.
+        Tombol 1–7 atau ← → lalu Enter.{" "}
+        {duo ? (
+          "Bergantian di satu perangkat, tidak masuk papan peringkat."
+        ) : (
+          <>
+            Menang: <span className="font-display tabular-nums text-[var(--fg)]">{wins}</span>.
+          </>
+        )}{" "}
+        Giliran pertama bergantian.
       </p>
+    </div>
+  );
+}
+
+function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { id: T; label: string }[];
+  onChange: (id: T) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex rounded-full border border-[var(--line)] p-0.5 text-xs">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          role="radio"
+          aria-checked={value === o.id}
+          onClick={() => onChange(o.id)}
+          className={
+            "rounded-full px-3 py-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] " +
+            (value === o.id ? "bg-[var(--fg)] text-[var(--bg)]" : "text-[var(--dim)] hover:text-[var(--fg)]")
+          }
+        >
+          {o.label}
+        </button>
+      ))}
     </div>
   );
 }

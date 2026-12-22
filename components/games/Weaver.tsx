@@ -5,7 +5,7 @@ import { fire } from "@/lib/confetti";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
-import { checkStep, makePair, shortestPath, weaverGraph, type Pair } from "@/lib/weaver";
+import { checkStep, guidePath, makePair, weaverGraph, type Pair } from "@/lib/weaver";
 
 const WINS_KEY = "weaver-wins";
 const KEY_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
@@ -104,7 +104,7 @@ export default function Weaver() {
   // Petunjuk: isi baris aktif dengan langkah berikutnya di jalur terpendek.
   const hint = () => {
     if (!pair || done) return;
-    const path = shortestPath(weaverGraph(), ladder[ladder.length - 1], pair.target);
+    const path = guidePath(ladder[ladder.length - 1], pair.target);
     if (!path || path.length < 2) return setMsg("Tidak ada jalur dari kata ini, coba batalkan langkah");
     setCur(path[1]);
     setMsg("Petunjuk diisi, tekan Kirim");
@@ -112,20 +112,24 @@ export default function Weaver() {
 
   const giveUp = () => {
     if (!pair || done) return;
-    setGaveUp(shortestPath(weaverGraph(), ladder[ladder.length - 1], pair.target));
+    setGaveUp(guidePath(ladder[ladder.length - 1], pair.target));
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof HTMLInputElement) return;
-      if (e.key === "Enter") return submit();
+      if (e.key === "Enter") {
+        // Tanpa ini, Enter juga "mengklik" tombol yang terakhir diklik (mis. Ganti soal) dan isian hilang.
+        if (cur) e.preventDefault();
+        return submit();
+      }
       if (e.key === "Backspace") return back();
       if (/^[a-zA-Z]$/.test(e.key)) type(e.key.toLowerCase());
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [back, submit, type]);
+  }, [back, cur, submit, type]);
 
   if (!pair) return <div className="w-[min(94vw,480px)] py-10 text-center text-xs text-[var(--dim)]">Memuat…</div>;
 

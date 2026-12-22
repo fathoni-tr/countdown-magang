@@ -7,6 +7,7 @@
 // Server: memutar ulang seluruh ronde. Langkah pemain harus sah; tiap langkah komputer harus sama
 // dengan bestMove AI yang sama + PRNG yang sama (jadi klien tidak bisa memalsukan komputer yang
 // lemah). Ronde harus selesai tepat di langkah terakhir. Skor = 1 kalau pemain menang (mode add).
+// Mode 2 pemain tidak mengambil tiket, jadi tidak pernah sampai ke sini.
 //
 // Biaya CPU: level sulit (kedalaman 8) memakai evaluasi bertahap di lib/connectfour.ts; ronde
 // terberat yang diukur < 100 ms (paling banyak 21 langkah komputer). Batas waktu replay di bawah

@@ -1,8 +1,12 @@
-﻿// Logika Weaver (tangga kata) 4 huruf. Murni, tanpa React.
-import { WORDS } from "./words";
+// Logika Weaver (tangga kata) 4 huruf. Murni, tanpa React.
+import { ANSWERS, WORDS } from "./words";
 
 export const MIN_PAR = 3;
 export const MAX_PAR = 6;
+/** Kata awal punya minimal sebanyak ini tetangga kata umum (banyak pilihan langkah pertama). */
+export const MIN_FIRST = 3;
+/** Kata tujuan punya minimal sebanyak ini tetangga kata umum. */
+export const MIN_LAST = 2;
 
 /** Selisih huruf antar dua kata sama panjang. */
 export function diffCount(a: string, b: string): number {
@@ -40,6 +44,10 @@ export function buildGraph(list: readonly string[]): Graph {
 
 let cached: Graph | null = null;
 export const weaverGraph = () => (cached ??= buildGraph(WORDS[4]));
+
+let cachedCommon: Graph | null = null;
+/** Graf kata umum saja: dipakai membuat soal dan petunjuk. Pemain tetap boleh memakai semua kata kamus. */
+export const commonGraph = () => (cachedCommon ??= buildGraph(ANSWERS[4]));
 
 /** BFS dari `from`: jarak ke semua kata yang terjangkau. */
 export function bfs(g: Graph, from: string): Map<string, number> {
@@ -79,25 +87,32 @@ export function shortestPath(g: Graph, from: string, to: string): string[] | nul
 
 export type Pair = { start: string; target: string; par: number };
 
-/** Pilih pasangan acak dengan jarak terpendek 3..6 langkah. */
+/**
+ * Pilih pasangan acak dengan jarak terpendek 3..6 langkah yang bisa ditempuh seluruhnya
+ * dengan kata umum: jarak di graf kata umum = jarak optimal di kamus penuh.
+ */
 export function makePair(g: Graph = weaverGraph(), rnd: () => number = Math.random): Pair {
-  const all = [...g.words];
+  const common = commonGraph();
+  const starts = [...common.words].filter((w) => common.adj.get(w)!.length >= MIN_FIRST);
   for (let t = 0; t < 500; t++) {
-    const start = all[Math.floor(rnd() * all.length)];
-    if ((g.adj.get(start)?.length ?? 0) < 2) continue;
-    const dist = bfs(g, start);
+    const start = starts[Math.floor(rnd() * starts.length)];
+    const best = bfs(g, start);
     const cands: string[] = [];
-    for (const [w, d] of dist) if (d >= MIN_PAR && d <= MAX_PAR) cands.push(w);
+    for (const [w, d] of bfs(common, start))
+      if (d >= MIN_PAR && d <= MAX_PAR && best.get(w) === d && common.adj.get(w)!.length >= MIN_LAST) cands.push(w);
     if (!cands.length) continue;
     const target = cands[Math.floor(rnd() * cands.length)];
-    return { start, target, par: dist.get(target)! };
-  }
-  // Cadangan: telusuri semua kata sampai ketemu pasangan.
-  for (const start of all) {
-    const dist = bfs(g, start);
-    for (const [w, d] of dist) if (d >= MIN_PAR && d <= MAX_PAR) return { start, target: w, par: d };
+    return { start, target, par: best.get(target)! };
   }
   throw new Error("tidak ada pasangan Weaver");
+}
+
+/** Jalur untuk petunjuk: utamakan kata umum, pakai kamus penuh kalau tidak ada / memutar terlalu jauh. */
+export function guidePath(from: string, to: string): string[] | null {
+  const full = shortestPath(weaverGraph(), from, to);
+  const c = commonGraph();
+  const easy = c.words.has(from) ? shortestPath(c, from, to) : null;
+  return easy && full && easy.length <= full.length + 2 ? easy : full;
 }
 
 export type StepCheck = "ok" | "short" | "unknown" | "same" | "far";

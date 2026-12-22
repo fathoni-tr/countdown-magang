@@ -450,20 +450,21 @@ export default function GeoGuesser() {
         <>
           <div className="flex w-full flex-col gap-3 md:flex-row md:items-start">
             <div className="relative w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--card)] md:flex-1">
-              {photo ? (
+              <div className="grid aspect-[4/3] w-full place-items-center text-sm text-[var(--dim)]">Memuat foto…</div>
+              {photo && (
                 // Foto Wikimedia Commons (tiket lokal) atau lewat proxy /api/run/photo (tersegel).
+                // key: elemen baru tiap ronde, supaya foto ronde lalu tidak tertinggal selama yang baru dimuat.
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
+                  key={photo}
                   src={photo}
                   alt="Foto tempat misteri"
                   width={960}
                   height={640}
                   onError={() => setImgError(true)}
                   onLoad={() => setImgError(false)}
-                  className="block aspect-[4/3] w-full object-cover"
+                  className="absolute inset-0 h-full w-full object-contain"
                 />
-              ) : (
-                <div className="grid aspect-[4/3] w-full place-items-center text-sm text-[var(--dim)]">Memuat foto…</div>
               )}
               {imgError && (
                 <div className="absolute inset-0 grid place-items-center bg-[var(--card)]/90 p-4 text-center text-sm text-[var(--dim)]">

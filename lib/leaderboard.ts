@@ -78,6 +78,11 @@ export const GAMES: Record<
   connectfour: { label: "Connect Four", unit: "menang", max: 5000, levels: LV },
   puzzle15: { label: "Puzzle 15", unit: "menang", max: 5000, best: { unit: "langkah", word: "paling sedikit", max: 99_999 } },
   simon: { label: "Simon", unit: "level", max: 500 },
+  geotimeline: { label: "GeoGuesser Timeline", unit: "poin", max: 25000 },
+  blocade: { label: "Blocade", unit: "menang", max: 5000, levels: LV },
+  sizematch: { label: "Skala Asli", unit: "poin", max: 12000 },
+  colormatch: { label: "Color Match", unit: "poin", max: 500 },
+  word500: { label: "Word500", unit: "menang", max: 5000, best: guess("tebakan", 8) },
 };
 
 export type GameId = string;

@@ -196,12 +196,20 @@ export function losingMoves(s: TtgState): number[] {
   });
 }
 
-const DEPTH: Record<TtgLevel, number> = { mudah: 2, sedang: 4, sulit: 9 };
+/**
+ * Watak tiap tingkat: peluang melihat kemenangan sendiri (`win`) dan ancaman lawan (`block`), peluang
+ * asal menaruh bidak (`random`), dan kedalaman pencarian untuk sisanya. Diukur lawan model pemain
+ * 1 langkah; ubah angka = ronde lama tidak lagi lolos verifikasi ulang.
+ */
+export const LEVEL_AI: Record<TtgLevel, { depth: number; win: number; block: number; random: number }> = {
+  mudah: { depth: 2, win: 0.8, block: 0.4, random: 0.85 },
+  sedang: { depth: 4, win: 1, block: 0.8, random: 0.5 },
+  sulit: { depth: 9, win: 1, block: 1, random: 0 },
+};
 
 /**
- * Langkah komputer. Semua level selalu mengambil kemenangan langsung dan
- * menutup ancaman langsung (kalau bisa); bedanya di kedalaman dan seberapa
- * sering memilih acak di antara langkah yang aman.
+ * Langkah komputer. "sulit" selalu mengambil kemenangan langsung dan menutup ancaman langsung
+ * (kalau bisa); tingkat di bawahnya sesekali luput dan sesekali asal menaruh (lihat LEVEL_AI).
  * `seen` = hitungan posisi di permainan ini, untuk menghindari putaran.
  */
 export function bestMove(
@@ -212,19 +220,22 @@ export function bestMove(
 ): number {
   const moves = emptyCells(s);
   if (moves.length === 0) throw new Error("tidak ada langkah");
+  const ai = LEVEL_AI[level];
   const wins = winningMoves(s);
-  if (wins.length) return wins[Math.floor(rand() * wins.length)];
+  if (wins.length && (ai.win >= 1 || rand() < ai.win)) return wins[Math.floor(rand() * wins.length)];
   const bad = new Set(losingMoves(s));
   const safe = moves.filter((m) => !bad.has(m));
-  const pool = safe.length ? safe : moves;
-  if (level === "mudah" && rand() < 0.65) return pool[Math.floor(rand() * pool.length)];
+  // Tidak melihat ancaman = semua kotak dipertimbangkan sama.
+  const alert = bad.size === 0 || ai.block >= 1 || rand() < ai.block;
+  const pool = alert && safe.length ? safe : moves;
+  if (ai.random > 0 && rand() < ai.random) return pool[Math.floor(rand() * pool.length)];
 
   let bestV = -Infinity;
   let picks: number[] = [];
   for (const mv of pool) {
     const n = place(s, mv);
     const k = keyOf(n);
-    let v = -searchState(s, n, DEPTH[level] - 1);
+    let v = -searchState(s, n, ai.depth - 1);
     // Posisi yang sudah sering muncul di permainan ini sedikit dihindari
     // supaya komputer mencoba jalan lain daripada berputar.
     v -= (seen?.get(k) ?? 0) * 0.5;

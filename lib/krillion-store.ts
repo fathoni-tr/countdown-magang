@@ -127,6 +127,8 @@ export async function submit(promptId: string, key: string): Promise<Submitted> 
         body: JSON.stringify({ p_prompt: promptId, p_answer: key }),
       });
       const r = ((await res.json()) as { count: number; approved: boolean; total_approved_count: number }[])[0];
+      // Database baru: jawaban bawaan bisa sampai duluan sebelum seed. Tunggu seed, lalu baca ulang.
+      if (!r.approved && Object.hasOwn(PROMPT_BY_ID[promptId].seeds, key)) return await standing(promptId, key);
       return { count: r.count, approved: r.approved, total: r.total_approved_count };
     } catch (e) {
       console.error("[krillion] submit gagal, pakai memori:", e);
@@ -143,6 +145,25 @@ function memSubmit(promptId: string, key: string): Submitted {
   if (row.count >= APPROVE_AT) row.approved = true;
   m.set(key, row);
   return { count: row.count, approved: row.approved, total: memTotal(m) };
+}
+
+/**
+ * Apakah jawaban sudah resmi (boleh dipakai pemain)? Tidak mencatat apa pun. Jawaban bawaan tidak perlu
+ * database; selain itu cukup baca satu baris. Database gagal -> pakai memori (offline), sama seperti submit.
+ */
+export async function known(promptId: string, key: string): Promise<{ known: boolean; offline?: boolean }> {
+  if (Object.hasOwn(PROMPT_BY_ID[promptId].seeds, key)) return { known: true };
+  const inMemory = () => !!memPrompt(promptId).get(key)?.approved;
+  if (!persistent) return { known: inMemory() };
+  try {
+    const res = await sb(
+      `krillion_answers?prompt_id=eq.${encodeURIComponent(promptId)}&answer_key=eq.${encodeURIComponent(key)}&approved=eq.true&select=answer_key`,
+    );
+    return { known: ((await res.json()) as unknown[]).length > 0 };
+  } catch (e) {
+    console.error("[krillion] known gagal, pakai memori:", e);
+    return { known: inMemory(), offline: true };
+  }
 }
 
 /** 10 jawaban resmi terpopuler. */

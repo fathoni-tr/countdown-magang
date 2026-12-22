@@ -9,7 +9,16 @@ export type Cell = 0 | Player;
 export type Board = Cell[];
 export type C4Level = "mudah" | "sedang" | "sulit";
 
-export const DEPTH: Record<C4Level, number> = { mudah: 2, sedang: 5, sulit: 8 };
+/**
+ * Watak tiap tingkat: peluang melihat kemenangan sendiri (`win`) dan ancaman lawan (`block`), peluang
+ * asal menaruh keping (`random`, condong ke tengah), dan kedalaman pencarian untuk sisanya.
+ * Diukur lawan model pemain 1 langkah; ubah angka = ronde lama tidak lagi lolos verifikasi ulang.
+ */
+export const LEVEL_AI: Record<C4Level, { depth: number; win: number; block: number; random: number }> = {
+  mudah: { depth: 1, win: 0.7, block: 0.3, random: 0.95 },
+  sedang: { depth: 3, win: 1, block: 0.85, random: 0.65 },
+  sulit: { depth: 8, win: 1, block: 1, random: 0 },
+};
 /** Kolom tengah dulu: alpha-beta memangkas jauh lebih banyak. */
 export const ORDER = [3, 2, 4, 1, 5, 0, 6];
 
@@ -200,24 +209,26 @@ export function immediateWins(b: Board, p: Player): number[] {
  * kolom akar, jadi UI bisa menyelipkan frame di antaranya (level sulit
  * butuh ratusan ms). Nilai akhir = kolom pilihan.
  *
- * Kemenangan langsung selalu diambil dan ancaman langsung selalu ditutup di
- * semua level; "mudah" kadang memilih acak di antara langkah yang tidak
- * langsung memberi lawan kemenangan.
+ * "sulit" selalu mengambil kemenangan dan menutup ancaman langsung; tingkat di bawahnya sesekali
+ * luput dan sesekali asal menaruh (lihat LEVEL_AI).
  */
 export function* searchMove(b: Board, p: Player, level: C4Level, rand: () => number = Math.random): Generator<void, number> {
+  const ai = LEVEL_AI[level];
   const wins = immediateWins(b, p);
-  if (wins.length) return wins[0];
+  if (wins.length && (ai.win >= 1 || rand() < ai.win)) return wins[0];
   const threats = immediateWins(b, opp(p));
-  if (threats.length) return threats[0];
+  if (threats.length && (ai.block >= 1 || rand() < ai.block)) return threats[0];
   const legal = ORDER.filter((c) => canDrop(b, c));
   if (!legal.length) throw new Error("papan penuh");
-  // Jangan menaruh keping yang memberi lawan kemenangan tepat di atasnya.
-  const safe = legal.filter((c) => immediateWins(drop(b, c, p).board, opp(p)).length === 0);
-  if (level === "mudah" && safe.length && rand() < 0.4) return safe[Math.floor(rand() * safe.length)];
+  if (ai.random > 0 && rand() < ai.random) {
+    // Kolom tengah berbobot 4, pinggir 1: asal, tapi masih terlihat seperti orang bermain.
+    const pool = legal.flatMap((c) => Array<number>(4 - Math.abs(3 - c)).fill(c));
+    return pool[Math.floor(rand() * pool.length)];
+  }
 
   const st = searchState(b);
   const heights = st.heights;
-  const depth = DEPTH[level];
+  const depth = ai.depth;
   // Jendela akar: nilai < best - 1 cukup diketahui "lebih buruk", jadi
   // langkah yang setara dengan terbaik tetap bernilai pasti (untuk acak seri).
   let best = -Infinity;
