@@ -25,11 +25,11 @@ The UI is in Bahasa Indonesia. Built with Next.js 16, React 19, and Tailwind CSS
 
 | Category | Cards |
 | --- | --- |
-| **Game Kata** (19) | Furdle, Dordle, Quordle, Octordle, Sedecordle, SpellBee, Connect, Squares, Combinations, Phrazle, Waffle, Crosswordle, Strands, Weaver, Word Search, Unwordle, Mothshot, CloseWord, Krillion |
-| **Game Geografi** (6) | Worldle, Globle, Flagle, Geo Riddle, Townle, GeoGuesser |
-| **Matematika & Logika** (11) | Cryptarithm, Numberle, Sudoku, 2048, Blue Puzzle, Minesweeper, Memory, Tic-Tac-Go, Connect Four, Color Tiles, Puzzle 15 |
+| **Game Kata** (20) | Furdle, Dordle, Quordle, Octordle, Sedecordle, SpellBee, Connect, Squares, Combinations, Phrazle, Waffle, Crosswordle, Strands, Weaver, Word Search, Unwordle, Mothshot, CloseWord, Krillion, Word500 |
+| **Game Geografi** (7) | Worldle, Globle, Flagle, Geo Riddle, Townle, GeoGuesser, GeoGuesser Timeline |
+| **Matematika & Logika** (12) | Cryptarithm, Numberle, Sudoku, 2048, Blue Puzzle, Minesweeper, Memory, Tic-Tac-Go, Connect Four, Color Tiles, Puzzle 15, Blocade |
 | **Arkade** (10) | Tetris, Snake, PAC-MAN, Block Breaker, Space Invaders, Dino Run, Garden Gnomes, Flappy Rupiah, Snow Rider, Drift Boss |
-| **Lainnya** (5) | Tes Buta Warna, Warna Beda, Solitaire, Simon, Block Blast |
+| **Lainnya** (7) | Tes Buta Warna, Warna Beda, Solitaire, Simon, Block Blast, Skala Asli, Color Match |
 
 Multidle is one game with four cards: Dordle, Quordle, Octordle, and Sedecordle (mode is stored in the URL as `&mode=0..3`).
 

@@ -16,6 +16,11 @@ import SnakeArt from "./art/SnakeArt";
 import SpaceInvadersArt from "./art/SpaceInvadersArt";
 import TetrisArt from "./art/TetrisArt";
 import TicTacGoArt from "./art/TicTacGoArt";
+import GeoTimelineArt from "./art/GeoTimelineArt";
+import BlocadeArt from "./art/BlocadeArt";
+import SizeMatchArt from "./art/SizeMatchArt";
+import ColorMatchArt from "./art/ColorMatchArt";
+import Word500Art from "./art/Word500Art";
 
 // Game yang lebih baru menaruh ilustrasinya di berkas sendiri (art/<Nama>Art.tsx).
 const ART_FILES: Record<string, () => ReactNode> = {
@@ -32,6 +37,11 @@ const ART_FILES: Record<string, () => ReactNode> = {
   connectfour: ConnectFourArt,
   puzzle15: Puzzle15Art,
   simon: SimonArt,
+  geotimeline: GeoTimelineArt,
+  blocade: BlocadeArt,
+  sizematch: SizeMatchArt,
+  colormatch: ColorMatchArt,
+  word500: Word500Art,
 };
 
 const INK = "#1f2937";

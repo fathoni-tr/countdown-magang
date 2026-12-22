@@ -5,6 +5,11 @@ import { renderToString } from "react-dom/server";
 import { createElement, type ComponentType } from "react";
 
 const GAMES: Record<string, () => Promise<{ default: ComponentType }>> = {
+  geotimeline: () => import("../components/games/GeoTimeline"),
+  blocade: () => import("../components/games/Blocade"),
+  sizematch: () => import("../components/games/SizeMatch"),
+  colormatch: () => import("../components/games/ColorMatch"),
+  word500: () => import("../components/games/Word500"),
   blockblast: () => import("../components/games/BlockBlast"),
   bluepuzzle: () => import("../components/games/BluePuzzle"),
   closeword: () => import("../components/games/CloseWord"),

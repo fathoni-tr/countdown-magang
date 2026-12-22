@@ -48,6 +48,11 @@ import { verifier as spaceinvaders } from "./games/spaceinvaders";
 import { verifier as connectfour } from "./games/connectfour";
 import { verifier as puzzle15 } from "./games/puzzle15";
 import { verifier as simon } from "./games/simon";
+import { verifier as geotimeline } from "./games/geotimeline";
+import { verifier as blocade } from "./games/blocade";
+import { verifier as sizematch } from "./games/sizematch";
+import { verifier as colormatch } from "./games/colormatch";
+import { verifier as word500 } from "./games/word500";
 
 export const VERIFIERS: Record<string, Verifier | null> = {
   flappyrupiah,
@@ -98,4 +103,9 @@ export const VERIFIERS: Record<string, Verifier | null> = {
   connectfour,
   puzzle15,
   simon,
+  geotimeline,
+  blocade,
+  sizematch,
+  colormatch,
+  word500,
 };

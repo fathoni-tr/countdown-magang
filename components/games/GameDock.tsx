@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { isGame } from "@/lib/leaderboard";
-import { isGameId, type GameId } from "@/lib/game-list";
+import { GAME_LIST, isGameId, type GameId } from "@/lib/game-list";
 import { store } from "@/lib/storage";
 import BluePuzzle from "./BluePuzzle";
 import Game2048 from "./Game2048";
@@ -60,6 +60,11 @@ const SpaceInvaders = dynamic(() => import("./SpaceInvaders"), { ssr: false });
 const ConnectFour = dynamic(() => import("./ConnectFour"), { ssr: false });
 const Puzzle15 = dynamic(() => import("./Puzzle15"), { ssr: false });
 const Simon = dynamic(() => import("./Simon"), { ssr: false });
+const GeoTimeline = dynamic(() => import("./GeoTimeline"), { ssr: false });
+const Blocade = dynamic(() => import("./Blocade"), { ssr: false });
+const SizeMatch = dynamic(() => import("./SizeMatch"), { ssr: false });
+const ColorMatch = dynamic(() => import("./ColorMatch"), { ssr: false });
+const Word500 = dynamic(() => import("./Word500"), { ssr: false });
 
 // Daftar, nama, dan urutan game ada di lib/game-list.ts; di sini cuma
 // pemetaan id -> komponen. Record<GameId, ...> memaksa setiap game baru di
@@ -78,6 +83,11 @@ const COMPONENTS: Record<GameId, ComponentType> = {
   connectfour: ConnectFour,
   puzzle15: Puzzle15,
   simon: Simon,
+  geotimeline: GeoTimeline,
+  blocade: Blocade,
+  sizematch: SizeMatch,
+  colormatch: ColorMatch,
+  word500: Word500,
   flappyrupiah: FlappyRupiah,
   ishihara: Ishihara,
   warnabeda: WarnaBeda,
@@ -200,7 +210,8 @@ function Dock() {
           <div className="flex flex-col items-center gap-4">
             <div className="flex w-[min(94vw,480px)] items-center justify-between text-[var(--dim)]">
               <Link
-                href="/games"
+                // Hash = tab kategori game ini (dibaca GamesGrid).
+                href={`/games#${GAME_LIST.find((g) => g.id === id)!.cat}`}
                 title="Semua game"
                 aria-label="Semua game"
                 className="-ml-1.5 grid size-8 place-items-center rounded-full transition-colors hover:bg-[var(--line)] hover:text-[var(--fg)]"
