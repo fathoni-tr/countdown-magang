@@ -9,7 +9,7 @@
 // ini" di salah satu zona waktu (UTC-12..UTC+14) menurut jam server, saat tiket dibuat DAN dikirim.
 import { createHmac } from "node:crypto";
 import { HINT, randomPuzzle, strandsReplay, strandsStep, type Puzzle } from "../../strands";
-import { rng } from "../../rng";
+import { rng, type Seed } from "../../rng";
 import { WORDS } from "../../words";
 import { runSecret } from "../ticket";
 import type { Verifier } from "../types";
@@ -30,11 +30,11 @@ export function liveDays(now: number): string[] {
 }
 
 /** Seed papan Harian: rahasia server, sama untuk semua pemain pada tanggal itu. */
-export const daySeed = (day: string) => createHmac("sha256", runSecret).update(`strands-daily|${day}`).digest().readUInt32LE(0);
+export const daySeed = (day: string) => createHmac("sha256", runSecret).update(`strands-daily|${day}`).digest("hex").slice(0, 32);
 
 // Papan dibuat ulang tiap langkah: simpan beberapa terakhir (pembuatan papan = backtracking).
 const cache = new Map<string, Puzzle>();
-export function puzzleFor(seed: number, day: string): Puzzle {
+export function puzzleFor(seed: Seed, day: string): Puzzle {
   const k = day ? `d${day}` : `s${seed}`;
   let p = cache.get(k);
   if (!p) {

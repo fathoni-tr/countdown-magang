@@ -1,10 +1,10 @@
 // Satu-satunya jalan masuk skor papan peringkat. Lihat lib/runs/types.ts untuk alurnya.
 import { clientIp, crossSite } from "@/lib/chat/bus";
 import { limiter, readCapped } from "@/lib/http";
-import { boardId, cleanName, GAMES, isGame, isLevel, recordRun, topCache } from "@/lib/leaderboard";
+import { boardId, cleanName, DEFAULT_DAILY_CAP, GAMES, isGame, isLevel, recordRun, topCache } from "@/lib/leaderboard";
 import { VERIFIERS } from "@/lib/runs/registry";
 import { MAX_SEALED_TOKEN, newSealed, openSealed, seal } from "@/lib/runs/sealed";
-import { checkTicket, DEFAULT_TTL_MS, issueTicket } from "@/lib/runs/ticket";
+import { checkTicket, DEFAULT_TTL_MS, issueTicket, playerKeyHash } from "@/lib/runs/ticket";
 import type { RunResult } from "@/lib/runs/types";
 
 export const runtime = "nodejs";
@@ -15,7 +15,6 @@ const json = (body: unknown, status = 200) =>
 
 const DEFAULT_MAX_BYTES = 16 * 1024;
 const HARD_MAX_BYTES = 512 * 1024;
-const DEFAULT_DAILY_CAP = 200;
 
 // Rate limit sendiri (bukan milik chat): satu kantor sering keluar lewat satu IP publik, jadi
 // longgar per IP tapi tetap membatasi banjir. Kiriman: 20 per 10 detik. Tiket: 60 per 10 detik
@@ -50,7 +49,7 @@ export async function GET(req: Request) {
   return json({ token: seal(st), sealed: true, ...(view !== undefined ? { view } : {}) });
 }
 
-/** Akhir ronde: POST { game, token, name, data } -> verifikasi di server -> simpan skor hasil server. */
+/** Akhir ronde: POST { game, token, name, key, data } -> verifikasi di server -> simpan skor hasil server. */
 export async function POST(req: Request) {
   if (crossSite(req.headers)) return json({ reason: "origin" }, 403);
   const game = new URL(req.url).searchParams.get("game");
@@ -61,25 +60,31 @@ export async function POST(req: Request) {
   const maxBytes = v.sealed ? MAX_SEALED_TOKEN + 1024 : Math.min(v.maxBytes ?? DEFAULT_MAX_BYTES, HARD_MAX_BYTES);
   const text = await readCapped(req, maxBytes);
   if (text === null) return json({ reason: "too-large" }, 413);
-  let b: { token?: unknown; name?: unknown; data?: unknown };
+  let b: { token?: unknown; name?: unknown; key?: unknown; data?: unknown };
   try {
     b = JSON.parse(text);
   } catch {
     return json({ reason: "bad-json" }, 400);
   }
   if (typeof b !== "object" || b === null) return json({ reason: "invalid" }, 400);
-  const name = cleanName(b.name);
-  if (!name) return json({ reason: "invalid" }, 400);
+  let name = cleanName(b.name);
+  const key = playerKeyHash(b.key);
+  if (!name || !key) return json({ reason: "invalid" }, 400);
   const now = Date.now();
   const ttl = v.ttlMs ?? DEFAULT_TTL_MS;
 
   let seed: number, issuedAt: number, nonce: string, data: unknown;
+  let unranked: string | null = null;
   if (v.sealed) {
     // Tiket biasa (seed terbuka) TIDAK diterima untuk game tersegel.
     const o = openSealed(b.token, game, ttl, now);
     if (!o.ok) return json({ reason: o.reason }, 400);
-    ({ s: seed, t: issuedAt, n: nonce } = o.st);
+    ({ t: issuedAt, n: nonce } = o.st);
+    seed = o.st.s as unknown as number; // teks 128 bit, lihat RunCtx.seed
     data = { opt: o.st.o, moves: o.st.m };
+    // Skor masuk ke nama yang diikat saat langkah pertama, bukan nama di kiriman ini.
+    if (o.st.p) name = o.st.p;
+    else unranked = o.st.r ?? "invalid-run";
   } else {
     const t = checkTicket(b.token, game, ttl, now);
     if (!t.ok) return json({ reason: t.reason }, 400);
@@ -103,10 +108,13 @@ export async function POST(req: Request) {
   const okLevel = spec.levels ? isLevel(game, r.level) : r.level === undefined;
   if (!okScore || !okBest || !okRound || !okLevel) return json({ reason: "invalid-run" }, 400);
 
+  if (unranked) return json({ reason: unranked }, unranked === "banned" ? 403 : 409);
+
   try {
     const status = await recordRun({
       game,
       name,
+      key,
       round: r.round ?? nonce,
       nonce,
       mode: v.mode,

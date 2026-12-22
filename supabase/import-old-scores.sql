@@ -37,6 +37,9 @@ update public.scores set score = 1000 where game = 'mothshot' and score > 1000;
 -- data -- tidak ada skor yang hilang karenanya.
 drop function if exists public.submit_score(text, text, integer, integer);
 drop function if exists public.submit_score(text, text, integer);
+-- submit_run versi lama (tanpa bukti pemilik nama).
+drop function if exists public.submit_run(text, text, text, text, text, integer, integer, integer);
+drop function if exists public.submit_run(text, text, text, text, text, integer, integer, integer, text);
 
 -- Periksa hasilnya: jumlah baris arsip vs papan baru (selisihnya 1, yaitu "Lab AP").
 --   select (select count(*) from public.leaderboard) as arsip,

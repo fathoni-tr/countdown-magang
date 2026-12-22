@@ -5,7 +5,7 @@
 import { COUNTRIES, byCode } from "./geo/countries";
 import { guessRow } from "./geo/guess";
 import { MIN_MS_PER_GUESS, freshCode, withStep } from "./geo/run";
-import { rng } from "./rng";
+import { rng, type Seed } from "./rng";
 import { sealedGuessVerifier, type GuessFeedback } from "./runs/guess";
 import { isRow, type Row } from "./worldle";
 
@@ -34,7 +34,7 @@ export function newFlagle(prev: string | null = null, rand = Math.random): Flagl
 }
 
 /** Soal ronde dari seed (server; klien hanya untuk tiket lokal): negara + urutan ubin. */
-export const flagleFromSeed = (seed: number): FlagleState => newFlagle(null, rng(seed));
+export const flagleFromSeed = (seed: Seed): FlagleState => newFlagle(null, rng(seed));
 
 /** Umpan balik satu tebakan: jarak/arah/kedekatan + ubin yang baru terbuka (+ gambarnya, dari server) + petunjuk. */
 export type FlagleF = Row & { tile?: number; src?: string; hint?: string };

@@ -23,6 +23,9 @@ const tick = (ms: number) => {
 };
 
 let ip = 0;
+/** Kunci browser pemain, dan nama yang diikat ke ronde saat langkah pertama. */
+const KEY = "0".repeat(32);
+const who = "Jujur";
 const H = () => ({ host: "countdown.test", origin: "http://countdown.test", "x-real-ip": `71.${(++ip >> 16) & 255}.${(ip >> 8) & 255}.${ip & 255}` });
 const URLB = "http://countdown.test/api/run";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -32,11 +35,11 @@ async function ticket(game: string, o?: string): Promise<{ status: number; body:
   return { status: r.status, body: await r.json() };
 }
 async function step(game: string, token: string, move: unknown): Promise<{ status: number; body: J }> {
-  const r = await stepPOST(new Request(`${URLB}/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move }), headers: H() }));
+  const r = await stepPOST(new Request(`${URLB}/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move, name: who, key: KEY }), headers: H() }));
   return { status: r.status, body: await r.json() };
 }
 async function submit(game: string, token: string, name: string, data?: unknown): Promise<{ status: number; body: J }> {
-  const r = await runPOST(new Request(`${URLB}?game=${game}`, { method: "POST", body: JSON.stringify({ token, name, data }), headers: H() }));
+  const r = await runPOST(new Request(`${URLB}?game=${game}`, { method: "POST", body: JSON.stringify({ token, name, key: KEY, data }), headers: H() }));
   return { status: r.status, body: await r.json() };
 }
 const seedOf = (game: string, token: string) => {
@@ -304,7 +307,7 @@ async function bluepuzzle() {
   // Cara curang lama: tiket biasa + { level: 99, clicks } -> ditolak.
   const plain = issueTicket(g);
   assert.equal((await submit(g, plain.token, "Lompat", { level: 99, clicks: [0] })).status, 400, "bluepuzzle: tiket biasa ditolak");
-  assert.deepEqual((await top(g)).map((e) => e.name), ["BiruJujur"]);
+  assert.deepEqual((await top(g)).map((e) => e.name), [who]);
   console.log("  ok  bluepuzzle (rute tersegel)");
 }
 

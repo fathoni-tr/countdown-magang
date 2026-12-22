@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { rng } from "../lib/rng";
 import {
   allFaceUp,
   autoFinish,
@@ -16,7 +17,6 @@ import {
   isWon,
   moveCard,
   moveScore,
-  mulberry32,
   timePenalty,
   top,
   winBonus,
@@ -54,7 +54,7 @@ assert.equal(deal(7, 3).draw, 3);
 // Tanpa seed tetap sah.
 assert.equal([...deal().stock, ...deal().tableau.flat()].length, 52);
 
-const rnd = mulberry32(123);
+const rnd = rng(123);
 for (let i = 0; i < 100; i++) {
   const v = rnd();
   assert.ok(v >= 0 && v < 1, `nilai rnd ${v}`);

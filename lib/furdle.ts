@@ -1,7 +1,7 @@
 // Logika murni Furdle (penilaian tebakan ada di lib/games.ts). Dipakai komponen dan verifier
 // papan peringkat (lib/runs/games/furdle.ts), jadi jawaban dari seed tiket sama di klien dan server.
 import { MAX_HINTS, ROWS, scoreGuess, type Mark } from "./games";
-import { rng } from "./rng";
+import { rng, subSeed, type Seed } from "./rng";
 import type { SealedSpec } from "./runs/types";
 import { ANSWERS, LENGTHS, WORDS, type Len } from "./words";
 
@@ -30,14 +30,14 @@ export type Feedback = { f?: Mark[]; hint?: [number, string]; won: boolean; done
 export const lenOpt = (raw: string): string | null => (isLen(Number(raw)) && String(Number(raw)) === raw ? raw : null);
 
 /** Posisi bantuan ke-k: acak dari seed (sama di setiap putar ulang), hanya huruf yang belum diketahui. */
-function hintAt(seed: number, k: number, answer: string, rows: readonly string[], revealed: readonly number[]): number | null {
+function hintAt(seed: Seed, k: number, answer: string, rows: readonly string[], revealed: readonly number[]): number | null {
   const sisa = [...answer].map((_, i) => i).filter((i) => !revealed.includes(i) && !rows.some((g) => g[i] === answer[i]));
   if (!sisa.length) return null;
-  return sisa[Math.floor(rng((seed ^ Math.imul(k + 1, 0x9e3779b9)) >>> 0)() * sisa.length)];
+  return sisa[Math.floor(rng(subSeed(seed, Math.imul(k + 1, 0x9e3779b9)))() * sisa.length)];
 }
 
 /** Putar ulang langkah: null bila ada langkah tidak sah atau langkah setelah ronde selesai. */
-export function replay(seed: number, opt: string, moves: readonly unknown[]) {
+export function replay(seed: Seed, opt: string, moves: readonly unknown[]) {
   const len = Number(lenOpt(opt)) as Len;
   if (!isLen(len)) return null;
   const answer = pickAnswer(len, rng(seed));

@@ -3,6 +3,7 @@
 // dinilai server lewat /api/run/step, dan skor dihitung dari langkah DI DALAM token (lib/runs/sealed.ts).
 //
 // Klien offline (tiket lokal) memakai fungsi murni yang sama (answer/feedback/solved) dengan seed lokal.
+import type { Seed } from "../rng";
 import type { Verifier } from "./types";
 
 export type GuessFeedback<F> = {
@@ -18,7 +19,7 @@ export type GuessFeedback<F> = {
 
 export type GuessSpec<A, G, F> = {
   /** Jawaban dari seed (boleh async: mis. butuh data besar). */
-  answer(seed: number, opt: string): A | Promise<A>;
+  answer(seed: Seed, opt: string): A | Promise<A>;
   /** Tebakan sah dan kanonik? (`prev` = tebakan sebelumnya; tolak ulangan di sini bila perlu). */
   valid(move: unknown, opt: string, prev: readonly G[]): move is G;
   feedback(answer: A, guess: G, opt: string): F | Promise<F>;
@@ -30,7 +31,7 @@ export type GuessSpec<A, G, F> = {
   /** Bentuk jawaban yang ditampilkan saat ronde selesai (default: jawaban apa adanya). */
   reveal?(answer: A, opt: string): unknown;
   opt?(raw: string): string | null;
-  view?(seed: number, opt: string): unknown | Promise<unknown>;
+  view?(seed: Seed, opt: string): unknown | Promise<unknown>;
   minStepMs: number;
   dailyCap?: number;
   /** Nilai `best` untuk ronde menang (default: jumlah tebakan). */
@@ -40,7 +41,7 @@ export type GuessSpec<A, G, F> = {
 };
 
 /** Nilai ulang langkah dari token: menang = hanya tebakan terakhir yang benar; kalah = `max` tebakan. */
-export async function judgeSealed<A, G, F>(s: GuessSpec<A, G, F>, seed: number, opt: string, moves: readonly unknown[]) {
+export async function judgeSealed<A, G, F>(s: GuessSpec<A, G, F>, seed: Seed, opt: string, moves: readonly unknown[]) {
   const max = s.max(opt);
   if (moves.length < 1 || moves.length > max) return null;
   const ans = await s.answer(seed, opt);

@@ -5,7 +5,7 @@ import { geoCentroid, geoMercator, geoPath, geoTransform, type GeoStream } from 
 import { COUNTRIES, byCode, type Country } from "./geo/countries";
 import { bearingDeg, haversineKm, loadWorld, mainShape, proximity, type World } from "./geo/map";
 import { MIN_MS_PER_GUESS, freshCode } from "./geo/run";
-import { rng } from "./rng";
+import { rng, type Seed } from "./rng";
 import { sealedGuessVerifier } from "./runs/guess";
 
 export const MAX_GUESSES = 6;
@@ -22,7 +22,7 @@ export const SIL_H = 200;
 export const WORLDLE_POOL: readonly Country[] = COUNTRIES.filter((c) => c.area >= WORLDLE_MIN_AREA);
 
 /** Jawaban ronde dari seed (server; klien hanya untuk tiket lokal). */
-export const worldleAnswer = (seed: number): string => WORLDLE_POOL[Math.floor(rng(seed)() * WORLDLE_POOL.length)].code;
+export const worldleAnswer = (seed: Seed): string => WORLDLE_POOL[Math.floor(rng(seed)() * WORLDLE_POOL.length)].code;
 
 export type Row = { km: number; deg: number; pct: number };
 

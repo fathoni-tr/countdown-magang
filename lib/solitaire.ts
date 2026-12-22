@@ -11,6 +11,8 @@
 //     dihitung (kebiasaan Klondike), jadi penghitung langkah tidak menghukum
 //     pemain yang menelusuri stock.
 
+import { rng, type Seed } from "./rng";
+
 export const SUITS = ["S", "H", "D", "C"] as const;
 export type Suit = (typeof SUITS)[number];
 export const RANK_LABEL = ["", "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
@@ -51,18 +53,6 @@ export const foundationPile = (c: Card): number => SUITS.indexOf(c.suit);
 
 export const top = (p: Pile): Card | undefined => p[p.length - 1];
 
-/** PRNG deterministik: seed yang sama selalu membagi kartu yang sama. */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 function deck(): Card[] {
   const out: Card[] = [];
   for (const suit of SUITS)
@@ -74,8 +64,8 @@ function deck(): Card[] {
  * Bagikan 28 kartu ke tableau (kolom i dapat i+1 kartu, kartu teratas terbuka),
  * sisanya jadi stock tertutup. `seed` kosong = Math.random.
  */
-export function deal(seed?: number, draw: 1 | 3 = 1): Game {
-  const rnd = seed === undefined ? Math.random : mulberry32(seed);
+export function deal(seed?: Seed, draw: 1 | 3 = 1): Game {
+  const rnd = seed === undefined ? Math.random : rng(seed);
   const cards = deck();
   for (let i = cards.length - 1; i > 0; i--) {
     const j = Math.floor(rnd() * (i + 1));
@@ -384,7 +374,7 @@ function handles(g0: Game): Map<number, number> {
 }
 
 /** Server: data tiket ronde tersegel, tanpa isi kartu tertutup. */
-export function sealedView(seed: number, draw: 1 | 3): SolView {
+export function sealedView(seed: Seed, draw: 1 | 3): SolView {
   const g = deal(seed, draw);
   const h = handles(g);
   return { t: g.tableau.map((p) => p.map((c) => (c.up ? c.id : h.get(c.id)!))), s: g.stock.map((c) => h.get(c.id)!) };
@@ -450,7 +440,7 @@ function applySealed(r: SealedRun, m: unknown): boolean {
 }
 
 /** Putar ulang langkah yang sudah diterima server. null = ada langkah tidak sah. */
-export function sealedReplay(seed: number, draw: 1 | 3, moves: readonly unknown[]): SealedRun | null {
+export function sealedReplay(seed: Seed, draw: 1 | 3, moves: readonly unknown[]): SealedRun | null {
   if (moves.length > MAX_SEALED_MOVES) return null;
   const base = deal(seed, draw);
   const r: SealedRun = { base, stack: [base], cardMoves: 0, won: false };
@@ -461,7 +451,7 @@ export function sealedReplay(seed: number, draw: 1 | 3, moves: readonly unknown[
 const faceUp = (g: Game): Card[] => [...g.waste, ...g.foundations.flat(), ...g.tableau.flat()].filter((c) => c.up);
 
 /** Server: nilai satu langkah. Umpan balik = kartu yang baru terbuka; AUTO membuka semuanya (ronde selesai). */
-export function sealedStep(seed: number, draw: 1 | 3, moves: readonly unknown[], move: unknown): { feedback: SolFeedback; done: boolean } | null {
+export function sealedStep(seed: Seed, draw: 1 | 3, moves: readonly unknown[], move: unknown): { feedback: SolFeedback; done: boolean } | null {
   if (moves.length >= MAX_SEALED_MOVES) return null;
   const r = sealedReplay(seed, draw, moves);
   if (!r || r.won) return null;

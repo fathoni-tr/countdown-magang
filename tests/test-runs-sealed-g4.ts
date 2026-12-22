@@ -18,6 +18,9 @@ import { ymd } from "../lib/time";
 
 type Game = "connect" | "phrazle" | "strands";
 let ip = 0;
+/** Kunci browser pemain, dan nama yang diikat ke ronde saat langkah pertama. */
+const KEY = "0".repeat(32);
+let who = "Jujur";
 const H = () => ({ host: "countdown.test", origin: "http://countdown.test", "x-real-ip": `72.0.${ip >> 8}.${++ip & 255}` });
 type Ticket = Record<string, unknown> & { token: string; view: Record<string, unknown> };
 const ticket = async (game: Game, o = "") => {
@@ -26,11 +29,11 @@ const ticket = async (game: Game, o = "") => {
 };
 type StepJson = { token: string; feedback: Record<string, unknown>; done?: boolean; reason?: string };
 const step = async (game: Game, token: string, move: unknown) => {
-  const r = await stepPOST(new Request(`http://countdown.test/api/run/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move }), headers: H() }));
+  const r = await stepPOST(new Request(`http://countdown.test/api/run/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move, name: who, key: KEY }), headers: H() }));
   return { status: r.status, body: (await r.json()) as StepJson };
 };
 const submit = async (game: Game, token: string, name: string, data?: unknown) => {
-  const r = await runPOST(new Request(`http://countdown.test/api/run?game=${game}`, { method: "POST", body: JSON.stringify({ token, name, data }), headers: H() }));
+  const r = await runPOST(new Request(`http://countdown.test/api/run?game=${game}`, { method: "POST", body: JSON.stringify({ token, name, key: KEY, data }), headers: H() }));
   return { status: r.status, body: (await r.json()) as Record<string, unknown> };
 };
 /** Seed rahasia dari token -- HANYA uji (proses server). Mewakili pemain yang tahu jawabannya. */
@@ -131,6 +134,7 @@ async function main() {
     const c = await playAll("connect", again.token, p.map((g) => g.words));
     assert.equal((await submit("connect", c.token, "Jujur")).status, 409, "soal sama sekali per pemain");
     // Tebak acak tanpa jawaban: 4 salah = kalah, jawaban baru keluar setelah selesai; langkah ditolak.
+    who = "Kalah"; // nama lain: soal acaknya bisa sama dengan yang sudah dimenangkan Jujur
     const r = (await ticket("connect")).body;
     const q = PUZZLES[(r.view as { no: number }).no - 1]!;
     const lose = q[1]!.words.map((w) => [...q[0]!.words.slice(0, 3), w]);

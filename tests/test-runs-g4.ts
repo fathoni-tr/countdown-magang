@@ -192,7 +192,7 @@ async function testRoute() {
   const post = async (game: string, token: string, data: unknown) => {
     const res = await runPOST(new Request(`http://countdown.test/api/run?game=${game}`, {
       method: "POST",
-      body: JSON.stringify({ token, name: "g4bot", data }),
+      body: JSON.stringify({ token, name: "g4bot", key: "0".repeat(32), data }),
       headers: { host: "countdown.test", origin: "http://countdown.test", "x-real-ip": `61.0.0.${++ip}` },
     }));
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };

@@ -6,13 +6,13 @@
 // Frasa baru dikirim saat ronde selesai. verify() memutar ulang langkah DARI TOKEN.
 import { PHRASES } from "../data/phrazle";
 import { MAX_HINTS, ROWS, phrazleReplay, phrazleStep, pickPhrase, wordLengths } from "../../phrazle";
-import { rng } from "../../rng";
+import { rng, type Seed } from "../../rng";
 import type { Verifier } from "../types";
 
 /** Jeda minimum antar-langkah (mengetik seluruh frasa + ENTER), ms jam server. */
 export const MIN_MS_PER_ROW = 1000;
 
-export const phraseOf = (seed: number) => pickPhrase(PHRASES, rng(seed));
+export const phraseOf = (seed: Seed) => pickPhrase(PHRASES, rng(seed));
 
 export const verifier: Verifier | null = {
   mode: "add",

@@ -5,13 +5,14 @@ import { GET as runGET, POST as runPOST } from "../app/api/run/route";
 import { POST as stepPOST } from "../app/api/run/step/route";
 import { memBanned, top } from "../lib/leaderboard";
 import { sealedGuessVerifier } from "../lib/runs/guess";
+import { rng, type Seed } from "../lib/rng";
 import { VERIFIERS } from "../lib/runs/registry";
 import { isSealedToken, newSealed, openSealed, seal } from "../lib/runs/sealed";
 import { issueTicket } from "../lib/runs/ticket";
 
 const GAME = "globle"; // slot game sungguhan, verifier diganti versi uji di bawah
 const prev = VERIFIERS[GAME];
-const digit = (seed: number) => String(seed % 10);
+const digit = (seed: Seed) => String(Math.floor(rng(seed)() * 10));
 VERIFIERS[GAME] = sealedGuessVerifier<string, string, "up" | "down" | "hit">({
   answer: (seed) => digit(seed),
   valid: (m, _o, p): m is string => typeof m === "string" && /^[0-9]$/.test(m) && !p.includes(m),
@@ -23,13 +24,16 @@ VERIFIERS[GAME] = sealedGuessVerifier<string, string, "up" | "down" | "hit">({
 });
 
 let ip = 0;
+/** Kunci browser pemain, dan nama yang diikat ke ronde saat langkah pertama. */
+const KEY = "0".repeat(32);
+let who = "Jujur";
 const H = (origin = "http://countdown.test") => ({ host: "countdown.test", origin, "x-real-ip": `70.0.0.${++ip}` });
 const ticket = async () =>
-  (await (await runGET(new Request(`http://countdown.test/api/run?game=${GAME}`))).json()) as Record<string, unknown> & { token: string };
+  (await (await runGET(new Request(`http://countdown.test/api/run?game=${GAME}`, { headers: H() }))).json()) as Record<string, unknown> & { token: string };
 const step = (token: string, move: unknown, origin?: string) =>
-  stepPOST(new Request(`http://countdown.test/api/run/step?game=${GAME}`, { method: "POST", body: JSON.stringify({ token, move }), headers: H(origin) }));
+  stepPOST(new Request(`http://countdown.test/api/run/step?game=${GAME}`, { method: "POST", body: JSON.stringify({ token, move, name: who, key: KEY }), headers: H(origin) }));
 const submit = (token: string, name: string, data?: unknown) =>
-  runPOST(new Request(`http://countdown.test/api/run?game=${GAME}`, { method: "POST", body: JSON.stringify({ token, name, data }), headers: H() }));
+  runPOST(new Request(`http://countdown.test/api/run?game=${GAME}`, { method: "POST", body: JSON.stringify({ token, name, key: KEY, data }), headers: H() }));
 type StepJson = { token: string; feedback: { f: string; won: boolean; done: boolean; answer?: string }; done?: boolean; reason?: string };
 
 /** Main jujur: cari biner dengan umpan balik server. */
@@ -127,12 +131,72 @@ async function main() {
 
   // Nama diblokir.
   memBanned.add("lab ap");
+  who = "Lab AP";
   const b = await playHonest();
   assert.equal((await submit(b.token, "Lab AP")).status, 403, "nama diblokir");
   assert.deepEqual((await top(GAME)).map((e) => e.name), ["Jujur"]);
 
+  await ownership();
+
   VERIFIERS[GAME] = prev;
   console.log("test-runs-sealed: semua lolos");
+}
+
+/** Nama milik satu kunci, dan ronde dihitung sejak langkah pertama. */
+async function ownership() {
+  type R = StepJson & { unranked?: string; score?: number };
+  const other = "f".repeat(32);
+  const first = async (token: string, move: string, name: unknown, key: unknown) => {
+    const r = await stepPOST(new Request(`http://countdown.test/api/run/step?game=${GAME}`, { method: "POST", body: JSON.stringify({ token, move, name, key }), headers: H() }));
+    return { status: r.status, body: (await r.json()) as R };
+  };
+  const send = async (token: string, name: string, key: unknown) => {
+    const r = await runPOST(new Request(`http://countdown.test/api/run?game=${GAME}`, { method: "POST", body: JSON.stringify({ token, name, key }), headers: H() }));
+    return { status: r.status, body: (await r.json()) as R };
+  };
+  const answerOf = (token: string) => {
+    const o = openSealed(token, GAME, 1e9);
+    assert.ok(o.ok);
+    assert.match(o.st.s, /^[0-9a-f]{32}$/, "seed tersegel 128 bit");
+    return digit(o.st.s);
+  };
+
+  // Ronde orang lain atas nama "Jujur": boleh dimainkan, tidak masuk papan, plafon pemilik tidak terpakai.
+  const a = await ticket();
+  const fake = await first(a.token, answerOf(a.token), "jujur", other);
+  assert.equal(fake.status, 200);
+  assert.equal(fake.body.unranked, "taken");
+  assert.deepEqual([(await send(fake.body.token, "Jujur", other)).status, (await send(fake.body.token, "Jujur", KEY)).status], [409, 409], "ronde tanpa pemilik tidak bisa diklaim belakangan");
+  assert.equal((await send(fake.body.token, "Jujur", undefined)).status, 400, "tanpa kunci ditolak");
+
+  // Lihat hasil dulu tanpa nama, lalu ulangi langkah menang dengan nama: hasil pertama yang berlaku.
+  const b = await ticket();
+  const win = answerOf(b.token);
+  assert.equal((await first(b.token, win, null, KEY)).body.unranked, "noname");
+  assert.equal((await first(b.token, win, "Intip", KEY)).body.unranked, "noname", "langkah menang tidak bisa didaftarkan belakangan");
+  const c = await ticket();
+  const cw = answerOf(c.token);
+  assert.equal((await first(c.token, cw, "Asal", KEY)).body.unranked, undefined);
+  assert.equal((await first(c.token, cw, "Pindah", KEY)).body.unranked, "taken", "ronde tidak bisa pindah nama");
+
+  // Token terikat hanya bisa dikirim pemegang kunci, dan masuk ke nama yang diikat.
+  const d = await ticket();
+  const bound = (await first(d.token, answerOf(d.token), "Dina", KEY)).body.token;
+  assert.equal((await send(bound, "Dina", other)).status, 409, "kunci lain ditolak");
+  assert.equal((await send(bound, "Orang", KEY)).status, 200);
+  const names = (await top(GAME)).map((e) => e.name);
+  assert.ok(names.includes("Dina") && !names.includes("Orang"), "skor masuk ke nama yang diikat");
+
+  // Ronde gagal yang dibuang tetap memakan plafon harian.
+  const cap = VERIFIERS[GAME]!.dailyCap!;
+  for (let i = 0; i < cap; i++) {
+    const t = await ticket();
+    assert.equal((await first(t.token, "0", "Pemancing", KEY)).body.unranked, undefined, `ronde ${i}`);
+  }
+  const e = await ticket();
+  const over = await first(e.token, answerOf(e.token), "Pemancing", KEY);
+  assert.equal(over.body.unranked, "capped");
+  assert.equal((await send(over.body.token, "Pemancing", KEY)).status, 409, "lewat plafon: menang pun tidak masuk");
 }
 
 void main();

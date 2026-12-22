@@ -3,7 +3,7 @@
 import { COUNTRIES, type Country } from "./geo/countries";
 import { borderDistanceKm, loadWorld } from "./geo/map";
 import { MIN_MS_PER_GUESS, freshCode } from "./geo/run";
-import { rng } from "./rng";
+import { rng, type Seed } from "./rng";
 import { sealedGuessVerifier } from "./runs/guess";
 import type { Verifier } from "./runs/types";
 
@@ -14,7 +14,7 @@ export const GLOBLE_MIN_AREA = 1000;
 export const GLOBLE_POOL: readonly Country[] = COUNTRIES.filter((c) => c.area >= GLOBLE_MIN_AREA);
 
 /** Jawaban ronde dari seed (server; klien hanya untuk tiket lokal). */
-export const globleAnswer = (seed: number): string => GLOBLE_POOL[Math.floor(rng(seed)() * GLOBLE_POOL.length)].code;
+export const globleAnswer = (seed: Seed): string => GLOBLE_POOL[Math.floor(rng(seed)() * GLOBLE_POOL.length)].code;
 
 /** Langkah menyerah: ronde selesai, jawaban dibuka; ronde ini tidak bisa dikirim ke papan. */
 export const GIVE_UP = "?";

@@ -2,6 +2,7 @@
 // papan dan daftar kata dibuat server dari seed rahasia, klien mengirim satu kata / petunjuk per langkah
 // ke /api/run/step, dan verify() memutar ulang langkah DARI TOKEN (bukan dari klien).
 import { createHmac } from "node:crypto";
+import { rng, subSeed, type Seed } from "../../rng";
 import { runSecret } from "../ticket";
 
 /** Daftar kata dari klien: 1..max string pendek, tanpa duplikat, semuanya ada di `valid`. null bila tidak sah. */
@@ -30,8 +31,8 @@ export function sealedMoves(data: unknown, max: number): unknown[] | null {
 }
 
 /** Papan dari seed, disimpan beberapa terakhir (dibuat ulang tiap langkah; membuat papan = memindai kamus). */
-export function memoSeed<T>(make: (seed: number) => T): (seed: number) => T {
-  const cache = new Map<number, T>();
+export function memoSeed<T>(make: (seed: Seed) => T): (seed: Seed) => T {
+  const cache = new Map<Seed, T>();
   return (seed) => {
     let v = cache.get(seed);
     if (v === undefined) {
@@ -44,8 +45,8 @@ export function memoSeed<T>(make: (seed: number) => T): (seed: number) => T {
 }
 
 /** Pilihan kata petunjuk: tetap untuk (seed, nomor langkah), jadi kiriman ulang langkah sama hasilnya. */
-export const hintPick = (seed: number, n: number) => Math.imul(seed ^ Math.imul(n + 1, 0x9e3779b1), 0x85ebca6b) >>> 0;
+export const hintPick = (seed: Seed, n: number) => Math.floor(rng(subSeed(seed, Math.imul(n + 1, 0x9e3779b1)))() * 2 ** 32);
 
 /** Kunci ronde tanpa seed terbuka (round disimpan di database): HMAC pendek dari game + seed. */
-export const roundTag = (game: string, seed: number) =>
+export const roundTag = (game: string, seed: Seed) =>
   createHmac("sha256", runSecret).update(`round|${game}|${seed}`).digest("base64url").slice(0, 16);

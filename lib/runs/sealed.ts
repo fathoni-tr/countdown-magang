@@ -18,12 +18,14 @@ export const MAX_SEALED_TOKEN = 24 * 1024;
 export type SealedState = {
   /** game */ g: string;
   /** nonce (unik per ronde) */ n: string;
-  /** seed rahasia */ s: number;
+  /** seed rahasia 128 bit (hex) */ s: string;
   /** waktu tiket dibuat (ms, jam server) */ t: number;
   /** pilihan ronde (mis. panjang kata / tingkat), "" = tidak ada */ o: string;
   /** langkah yang sudah diterima server, berurutan */ m: unknown[];
   /** waktu langkah terakhir diterima (ms, jam server); = t kalau belum ada langkah */ l: number;
   /** ronde sudah selesai menurut server (langkah berikutnya ditolak) */ d?: 1;
+  /** nama pemain, diikat saat langkah pertama; skor ronde ini hanya bisa masuk ke nama ini */ p?: string;
+  /** alasan ronde ini tidak masuk papan (diputuskan saat langkah pertama) */ r?: string;
 };
 
 export function seal(st: SealedState): string {
@@ -53,7 +55,7 @@ export function openSealed(token: unknown, game: string, ttlMs: number, now = Da
     return { ok: false, reason: "bad-token" };
   }
   if (
-    typeof st?.g !== "string" || typeof st.n !== "string" || typeof st.s !== "number" || typeof st.t !== "number" ||
+    typeof st?.g !== "string" || typeof st.n !== "string" || typeof st.s !== "string" || typeof st.t !== "number" ||
     typeof st.o !== "string" || !Array.isArray(st.m) || typeof st.l !== "number"
   )
     return { ok: false, reason: "bad-token" };
@@ -64,7 +66,7 @@ export function openSealed(token: unknown, game: string, ttlMs: number, now = Da
 }
 
 export function newSealed(game: string, opt: string, now = Date.now()): SealedState {
-  return { g: game, n: randomBytes(12).toString("base64url"), s: randomBytes(4).readUInt32LE(0), t: now, o: opt, m: [], l: now };
+  return { g: game, n: randomBytes(12).toString("base64url"), s: randomBytes(16).toString("hex"), t: now, o: opt, m: [], l: now };
 }
 
 /** Sidik langkah untuk kiriman ulang yang sama (jaringan putus setelah server menerima langkah). */

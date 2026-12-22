@@ -5,7 +5,7 @@
 // dan bank lib/runs/data/phrazle.ts (hanya server); klien cuma dapat bentuk frasa + kategori, tiap
 // baris & petunjuk dinilai server (phrazleStep). PRACTICE di sini hanya untuk main offline.
 import { scoreGuess, type Mark } from "./games";
-import { rng } from "./rng";
+import { rng, subSeed, type Seed } from "./rng";
 
 /** Jumlah baris tebakan; juga batas "salah" di leaderboard. */
 export const MAX_WRONG = 6;
@@ -97,21 +97,21 @@ export type PhrazleFeedback =
 export type PhrazleState = { rows: string[]; revealed: number[]; won: boolean; done: boolean };
 
 // Acak petunjuk ke-n dari seed ronde: deterministik supaya bisa diputar ulang.
-const hintRnd = (seed: number, n: number) => rng((seed ^ Math.imul(n + 1, 0x9e3779b1)) >>> 0);
+const hintRnd = (seed: Seed, n: number) => rng(subSeed(seed, Math.imul(n + 1, 0x9e3779b1)));
 
 /**
  * Nilai satu langkah terhadap frasa `text`. `moves` = langkah sebelumnya yang sudah diterima.
  * null = langkah tidak sah (bentuk salah, ronde selesai, petunjuk habis). Dipakai server (seed
  * rahasia) dan klien offline (seed lokal, bank latihan).
  */
-export function phrazleStep(text: string, seed: number, moves: readonly unknown[], move: unknown): PhrazleFeedback | null {
+export function phrazleStep(text: string, seed: Seed, moves: readonly unknown[], move: unknown): PhrazleFeedback | null {
   const st = phrazleReplay(text, seed, moves);
   if (!st || st.done) return null;
   return judgeMove(text, seed, st, moves.length, move);
 }
 
 /** Putar ulang langkah; null kalau ada langkah tidak sah. */
-export function phrazleReplay(text: string, seed: number, moves: readonly unknown[]): PhrazleState | null {
+export function phrazleReplay(text: string, seed: Seed, moves: readonly unknown[]): PhrazleState | null {
   const st: PhrazleState = { rows: [], revealed: [], won: false, done: false };
   for (let n = 0; n < moves.length; n++) {
     if (st.done) return null;
@@ -127,7 +127,7 @@ export function phrazleReplay(text: string, seed: number, moves: readonly unknow
   return st;
 }
 
-function judgeMove(text: string, seed: number, st: PhrazleState, n: number, move: unknown): PhrazleFeedback | null {
+function judgeMove(text: string, seed: Seed, st: PhrazleState, n: number, move: unknown): PhrazleFeedback | null {
   const answer = lettersOnly(text);
   if (move === HINT) {
     if (st.revealed.length >= MAX_HINTS) return null;

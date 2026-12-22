@@ -9,7 +9,7 @@
 // Ronde tersegel (GEOGUESSER): tempat dari seed rahasia; foto dikirim lewat /api/run/photo (URL Wikimedia
 // tidak sampai ke klien), pin tiap ronde dinilai server dan lokasi asli baru dibuka setelah menebak.
 import { haversineKm } from "./geo/map";
-import { rng } from "./rng";
+import { rng, type Seed } from "./rng";
 import type { Verifier } from "./runs/types";
 
 export const ROUNDS = 5;
@@ -120,7 +120,7 @@ export function shuffle<T>(a: readonly T[], rand = Math.random): T[] {
 }
 
 /** Lima tempat satu permainan dari seed tiket (klien & server). */
-export const placesFromSeed = (seed: number): Place[] => pickPlaces(ROUNDS, [], rng(seed));
+export const placesFromSeed = (seed: Seed): Place[] => pickPlaces(ROUNDS, [], rng(seed));
 
 /** Batas pin yang bisa dibuat UI (klik & panah menjepit lintang ke ±85). */
 export const PIN_LAT = 85;
@@ -129,7 +129,7 @@ export const PIN_LAT = 85;
  * Total poin dari pin pemain (urut ronde) untuk tempat-tempat dari seed. Poin dihitung ulang di sini,
  * bukan dipercaya dari klien. null bila jumlah/rentang koordinat tidak sah.
  */
-export function scorePins(seed: number, pins: unknown): number | null {
+export function scorePins(seed: Seed, pins: unknown): number | null {
   if (!Array.isArray(pins) || pins.length !== ROUNDS) return null;
   const places = placesFromSeed(seed);
   let total = 0;

@@ -1,7 +1,7 @@
 // Logika murni Crosswordle: kotak kata ganda 4x4 (setiap baris DAN kolom adalah
 // kata sah). Tidak menyentuh DOM/storage, jadi bisa diuji langsung dengan tsx.
 import { scoreGuess, type Mark } from "./games";
-import { rng } from "./rng";
+import { rng, type Seed } from "./rng";
 import type { SealedSpec } from "./runs/types";
 import { ANSWERS, WORDS } from "./words";
 
@@ -137,7 +137,7 @@ export type View = { hints: [number, number, string][] };
 export type Feedback = { f: Mark[]; won: boolean; done: boolean; answer?: Square };
 
 /** Putar ulang langkah: null bila ada langkah tidak sah atau langkah setelah ronde selesai. */
-export function replay(seed: number, moves: readonly unknown[]) {
+export function replay(seed: Seed, moves: readonly unknown[]) {
   if (moves.length > MAX_GUESSES) return null;
   const { sq, solved: start } = makeRound(rng(seed));
   let solved = start;

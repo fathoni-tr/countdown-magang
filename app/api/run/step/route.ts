@@ -1,13 +1,13 @@
 // Satu langkah ronde TERSEGEL (lib/runs/sealed.ts): POST /api/run/step?game=<id> { token, move }
-// -> { token: token baru, feedback, done? }. Server membuka token, menilai langkah dengan seed rahasia,
+// -> { token: token baru, feedback, done?, unranked? }. Server membuka token, menilai langkah dengan seed rahasia,
 // mengunci langkah ke-n di database (sekali per nonce: token lama tidak bisa dipakai bercabang untuk
 // mencoba jawaban), lalu menyegel token baru berisi langkah itu. Jeda antar-langkah memakai jam server.
 import { clientIp, crossSite } from "@/lib/chat/bus";
 import { limiter, readCapped } from "@/lib/http";
-import { advanceRun, isGame } from "@/lib/leaderboard";
+import { advanceRun, cleanName, DEFAULT_DAILY_CAP, isGame, startRun, type StartStatus } from "@/lib/leaderboard";
 import { VERIFIERS } from "@/lib/runs/registry";
-import { MAX_SEALED_TOKEN, moveHash, openSealed, seal } from "@/lib/runs/sealed";
-import { DEFAULT_TTL_MS } from "@/lib/runs/ticket";
+import { MAX_SEALED_TOKEN, moveHash, openSealed, seal, type SealedState } from "@/lib/runs/sealed";
+import { DEFAULT_TTL_MS, playerKeyHash } from "@/lib/runs/ticket";
 import type { StepResult } from "@/lib/runs/types";
 
 export const runtime = "nodejs";
@@ -27,9 +27,9 @@ export async function POST(req: Request) {
   if (!isGame(game)) return json({ reason: "bad-game" }, 400);
   const v = VERIFIERS[game];
   if (!v?.sealed) return json({ reason: "not-sealed" }, 404);
-  const text = await readCapped(req, MAX_SEALED_TOKEN + MAX_MOVE_BYTES + 256);
+  const text = await readCapped(req, MAX_SEALED_TOKEN + MAX_MOVE_BYTES + 512);
   if (text === null) return json({ reason: "too-large" }, 413);
-  let b: { token?: unknown; move?: unknown };
+  let b: { token?: unknown; move?: unknown; name?: unknown; key?: unknown };
   try {
     b = JSON.parse(text);
   } catch {
@@ -55,15 +55,23 @@ export async function POST(req: Request) {
     r = null;
   }
   if (!r) return json({ reason: "bad-move" }, 400);
-  const next = seal({ ...st, m: [...st.m, b.move], l: now, ...(r.done ? { d: 1 as const } : {}) });
-  if (next.length > MAX_SEALED_TOKEN) return json({ reason: "too-large" }, 413);
+  const nextState: SealedState = { ...st, m: [...st.m, b.move], l: now, ...(r.done ? { d: 1 as const } : {}) };
+  if (seal(nextState).length > MAX_SEALED_TOKEN) return json({ reason: "too-large" }, 413);
   // Umpan balik baru dikirim SETELAH langkah dikunci: token lama tidak bisa menghasilkan umpan balik kedua.
-  let ok: boolean;
+  // Langkah pertama sekaligus mendaftarkan ronde ke nama pemain (dihitung ke plafon harian), SEBELUM umpan
+  // baliknya terlihat: ronde gagal tidak bisa dibuang diam-diam, ronde menang tidak bisa dipindah nama.
+  // Ronde yang tidak bisa didaftarkan tetap bisa dimainkan, hanya tidak masuk papan (`unranked`).
+  let unranked: Exclude<StartStatus, "ok" | "stale"> | undefined;
   try {
-    ok = await advanceRun(st.n, st.m.length, moveHash(b.move));
+    if (st.m.length === 0) {
+      const name = cleanName(b.name);
+      const s = await startRun({ nonce: st.n, hash: moveHash(b.move), game, name, key: playerKeyHash(b.key), cap: v.dailyCap ?? DEFAULT_DAILY_CAP });
+      if (s === "stale") return json({ reason: "stale" }, 409);
+      if (s === "ok") nextState.p = name!;
+      else nextState.r = unranked = s;
+    } else if (!(await advanceRun(st.n, st.m.length, moveHash(b.move)))) return json({ reason: "stale" }, 409);
   } catch {
     return json({ reason: "unavailable" }, 503);
   }
-  if (!ok) return json({ reason: "stale" }, 409);
-  return json({ token: next, feedback: r.feedback, ...(r.done ? { done: true } : {}) });
+  return json({ token: seal(nextState), feedback: r.feedback, ...(r.done ? { done: true } : {}), ...(unranked ? { unranked } : {}) });
 }

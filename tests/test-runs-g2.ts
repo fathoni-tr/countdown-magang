@@ -34,6 +34,9 @@ for (const g of G2) {
 }
 const spec = (g: string): SealedSpec => VERIFIERS[g]!.sealed!;
 
+/** Kunci browser pemain, dan nama yang diikat ke ronde saat langkah pertama. */
+const KEY = "0".repeat(32);
+const who = "g2jujur";
 const ctx = (seed: number, ageMs = 120_000): RunCtx => ({ seed, issuedAt: 0, now: ageMs, ageMs });
 const SEEDS = [1, 7, 42, 0xdeadbeef, 2654435761, 123456789];
 /** Seed lain yang pasti menghasilkan soal berbeda. */
@@ -306,11 +309,11 @@ async function testRoute() {
     return (await r.json()) as { token: string; sealed: boolean; view?: unknown; seed?: number };
   };
   const step = async (game: string, token: string, move: unknown) => {
-    const r = await stepPOST(new Request(`http://countdown.test/api/run/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move }), headers: H() }));
+    const r = await stepPOST(new Request(`http://countdown.test/api/run/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move, name: who, key: KEY }), headers: H() }));
     return { status: r.status, ...((await r.json()) as { token: string; feedback: unknown; done?: boolean; reason?: string }) };
   };
   const submit = async (game: string, token: string, name: string, data?: unknown) => {
-    const r = await runPOST(new Request(`http://countdown.test/api/run?game=${game}`, { method: "POST", body: JSON.stringify({ token, name, data }), headers: H() }));
+    const r = await runPOST(new Request(`http://countdown.test/api/run?game=${game}`, { method: "POST", body: JSON.stringify({ token, name, key: KEY, data }), headers: H() }));
     return { status: r.status, body: (await r.json()) as Record<string, unknown> };
   };
   /** Mainkan langkah lewat route; kembalikan token & balasan terakhir. */

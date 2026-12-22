@@ -5,7 +5,7 @@ import { byCode } from "./geo/countries";
 import { CITIES, cityByName, type City } from "./geo/cities";
 import { bearingDeg, haversineKm, normalizeName } from "./geo/map";
 import { MIN_MS_PER_GUESS, withStep } from "./geo/run";
-import { rng } from "./rng";
+import { rng, type Seed } from "./rng";
 import { sealedGuessVerifier, type GuessFeedback } from "./runs/guess";
 
 export const MAX_GUESSES = 6;
@@ -79,7 +79,7 @@ export function pickCity(avoid: string | null = null, rand = Math.random): City 
 }
 
 /** Kota misteri ronde dari seed (server; klien hanya untuk tiket lokal). */
-export const townleAnswer = (seed: number): string => pickCity(null, rng(seed)).name;
+export const townleAnswer = (seed: Seed): string => pickCity(null, rng(seed)).name;
 
 // ---------- perbandingan ----------
 

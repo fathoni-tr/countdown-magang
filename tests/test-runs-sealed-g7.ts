@@ -29,6 +29,9 @@ const tick = (ms: number) => {
 };
 
 let ip = 0;
+/** Kunci browser pemain, dan nama yang diikat ke ronde saat langkah pertama. */
+const KEY = "0".repeat(32);
+const who = "Jujur";
 const H = () => ({ host: "countdown.test", origin: "http://countdown.test", "x-real-ip": `73.${(++ip >> 16) & 255}.${(ip >> 8) & 255}.${ip & 255}` });
 const URLB = "http://countdown.test/api/run";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -38,11 +41,11 @@ const ticket = async (o = "1") => {
   return { status: r.status, body: (await r.json()) as J };
 };
 const step = async (token: string, move: unknown) => {
-  const r = await stepPOST(new Request(`${URLB}/step?game=solitaire`, { method: "POST", body: JSON.stringify({ token, move }), headers: H() }));
+  const r = await stepPOST(new Request(`${URLB}/step?game=solitaire`, { method: "POST", body: JSON.stringify({ token, move, name: who, key: KEY }), headers: H() }));
   return { status: r.status, body: (await r.json()) as J };
 };
 const submit = async (token: string, name: string) => {
-  const r = await runPOST(new Request(`${URLB}?game=solitaire`, { method: "POST", body: JSON.stringify({ token, name }), headers: H() }));
+  const r = await runPOST(new Request(`${URLB}?game=solitaire`, { method: "POST", body: JSON.stringify({ token, name, key: KEY }), headers: H() }));
   return { status: r.status, body: (await r.json()) as J };
 };
 
@@ -103,7 +106,7 @@ async function main() {
   }
   assert.ok(win, "solitaire: ada pembagian yang bisa diselesaikan");
 
-  const name = `Sol-${Math.floor(clock / 1000) % 9973}`;
+  const name = who;
   const done = await submit(win!.token, name);
   assert.equal(done.status, 200, "solitaire: ronde jujur diterima");
   assert.equal(done.body.score, 1);

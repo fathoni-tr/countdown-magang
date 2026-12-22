@@ -2,7 +2,7 @@
 //
 // Kunci: RUN_SECRET kalau ada, kalau tidak diturunkan dari SUPABASE_SERVICE_ROLE_KEY (sudah rahasia
 // dan sama di semua instance). Tanpa keduanya (dev lokal) = kunci acak per proses.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const runSecret: Buffer = (() => {
   const own = process.env.RUN_SECRET;
@@ -11,6 +11,14 @@ export const runSecret: Buffer = (() => {
   if (sk) return createHmac("sha256", sk).update("leaderboard-run-v1").digest();
   return randomBytes(32);
 })();
+
+/**
+ * Sidik kunci pemain (rahasia acak 128 bit di browser, lib/player.ts) untuk disimpan sebagai pemilik nama.
+ * SHA-256 biasa cukup karena kuncinya acak; tidak memakai runSecret supaya ganti RUN_SECRET tidak
+ * membuat semua orang kehilangan namanya. null = bentuk salah.
+ */
+export const playerKeyHash = (k: unknown): string | null =>
+  typeof k === "string" && /^[0-9a-f]{32}$/.test(k) ? createHash("sha256").update(k).digest("base64url") : null;
 
 export const DEFAULT_TTL_MS = 4 * 60 * 60 * 1000;
 

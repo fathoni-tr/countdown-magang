@@ -4,7 +4,7 @@
 //
 // Semua fungsi di sini murni (tanpa React) supaya sulitnya level bisa diuji
 // tanpa membuka browser. Lihat tests/test-kotakwarna.ts.
-import { rng } from "./rng";
+import { rng, subSeed, type Seed } from "./rng";
 
 export const CELLS = 9;
 /** Level tertinggi yang masih punya selisih; setelah ini selisihnya tetap. */
@@ -38,7 +38,7 @@ export type Kotak = {
 };
 
 /** Seed papan level tertentu dari seed tiket satu sesi (server membuat ulang papan yang sama). */
-export const boardSeed = (seed: number, level: number) => (seed ^ Math.imul(level, 0x9e3779b1)) >>> 0;
+export const boardSeed = (seed: Seed, level: number) => subSeed(seed, Math.imul(level, 0x9e3779b1));
 
 const css = (h: number, s: number, l: number) => {
   const hue = ((h % 360) + 360) % 360;
@@ -49,8 +49,8 @@ const css = (h: number, s: number, l: number) => {
  * Satu papan untuk level tertentu. `seed` membuat papan yang sama selalu
  * menghasilkan warna dan posisi yang sama; level menentukan besarnya selisih.
  */
-export function makeKotak(seed: number, level: number): Kotak {
-  const rand = rng(seed >>> 0);
+export function makeKotak(seed: Seed, level: number): Kotak {
+  const rand = rng(seed);
   const lv = Math.max(1, Math.min(MAX_LEVEL, Math.round(level)));
   const delta = levelDelta(lv);
 
@@ -86,12 +86,12 @@ export type KotakView = { lv: number; c: string[] };
 /** Umpan balik pilihan: benar (+ papan berikutnya, kecuali di plafon) atau salah (+ jawabannya). */
 export type KotakFeedback = { ok: 1; lv?: number; c?: string[] } | { ok: 0; odd: number };
 
-export const kotakView = (seed: number, level: number): KotakView => ({ lv: level, c: makeKotak(boardSeed(seed, level), level).colors });
+export const kotakView = (seed: Seed, level: number): KotakView => ({ lv: level, c: makeKotak(boardSeed(seed, level), level).colors });
 
 const isCell = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) < CELLS;
 
 /** Server: nilai pilihan di level picks.length + 1 (pilihan sebelumnya pasti benar: salah = sesi selesai). */
-export function sealedPick(seed: number, picks: readonly unknown[], move: unknown): { feedback: KotakFeedback; done: boolean } | null {
+export function sealedPick(seed: Seed, picks: readonly unknown[], move: unknown): { feedback: KotakFeedback; done: boolean } | null {
   if (picks.length >= MAX_RUN_LEVEL || !isCell(move)) return null;
   const lv = picks.length + 1;
   const odd = makeKotak(boardSeed(seed, lv), lv).odd;
@@ -101,7 +101,7 @@ export function sealedPick(seed: number, picks: readonly unknown[], move: unknow
 }
 
 /** Server: level tempat sesi berakhir (salah pilih, atau plafon), atau null kalau rekaman tidak sah. */
-export function replayPicks(seed: number, picks: readonly unknown[]): number | null {
+export function replayPicks(seed: Seed, picks: readonly unknown[]): number | null {
   if (picks.length < 1 || picks.length > MAX_RUN_LEVEL) return null;
   for (let i = 0; i < picks.length; i++) {
     const lv = i + 1;

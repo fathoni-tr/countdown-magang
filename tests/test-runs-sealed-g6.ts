@@ -21,6 +21,9 @@ const tick = (ms: number) => {
 };
 
 let ip = 0;
+/** Kunci browser pemain, dan nama yang diikat ke ronde saat langkah pertama. */
+const KEY = "0".repeat(32);
+const who = "Jujur";
 const H = () => ({ host: "countdown.test", origin: "http://countdown.test", "x-real-ip": `72.${(++ip >> 16) & 255}.${(ip >> 8) & 255}.${ip & 255}` });
 const URLB = "http://countdown.test/api/run";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -30,11 +33,11 @@ async function ticket(game: string, o?: string): Promise<{ status: number; body:
   return { status: r.status, body: await r.json() };
 }
 async function step(game: string, token: string, move: unknown): Promise<{ status: number; body: J }> {
-  const r = await stepPOST(new Request(`${URLB}/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move }), headers: H() }));
+  const r = await stepPOST(new Request(`${URLB}/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move, name: who, key: KEY }), headers: H() }));
   return { status: r.status, body: await r.json() };
 }
 async function submit(game: string, token: string, name: string, data?: unknown): Promise<{ status: number; body: J }> {
-  const r = await runPOST(new Request(`${URLB}?game=${game}`, { method: "POST", body: JSON.stringify({ token, name, data }), headers: H() }));
+  const r = await runPOST(new Request(`${URLB}?game=${game}`, { method: "POST", body: JSON.stringify({ token, name, key: KEY, data }), headers: H() }));
   return { status: r.status, body: await r.json() };
 }
 const seedOf = (game: string, token: string) => {
@@ -84,7 +87,7 @@ async function waffle() {
   assert.ok(isSolved(grid, pz.solution), "waffle: bot menyelesaikan grid");
   assert.ok(n <= MAX_SWAPS, "waffle: dalam batas tukar");
 
-  const done = await submit(g, token, `Waffle-${seed % 997}`);
+  const done = await submit(g, token, who);
   assert.equal(done.status, 200);
   assert.deepEqual(done.body, { ok: true, score: 1, best: n });
   assert.equal((await submit(g, token, "Waffle-lain")).status, 409, "waffle: token sekali pakai");
@@ -92,7 +95,7 @@ async function waffle() {
   // Tiket biasa (seed terbuka) tidak bisa dipakai untuk game tersegel.
   assert.equal((await submit(g, issueTicket(g).token, "Waffle-curang")).status, 400, "waffle: tiket biasa ditolak");
   const board = await top(g);
-  assert.ok(board.some((e) => e.name === `Waffle-${seed % 997}`), "waffle: masuk papan");
+  assert.ok(board.some((e) => e.name === who), "waffle: masuk papan");
 }
 
 async function warnabeda() {
@@ -126,7 +129,7 @@ async function warnabeda() {
     tick(450);
   }
 
-  const done = await submit(g, token, `Warna-${seed % 997}`);
+  const done = await submit(g, token, who);
   assert.equal(done.status, 200);
   assert.deepEqual(done.body, { ok: true, score: 8 }, "warnabeda: skor = level terakhir");
 

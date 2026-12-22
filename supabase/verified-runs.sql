@@ -41,6 +41,28 @@ create table if not exists public.banned_names (
 );
 alter table public.banned_names enable row level security;
 
+-- Pemilik nama: sidik kunci acak browser yang pertama memakai nama itu. Kunci lain -> 'taken'.
+-- Pemain kehilangan data browser? Hapus barisnya, nama bisa diklaim lagi oleh pengirim berikutnya:
+--   delete from public.player_names where name_key = 'nama';
+create table if not exists public.player_names (
+  name_key   text        primary key,         -- nama huruf kecil
+  key_hash   text        not null,
+  created_at timestamptz not null default now()
+);
+alter table public.player_names enable row level security;
+
+create or replace function public.claim_name(p_name_key text, p_key text)
+returns boolean language plpgsql security invoker as $$
+begin
+  if p_name_key is null or p_key is null then
+    return false;
+  end if;
+  insert into public.player_names (name_key, key_hash) values (p_name_key, p_key) on conflict do nothing;
+  return exists (select 1 from public.player_names where name_key = p_name_key and key_hash = p_key);
+end;
+$$;
+revoke all on function public.claim_name(text, text) from public, anon, authenticated;
+
 -- Ronde tersegel (lib/runs/sealed.ts): satu baris per ronde yang sudah punya langkah. n = jumlah
 -- langkah yang diterima server; h = sidik langkah terakhir (kiriman ulang langkah yang sama = sukses).
 create table if not exists public.run_steps (
@@ -49,32 +71,82 @@ create table if not exists public.run_steps (
   h          text        not null,
   updated_at timestamptz not null default now()
 );
+-- Pemilik ronde, diputuskan start_run di langkah pertama; name_key hanya terisi kalau status = 'ok'.
+alter table public.run_steps add column if not exists game       text;
+alter table public.run_steps add column if not exists name_key   text;
+alter table public.run_steps add column if not exists status     text;
+alter table public.run_steps add column if not exists created_at timestamptz not null default now();
+create index if not exists run_steps_starts on public.run_steps (game, name_key, created_at);
 create index if not exists run_steps_age on public.run_steps (updated_at);
 alter table public.run_steps enable row level security;
 
--- Compare-and-swap: langkah ke-p_from diterima SEKALI per nonce. true = boleh lanjut.
+-- Langkah PERTAMA ronde tersegel: kunci langkahnya dan ikat ronde ke nama, sebelum umpan baliknya
+-- dikirim. Ronde 'ok' dihitung ke plafon harian walaupun tidak pernah dikirim, jadi ronde gagal tidak
+-- bisa dibuang diam-diam. Hasil: 'ok' | 'stale' (tiket sudah dipakai untuk langkah lain) | 'noname' |
+-- 'banned' | 'taken' | 'capped' (empat terakhir: ronde boleh dimainkan, tapi tidak masuk papan).
+create or replace function public.start_run(
+  p_nonce text, p_hash text, p_game text, p_name text, p_key text, p_cap integer
+) returns text language plpgsql security invoker as $$
+declare
+  k text := lower(p_name);
+  s text := 'ok';
+  cur public.run_steps%rowtype;
+begin
+  if p_nonce is null or p_hash is null or p_game is null or p_cap is null or p_cap < 1 then
+    raise exception 'start_run: argumen tidak sah';
+  end if;
+  if k is null or p_key is null then
+    s := 'noname';
+  elsif exists (select 1 from public.banned_names where name_key = k) then
+    s := 'banned';
+  else
+    -- Kunci yang sama dengan submit_run: dua ronde serentak tidak bisa sama-sama lolos plafon.
+    perform pg_advisory_xact_lock(hashtext(p_game || ':' || k));
+    if not public.claim_name(k, p_key) then
+      s := 'taken';
+    elsif (select count(*) from public.run_steps
+           where game = p_game and name_key = k and created_at > now() - interval '1 day') >= p_cap then
+      s := 'capped';
+    end if;
+  end if;
+
+  insert into public.run_steps (nonce, n, h, game, name_key, status)
+  values (p_nonce, 1, p_hash, p_game, case when s = 'ok' then k end, s)
+  on conflict do nothing;
+  if found then
+    if random() < 0.01 then
+      delete from public.run_steps where updated_at < now() - interval '1 day';
+    end if;
+    return s;
+  end if;
+
+  -- Kiriman ulang langkah pertama yang sama (jaringan putus): hasil pertama yang berlaku, dan ronde
+  -- tidak bisa pindah ke nama lain setelah hasilnya terlihat.
+  select * into cur from public.run_steps where nonce = p_nonce;
+  if not found or cur.n <> 1 or cur.h <> p_hash then
+    return 'stale';
+  end if;
+  if cur.status = 'ok' and cur.name_key is distinct from k then
+    return 'taken';
+  end if;
+  return cur.status;
+end;
+$$;
+revoke all on function public.start_run(text, text, text, text, text, integer) from public, anon, authenticated;
+
+-- Langkah berikutnya, compare-and-swap: langkah ke-p_from diterima SEKALI per nonce. true = boleh lanjut.
 create or replace function public.advance_run(p_nonce text, p_from integer, p_hash text)
 returns boolean language plpgsql security invoker as $$
 declare
   cur public.run_steps%rowtype;
 begin
-  if p_from < 0 or p_nonce is null or p_hash is null then
+  if p_from is null or p_from < 1 or p_nonce is null or p_hash is null then
     return false;
   end if;
-  if p_from = 0 then
-    insert into public.run_steps (nonce, n, h) values (p_nonce, 1, p_hash) on conflict do nothing;
-    if found then
-      if random() < 0.01 then
-        delete from public.run_steps where updated_at < now() - interval '1 day';
-      end if;
-      return true;
-    end if;
-  else
-    update public.run_steps set n = p_from + 1, h = p_hash, updated_at = now()
-    where nonce = p_nonce and n = p_from;
-    if found then
-      return true;
-    end if;
+  update public.run_steps set n = p_from + 1, h = p_hash, updated_at = now()
+  where nonce = p_nonce and n = p_from;
+  if found then
+    return true;
   end if;
   -- Kiriman ulang langkah yang sama setelah diterima (jaringan putus): tetap sukses.
   select * into cur from public.run_steps where nonce = p_nonce;
@@ -83,12 +155,14 @@ end;
 $$;
 revoke all on function public.advance_run(text, integer, text) from public, anon, authenticated;
 
--- Hasil: 'ok' | 'used' (ronde/tiket sudah dihitung) | 'capped' (plafon harian pemain penuh) | 'banned'.
+-- Hasil: 'ok' | 'used' (ronde/tiket sudah dihitung) | 'capped' (plafon harian pemain penuh) | 'banned'
+-- | 'taken' (nama milik kunci lain).
 -- p_level (boleh null): skor juga masuk papan tingkat `<game>-<level>` (ronde & plafon tetap per game).
-drop function if exists public.submit_run(text, text, text, text, text, integer, integer, integer);
+-- Versi lama tanpa p_key sengaja dibiarkan supaya situs yang masih berjalan tidak putus selama deploy;
+-- import-old-scores.sql menghapusnya setelah deploy.
 create or replace function public.submit_run(
   p_game text, p_name text, p_round text, p_nonce text,
-  p_mode text, p_score integer, p_best integer, p_cap integer, p_level text default null
+  p_mode text, p_score integer, p_best integer, p_cap integer, p_key text, p_level text default null
 ) returns text language plpgsql security invoker as $$
 declare
   k text := lower(p_name);
@@ -109,6 +183,9 @@ begin
   end if;
   -- Kunci per (game, pemain) supaya cek plafon dan sisip tidak balapan.
   perform pg_advisory_xact_lock(hashtext(p_game || ':' || k));
+  if not public.claim_name(k, p_key) then
+    return 'taken';
+  end if;
 
   if (select count(*) from public.score_runs
       where game = p_game and name_key = k and created_at > now() - interval '1 day') >= p_cap then
@@ -155,5 +232,5 @@ begin
 end;
 $$;
 
-revoke all on function public.submit_run(text, text, text, text, text, integer, integer, integer, text)
+revoke all on function public.submit_run(text, text, text, text, text, integer, integer, integer, text, text)
   from public, anon, authenticated;

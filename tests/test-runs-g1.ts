@@ -3,6 +3,7 @@
 // dihitung dari langkah di token. Bot jujur (yang menemukan jawaban lewat tebakan) menang; bot curang yang
 // mengirim "menang dalam 1 tebakan" tanpa jawaban tidak bisa. Jalankan: npx tsx tests/test-runs-g1.ts
 import assert from "node:assert/strict";
+import type { Seed } from "../lib/rng";
 import { GET as runGET, POST as runPOST } from "../app/api/run/route";
 import { POST as stepPOST } from "../app/api/run/step/route";
 import { GET as photoGET } from "../app/api/run/photo/route";
@@ -36,12 +37,15 @@ const fast = (on: boolean) => {
 };
 
 let ip = 0;
+/** Kunci browser pemain, dan nama yang diikat ke ronde saat langkah pertama. */
+const KEY = "0".repeat(32);
+const who = "Jujur";
 const H = () => ({ host: "countdown.test", origin: "http://countdown.test", "x-real-ip": `62.0.${ip >> 8}.${++ip & 255}` });
 type Ticket = { token: string; sealed?: boolean; seed?: unknown; view?: unknown };
 type StepJson = { token: string; feedback: { f: unknown; won?: boolean; done?: boolean; answer?: unknown } & Record<string, unknown>; done?: boolean; reason?: string };
 const ticket = async (game: string) => (await (await runGET(new Request(`http://countdown.test/api/run?game=${game}`, { headers: H() }))).json()) as Ticket;
 const stepRes = (game: string, token: string, move: unknown) =>
-  stepPOST(new Request(`http://countdown.test/api/run/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move }), headers: H() }));
+  stepPOST(new Request(`http://countdown.test/api/run/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move, name: who, key: KEY }), headers: H() }));
 async function step(game: string, token: string, move: unknown): Promise<StepJson> {
   const r = await stepRes(game, token, move);
   const j = (await r.json()) as StepJson;
@@ -49,7 +53,7 @@ async function step(game: string, token: string, move: unknown): Promise<StepJso
   return j;
 }
 const submit = (game: string, token: string, name: string, data?: unknown) =>
-  runPOST(new Request(`http://countdown.test/api/run?game=${game}`, { method: "POST", body: JSON.stringify({ token, name, data }), headers: H() }));
+  runPOST(new Request(`http://countdown.test/api/run?game=${game}`, { method: "POST", body: JSON.stringify({ token, name, key: KEY, data }), headers: H() }));
 /** HANYA tes (server): seed rahasia di dalam token, untuk bot "jujur" yang pada akhirnya menemukan jawaban. */
 const secret = (game: string, token: string) => {
   const o = openSealed(token, game, 1e9);
@@ -57,7 +61,7 @@ const secret = (game: string, token: string) => {
   return o.st.s;
 };
 
-type GuessGame = { id: string; max: number; answer: (seed: number) => string; all: string[] };
+type GuessGame = { id: string; max: number; answer: (seed: Seed) => string; all: string[] };
 const guessGames: GuessGame[] = [
   { id: "worldle", max: WORLDLE_MAX, answer: worldleAnswer, all: COUNTRIES.map((c) => c.code) },
   { id: "globle", max: COUNTRIES.length, answer: globleAnswer, all: COUNTRIES.map((c) => c.code) },

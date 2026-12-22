@@ -1,6 +1,6 @@
 // Logika murni Blue Puzzle (lights out): klik membalik kotak itu dan empat tetangganya.
 // Papan diacak dari rand (seed tiket) supaya server bisa membuat ulang papan yang sama.
-import { rng } from "./rng";
+import { rng, subSeed, type Seed } from "./rng";
 
 // Level N → (N+2)×(N+2) grid, tapi dibatasi 10×10: di atas itu sel < 25px dan
 // susah ditekan di ponsel (bug "kotak tidak bisa dipencet" di level 9+).
@@ -48,8 +48,8 @@ export const solved = (g: boolean[][]) => g.every((row) => row.every(Boolean));
 // karena klik dua kali saling meniadakan) sebagai hex. Ringkas -- 99 level tetap jauh di bawah batas token.
 
 /** Papan level `level` di sesi `seed` (seed sendiri per level). */
-export const levelBoard = (seed: number, level: number): boolean[][] =>
-  scramble(gridSize(level), level, rng((seed ^ Math.imul(level, 0x9e3779b9)) >>> 0));
+export const levelBoard = (seed: Seed, level: number): boolean[][] =>
+  scramble(gridSize(level), level, rng(subSeed(seed, Math.imul(level, 0x9e3779b9))));
 
 /** Bit n x n (urut baris) -> hex; bit i = nibble i>>2, bit (i & 3). */
 export function bitsHex(bits: readonly boolean[]): string {
@@ -102,7 +102,7 @@ export function applyClicks(g: boolean[][], hex: unknown): { grid: boolean[][]; 
 export type SealedFeedback = { lv: number; b?: string; end?: 1 };
 
 /** Server: nilai satu langkah (= level moves.length + 1). null = papan tidak selesai / bentuk salah. */
-export function sealedLevel(seed: number, moves: readonly unknown[], move: unknown): { feedback: SealedFeedback; done: boolean } | null {
+export function sealedLevel(seed: Seed, moves: readonly unknown[], move: unknown): { feedback: SealedFeedback; done: boolean } | null {
   const level = moves.length + 1;
   if (level > MAX_LEVEL) return null;
   const res = applyClicks(levelBoard(seed, level), move);

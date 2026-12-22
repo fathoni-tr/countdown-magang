@@ -21,7 +21,7 @@
 //
 // Semua acak memakai PRNG ber-seed: satu seed selalu menghasilkan pelat yang
 // sama persis. Ini alat edukasi, bukan diagnosis medis.
-import { rng } from "./rng";
+import { rng, type Seed } from "./rng";
 
 export { rng };
 
@@ -340,7 +340,7 @@ export const TEST_KINDS: readonly PlateKind[] = [
  * peringkat. Pengacakan Fisher-Yates, BUKAN sort(() => rand() - 0.5): hasil sort dengan pembanding
  * acak bergantung pada algoritme sort tiap mesin JS (Chrome/Safari/Firefox/Node bisa berbeda).
  */
-export function makeTest(seed: number): { kind: PlateKind; digit: string; seed: number }[] {
+export function makeTest(seed: Seed): { kind: PlateKind; digit: string; seed: number }[] {
   const rand = rng(seed);
   const rest = TEST_KINDS.slice(1);
   for (let i = rest.length - 1; i > 0; i--) {
@@ -349,12 +349,12 @@ export function makeTest(seed: number): { kind: PlateKind; digit: string; seed: 
   }
   const kinds = [TEST_KINDS[0], ...rest];
   let prev = "";
-  return kinds.map((kind, i) => {
+  return kinds.map((kind) => {
     let digit = "";
     do digit = String(1 + Math.floor(rand() * 9));
     while (digit === prev);
     prev = digit;
-    return { kind, digit, seed: (seed * 131 + i * 977 + 7) >>> 0 };
+    return { kind, digit, seed: Math.floor(rand() * 2 ** 32) };
   });
 }
 
@@ -454,7 +454,7 @@ export function decodeDots(s: unknown): PlateDot[] {
 }
 
 /** Pelat ke-i tes dari seed, sudah dikodekan untuk dikirim ke klien. */
-export function plateCode(seed: number, i: number): string {
+export function plateCode(seed: Seed, i: number): string {
   const s = makeTest(seed)[i];
   return s ? encodeDots(makePlate(s.seed, s.digit, s.kind).dots) : "";
 }
@@ -463,7 +463,7 @@ export function plateCode(seed: number, i: number): string {
 export type SealedFeedback = { p?: string; r?: [PlateKind, string][] };
 
 /** Server: nilai satu jawaban. `moves` = jawaban yang sudah diterima. */
-export function sealedAnswer(seed: number, moves: readonly unknown[], move: unknown): { feedback: SealedFeedback; done: boolean } | null {
+export function sealedAnswer(seed: Seed, moves: readonly unknown[], move: unknown): { feedback: SealedFeedback; done: boolean } | null {
   const n = TEST_KINDS.length;
   if (moves.length >= n || typeof move !== "string" || !ANSWERS.includes(move)) return null;
   const i = moves.length + 1;

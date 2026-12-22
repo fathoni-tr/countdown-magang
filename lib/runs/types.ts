@@ -10,8 +10,13 @@
 // dikirim, klien hanya dapat `view`, tiap langkah dinilai server lewat POST /api/run/step, dan
 // verify() menerima { opt, moves } dari token -- bukan dari klien.
 
+import type { Seed } from "../rng";
+
 export type RunCtx = {
-  /** Seed 32-bit dari tiket (server yang memilih). */
+  /**
+   * Seed pilihan server. Tiket terbuka: angka 32 bit. Ronde tersegel: sebenarnya teks 128 bit (Seed), jadi
+   * verifier tersegel hanya boleh meneruskannya ke fungsi yang menerima Seed, bukan menghitung dengannya.
+   */
   seed: number;
   /** Nonce ronde (unik; untuk kunci ronde tanpa membocorkan seed ke database). */
   nonce?: string;
@@ -65,12 +70,12 @@ export type SealedSpec = {
   /** Validasi pilihan ronde dari ?o= (mis. panjang kata, tingkat). Kembalikan null = tidak sah. Default: harus kosong. */
   opt?(raw: string): string | null;
   /** Data awal yang boleh dilihat pemain (tanpa jawaban). Default: tidak ada. */
-  view?(seed: number, opt: string): unknown | Promise<unknown>;
+  view?(seed: Seed, opt: string): unknown | Promise<unknown>;
   /**
    * Nilai satu langkah. `moves` = langkah yang sudah diterima sebelumnya (sudah sah). Kembalikan null =
    * langkah ditolak (tidak dicatat, ronde tetap). TIDAK tepercaya: validasi bentuk `move`.
    */
-  step(seed: number, opt: string, moves: readonly unknown[], move: unknown): StepResult | null | Promise<StepResult | null>;
+  step(seed: Seed, opt: string, moves: readonly unknown[], move: unknown): StepResult | null | Promise<StepResult | null>;
   /** Jumlah langkah maksimum satu ronde. */
   maxMoves: number;
   /**
@@ -90,7 +95,8 @@ export type Verifier = {
   /** "max" = game poin/level (simpan tertinggi). "add" = game menang-kalah (jumlahkan kemenangan). */
   mode: "max" | "add";
   /**
-   * Plafon kiriman terverifikasi per pemain per 24 jam untuk game ini (default 200). Membatasi
+   * Plafon per pemain per 24 jam untuk game ini (default 200): kiriman terverifikasi, dan untuk ronde
+   * tersegel juga ronde yang DIMULAI (ronde gagal yang tidak dikirim tetap dihitung). Membatasi
    * "pertanian" kemenangan oleh bot walaupun tiap rondenya sah.
    */
   dailyCap?: number;

@@ -3,7 +3,7 @@
 // fungsi generik di lib/games.ts (ukuran dibaca dari grid); berkas ini
 // menambah tingkat baru, generator ber-seed, dan urutan animasi ranjau.
 import { msChord, msEmpty, msFlag, msReveal, msWon, type MineCell } from "./games";
-import { rng } from "./rng";
+import { rng, type Seed } from "./rng";
 
 export { msChord, msEmpty, msFlag, msReveal, msWon, rng, type MineCell };
 
@@ -177,7 +177,7 @@ const NO_FLAGS: ReadonlySet<number> = new Set();
  * Terapkan satu aksi tersegel (b diubah di tempat; null di awal = belum ada papan). Hasil: papan, atau
  * null kalau aksi rusak / tanpa efek / setelah selesai. `out` = sel aman yang baru terbuka.
  */
-function applySealed(lv: Lv, b: Flat | null, m: unknown, seed: number, out: number[]): Flat | null {
+function applySealed(lv: Lv, b: Flat | null, m: unknown, seed: Seed, out: number[]): Flat | null {
   const cells = lv.w * lv.h;
   if (b?.over || typeof m !== "number" || !Number.isInteger(m) || m < 0 || m >= cells * 256) return null;
   const mask = m % 256;
@@ -217,7 +217,7 @@ function applySealed(lv: Lv, b: Flat | null, m: unknown, seed: number, out: numb
   return b;
 }
 
-function replayFlat(lv: Lv, seed: number, moves: readonly unknown[]): { b: Flat | null } | null {
+function replayFlat(lv: Lv, seed: Seed, moves: readonly unknown[]): { b: Flat | null } | null {
   if (moves.length > lv.w * lv.h) return null;
   let b: Flat | null = null;
   const sink: number[] = [];
@@ -230,7 +230,7 @@ function replayFlat(lv: Lv, seed: number, moves: readonly unknown[]): { b: Flat 
 }
 
 /** Putar ulang aksi tersegel dari seed. null = ada aksi yang tidak sah. */
-export function replaySealed(lv: Lv, seed: number, moves: readonly unknown[]): { over: boolean; dead: boolean; won: boolean } | null {
+export function replaySealed(lv: Lv, seed: Seed, moves: readonly unknown[]): { over: boolean; dead: boolean; won: boolean } | null {
   const res = replayFlat(lv, seed, moves);
   if (!res?.b) return null;
   const { over, dead } = res.b;
@@ -238,7 +238,7 @@ export function replaySealed(lv: Lv, seed: number, moves: readonly unknown[]): {
 }
 
 /** Server: nilai satu aksi. `moves` = aksi yang sudah diterima. */
-export function sealedStep(lv: Lv, seed: number, moves: readonly unknown[], move: unknown): { feedback: SealedFeedback; done: boolean } | null {
+export function sealedStep(lv: Lv, seed: Seed, moves: readonly unknown[], move: unknown): { feedback: SealedFeedback; done: boolean } | null {
   if (moves.length >= lv.w * lv.h) return null;
   const prev = replayFlat(lv, seed, moves);
   if (!prev) return null;

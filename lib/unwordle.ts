@@ -2,7 +2,7 @@
 // di atasnya hanya pola warna. Pemain mengisi tiap baris dengan kata yang,
 // bila ditebak terhadap jawaban, menghasilkan persis pola itu. Logika murni.
 import { scoreGuess, type Mark } from "./games";
-import { rng } from "./rng";
+import { rng, subSeed, type Seed } from "./rng";
 import type { SealedSpec } from "./runs/types";
 import { ANSWERS, WORDS } from "./words";
 
@@ -74,7 +74,7 @@ export type Feedback = { hint?: [number, string]; done: boolean };
 const isRowIdx = (r: unknown): r is number => typeof r === "number" && Number.isInteger(r) && r >= 0 && r < PATTERN_ROWS;
 
 /** Putar ulang langkah: null bila ada langkah tidak sah atau langkah setelah semua baris terisi. */
-export function replay(seed: number, moves: readonly unknown[]) {
+export function replay(seed: Seed, moves: readonly unknown[]) {
   const pz = makePuzzle(rng(seed));
   const fills = pz.patterns.map(() => "");
   const revealed: number[][] = pz.patterns.map(() => []);
@@ -89,7 +89,7 @@ export function replay(seed: number, moves: readonly unknown[]) {
       const word = pz.hidden[r];
       const left = [...word].map((_, i) => i).filter((i) => !revealed[r].includes(i) && typed[i] !== word[i]);
       if (hints >= MAX_HINTS || !left.length) return null;
-      const i = left[Math.floor(rng((seed ^ Math.imul(hints + 1, 0x9e3779b9)) >>> 0)() * left.length)];
+      const i = left[Math.floor(rng(subSeed(seed, Math.imul(hints + 1, 0x9e3779b9)))() * left.length)];
       revealed[r].push(i);
       hints++;
       last = [i, word[i]];

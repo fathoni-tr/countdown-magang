@@ -3,6 +3,7 @@
 // Offline (tiket lokal, token null): langkah dinilai di klien dengan SealedSpec yang SAMA memakai seed
 // lokal, jadi aturan & umpan balik identik (ronde lokal tidak dikirim ke papan).
 import { stepRun, type RunTicket, type StepReply } from "../player";
+import type { Seed } from "../rng";
 import type { GuessFeedback } from "../runs/guess";
 import type { SealedSpec, StepResult, Verifier } from "../runs/types";
 import { byCode } from "./countries";
@@ -58,7 +59,7 @@ export function stepError(reason: string): { msg: string; dead: boolean } {
 /** Bungkus step verifier tersegel: tambah data ke hasil langkah (petunjuk, ubin bendera, ...). */
 export function withStep(
   v: Verifier,
-  extra: (seed: number, moves: readonly unknown[], r: StepResult) => StepResult | Promise<StepResult>,
+  extra: (seed: Seed, moves: readonly unknown[], r: StepResult) => StepResult | Promise<StepResult>,
 ): Verifier {
   const sp = v.sealed!;
   return {

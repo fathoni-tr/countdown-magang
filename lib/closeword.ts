@@ -1,7 +1,7 @@
 // Logika murni CloseWord: tebak kata rahasia lewat kedekatan makna.
 // Data dari vektor kata fastText (lihat scripts/closeword-build.mjs):
 // VOCAB = semua kata yang bisa ditebak, RANKS = 1000 kata terdekat per rahasia.
-import { rng } from "./rng";
+import { rng, type Seed } from "./rng";
 import type { SealedSpec } from "./runs/types";
 
 export type Data = {
@@ -146,7 +146,7 @@ export const getData = (): Promise<Data> =>
   }));
 
 /** Rahasia: undian pertama dari rng(seed) yang tidak ada di `skip` (maks MAX_DRAWS undian). */
-export function secretFor(data: Data, seed: number, skip: readonly string[]): string {
+export function secretFor(data: Data, seed: Seed, skip: readonly string[]): string {
   const r = rng(seed);
   let s = pickSecret(data, r);
   for (let draws = 1; draws < MAX_DRAWS && skip.includes(s); draws++) s = pickSecret(data, r);
@@ -164,7 +164,7 @@ function unwrap(move: unknown, first: boolean): { skip: string[]; m: string } | 
 }
 
 /** Putar ulang langkah: null bila ada langkah tidak sah atau langkah setelah ronde selesai. */
-export function replaySealed(data: Data, seed: number, moves: readonly unknown[]) {
+export function replaySealed(data: Data, seed: Seed, moves: readonly unknown[]) {
   if (moves.length > MAX_MOVES) return null;
   let secret = "";
   let list: string[] = [];

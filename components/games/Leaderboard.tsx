@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { GAMES, NAME_RE, isGame, type Entry } from "@/lib/leaderboard";
 import { formatRupiah } from "@/lib/money";
-import { NAME_EVENT, SCORE_EVENT, getName, randomName, setName } from "@/lib/player";
+import { NAME_EVENT, RANK_EVENT, SCORE_EVENT, getName, getRankStatus, randomName, setName } from "@/lib/player";
 
 const subscribe = (cb: () => void) => {
   window.addEventListener(NAME_EVENT, cb);
@@ -67,6 +67,36 @@ export function UsernamePrompt({ forceOpen, onClose }: { forceOpen?: boolean; on
         )}
       </form>
     </div>
+  );
+}
+
+/** Alasan ronde tidak masuk papan yang bisa ditindaklanjuti pemain (alasan lain tidak ditampilkan). */
+const RANK_MSG: Record<string, string> = {
+  taken: "Nama ini sudah dipakai pemain lain. Skormu tidak masuk papan.",
+  capped: "Batas ronde harian untuk game ini sudah habis. Ronde ini tidak masuk papan.",
+  banned: "Nama ini diblokir dari papan peringkat.",
+  noname: "Ronde ini dimulai tanpa nama, jadi tidak masuk papan.",
+};
+
+const subscribeRank = (cb: () => void) => {
+  window.addEventListener(RANK_EVENT, cb);
+  return () => window.removeEventListener(RANK_EVENT, cb);
+};
+
+/** Pemberitahuan kalau ronde game ini tidak masuk papan; tampil walau panel peringkat tertutup. */
+export function RankNotice({ game, onRename }: { game: string; onRename: () => void }) {
+  const s = useSyncExternalStore(subscribeRank, getRankStatus, () => null);
+  const msg = s?.game === game ? RANK_MSG[s.reason] : undefined;
+  if (!s || !msg) return null;
+  return (
+    <p role="status" className="w-[min(94vw,420px)] text-center text-xs text-red-500">
+      {msg}{" "}
+      {s.reason === "taken" && (
+        <button type="button" onClick={onRename} className="underline underline-offset-4">
+          Ganti nama
+        </button>
+      )}
+    </p>
   );
 }
 

@@ -6,7 +6,8 @@
 //
 // Skor TIDAK PERNAH diterima dari klien. Satu-satunya jalan masuk adalah recordRun(), dipanggil
 // /api/run setelah verifier game (lib/runs/games/<id>.ts) memeriksa / memutar ulang rondenya.
-// Sisa risiko: tidak ada akun (identitas = nama yang diketik) dan bot yang benar-benar memainkan
+// Nama dimiliki kunci acak browser yang pertama memakainya (tabel player_names).
+// Sisa risiko: tidak ada akun (satu orang bisa membuat banyak nama) dan bot yang benar-benar memainkan
 // ronde yang sah tetap bisa; plafon harian + rate limit membatasinya. Jangan dipakai untuk hadiah.
 
 // Ukuran peringkat ("score" selalu makin besar makin baik):
@@ -115,19 +116,61 @@ async function sb(path: string, init?: RequestInit): Promise<Response> {
   return res;
 }
 
-/** Hasil penyimpanan satu ronde terverifikasi. "banned" = nama diblokir admin (tabel banned_names). */
-export type RunStatus = "ok" | "used" | "capped" | "banned";
+/** Plafon harian per pemain untuk game tanpa dailyCap. */
+export const DEFAULT_DAILY_CAP = 200;
+
+/**
+ * Hasil penyimpanan satu ronde terverifikasi. "banned" = nama diblokir admin (tabel banned_names),
+ * "taken" = nama milik browser lain (tabel player_names).
+ */
+export type RunStatus = "ok" | "used" | "capped" | "banned" | "taken";
+/** Hasil mendaftarkan ronde tersegel. "stale" = tiket sudah dipakai untuk langkah lain; selain itu dan "ok" = tidak masuk papan. */
+export type StartStatus = "ok" | "stale" | "noname" | "capped" | "banned" | "taken";
 
 type Row = Entry & { at: number };
 const mem = new Map<GameId, Map<string, Row>>();
 const memRuns = new Map<string, { nonce: string; at: number }>();
 const memNonceRound = new Set<string>();
-const memSteps = new Map<string, { n: number; h: string; at: number }>();
+const memSteps = new Map<string, { n: number; h: string; at: number; start: number; owner: string; status: StartStatus }>();
+const memNames = new Map<string, string>();
+/** Nama milik key? Nama yang belum dimiliki langsung diklaim. */
+const memClaim = (k: string, key: string) => (memNames.has(k) ? memNames.get(k) === key : !!memNames.set(k, key));
 /** Dev lokal / tes: nama yang diblokir (cermin tabel banned_names). */
 export const memBanned = new Set<string>();
 
 /**
- * Kunci langkah ronde tersegel (compare-and-swap): langkah ke-`from` boleh diterima SEKALI untuk satu
+ * Langkah PERTAMA ronde tersegel: kunci langkahnya dan ikat ronde ke nama pemain dalam satu transaksi
+ * (supabase/verified-runs.sql, fungsi start_run). Ronde yang terikat dihitung ke plafon harian walaupun
+ * tidak pernah dikirim. Kiriman ulang langkah yang sama mendapat hasil pertama, dan tidak bisa pindah nama.
+ */
+export async function startRun(r: { nonce: string; hash: string; game: GameId; name: string | null; key: string | null; cap: number }): Promise<StartStatus> {
+  if (persistent) {
+    const res = await sb("rpc/start_run", {
+      method: "POST",
+      body: JSON.stringify({ p_nonce: r.nonce, p_hash: r.hash, p_game: r.game, p_name: r.name, p_key: r.key, p_cap: r.cap }),
+    });
+    const s = (await res.json()) as unknown;
+    if (s === "ok" || s === "stale" || s === "noname" || s === "capped" || s === "banned" || s === "taken") return s;
+    throw new Error(`start_run: ${String(s)}`);
+  }
+  const now = Date.now();
+  const k = r.name?.toLowerCase();
+  const owner = `${r.game}\u0000${k}`;
+  const cur = memSteps.get(r.nonce);
+  if (cur) {
+    if (cur.n !== 1 || cur.h !== r.hash) return "stale";
+    return cur.status === "ok" && cur.owner !== owner ? "taken" : cur.status;
+  }
+  let started = 0;
+  for (const v of memSteps.values()) if (v.status === "ok" && v.owner === owner && now - v.start < 86_400_000) started++;
+  const status: StartStatus = !k || !r.key ? "noname" : memBanned.has(k) ? "banned" : !memClaim(k, r.key) ? "taken" : started >= r.cap ? "capped" : "ok";
+  memSteps.set(r.nonce, { n: 1, h: r.hash, at: now, start: now, owner, status });
+  if (memSteps.size > 50_000) for (const [n, v] of memSteps) if (now - v.at > 86_400_000) memSteps.delete(n);
+  return status;
+}
+
+/**
+ * Kunci langkah ronde tersegel berikutnya (compare-and-swap, from >= 1): langkah ke-`from` boleh diterima SEKALI untuk satu
  * nonce. Token lama tidak bisa dipakai lagi untuk mencoba langkah lain (oracle jawaban). Kiriman
  * ulang langkah yang SAMA (hash sama) setelah diterima dianggap sukses supaya jaringan putus tidak
  * membuat ronde macet. Lihat supabase/verified-runs.sql, fungsi advance_run.
@@ -142,12 +185,12 @@ export async function advanceRun(nonce: string, from: number, hash: string): Pro
   }
   const now = Date.now();
   const cur = memSteps.get(nonce);
-  if ((cur?.n ?? 0) === from) {
-    memSteps.set(nonce, { n: from + 1, h: hash, at: now });
-    if (memSteps.size > 50_000) for (const [k, v] of memSteps) if (now - v.at > 86_400_000) memSteps.delete(k);
+  if (!cur) return false;
+  if (cur.n === from) {
+    memSteps.set(nonce, { ...cur, n: from + 1, h: hash, at: now });
     return true;
   }
-  return !!cur && cur.n === from + 1 && cur.h === hash;
+  return cur.n === from + 1 && cur.h === hash;
 }
 
 /** Cache GET /api/leaderboard per papan; /api/run menghapus papan yang baru diisi. */
@@ -166,6 +209,8 @@ const rank = (a: Row, b: Row) =>
 export async function recordRun(r: {
   game: GameId;
   name: string;
+  /** Sidik kunci pemain (lib/runs/ticket.ts playerKeyHash). */
+  key: string;
   round: string;
   nonce: string;
   mode: "max" | "add";
@@ -180,6 +225,7 @@ export async function recordRun(r: {
       body: JSON.stringify({
         p_game: r.game,
         p_name: r.name,
+        p_key: r.key,
         p_round: r.round,
         p_nonce: r.nonce,
         p_mode: r.mode,
@@ -190,13 +236,14 @@ export async function recordRun(r: {
       }),
     });
     const s = (await res.json()) as unknown;
-    if (s === "ok" || s === "used" || s === "capped" || s === "banned") return s;
+    if (s === "ok" || s === "used" || s === "capped" || s === "banned" || s === "taken") return s;
     throw new Error(`submit_run: ${String(s)}`);
   }
   // Cermin semantik SQL untuk dev lokal / tes.
   const now = Date.now();
   const k = r.name.toLowerCase();
   if (memBanned.has(k)) return "banned";
+  if (!memClaim(k, r.key)) return "taken";
   const prefix = `${r.game}\u0000${k}\u0000`;
   let recent = 0;
   for (const [key, v] of memRuns) if (key.startsWith(prefix) && now - v.at < 86_400_000) recent++;

@@ -12,7 +12,7 @@
 // bank tidak menambah skor melebihi jumlah soal.
 import { PUZZLES } from "../data/connect";
 import { MAX_MISTAKES, allWords, connectReplay, connectStep, decodeUsed, encodeUsed, pickPuzzle, shuffle } from "../../connect";
-import { rng } from "../../rng";
+import { rng, subSeed, type Seed } from "../../rng";
 import type { Verifier } from "../types";
 
 /** Jeda minimum antar-langkah (pilih 4 ubin + Kirim), ms jam server. */
@@ -22,7 +22,7 @@ const MAX_MOVES = 4 + MAX_MISTAKES - 1 + 4;
 const MAX_OPT = Math.ceil(PUZZLES.length / 4);
 
 /** Indeks soal ronde ini dari seed + daftar terpakai. */
-export const puzzleIndex = (seed: number, opt: string) => pickPuzzle(decodeUsed(opt), PUZZLES.length, rng(seed)).index;
+export const puzzleIndex = (seed: Seed, opt: string) => pickPuzzle(decodeUsed(opt), PUZZLES.length, rng(seed)).index;
 
 export const verifier: Verifier | null = {
   mode: "add",
@@ -35,7 +35,7 @@ export const verifier: Verifier | null = {
     view(seed, opt) {
       const pi = puzzleIndex(seed, opt);
       // Urutan ubin dari aliran acak terpisah (bukan urutan grup).
-      return { no: pi + 1, total: PUZZLES.length, words: shuffle(allWords(PUZZLES[pi]!), rng((seed ^ 0x5bd1e995) >>> 0)) };
+      return { no: pi + 1, total: PUZZLES.length, words: shuffle(allWords(PUZZLES[pi]!), rng(subSeed(seed, 0x5bd1e995))) };
     },
     step(seed, opt, moves, move) {
       const fb = connectStep(PUZZLES[puzzleIndex(seed, opt)]!, moves, move);

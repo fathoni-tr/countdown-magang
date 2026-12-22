@@ -4,7 +4,7 @@
 // Ronde tersegel (GEORIDDLE): soal dari seed rahasia dikirim sebagai view, tiap isian dinilai server.
 import { COUNTRIES, byCode, type Country } from "./geo/countries";
 import { MIN_MS_PER_GUESS } from "./geo/run";
-import { rng } from "./rng";
+import { rng, type Seed } from "./rng";
 import type { Verifier } from "./runs/types";
 
 export const PER_CELL_MIN = 2;
@@ -254,7 +254,7 @@ export const isRiddle = (v: unknown): v is Riddle => {
 };
 
 /** Soal ronde dari seed (server; klien hanya untuk tiket lokal). */
-export const riddleFromSeed = (seed: number): Riddle => newGeoRiddle(rng(seed));
+export const riddleFromSeed = (seed: Seed): Riddle => newGeoRiddle(rng(seed));
 
 /** Umpan balik satu isian. `solution` = contoh jawaban lengkap, hanya saat kalah. */
 export type RiddleF = { ok: boolean; rowOk: boolean; colOk: boolean; won: boolean; done: boolean; solution?: string[] };

@@ -1,7 +1,7 @@
 // Logika murni Dordle / Quordle / Octordle / Sedecordle: satu tebakan dinilai di banyak papan.
 // Dipakai komponen dan verifier papan peringkat (lib/runs/games/multidle.ts).
 import { scoreGuess, type Mark } from "./games";
-import { rng } from "./rng";
+import { rng, type Seed } from "./rng";
 import type { SealedSpec } from "./runs/types";
 import { ANSWERS, WORDS } from "./words";
 
@@ -36,7 +36,7 @@ export type Feedback = { f: Mark[][] | null; won: boolean; done: boolean; answer
 export const modeOpt = (raw: string): string | null => (/^\d$/.test(raw) && Number(raw) < MODES.length ? raw : null);
 
 /** Putar ulang langkah: null bila ada langkah tidak sah atau langkah setelah ronde selesai. */
-export function replay(seed: number, opt: string, moves: readonly unknown[]) {
+export function replay(seed: Seed, opt: string, moves: readonly unknown[]) {
   const m = modeOpt(opt) === null ? undefined : MODES[Number(opt)];
   if (!m) return null;
   const answers = pickAnswers(m.boards, rng(seed));

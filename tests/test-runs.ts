@@ -47,7 +47,7 @@ assert.ok(!("POST" in lbRoute), "POST /api/leaderboard (skor mentah) sudah tidak
 
 /* ---------------------------------------------------------------- penyimpanan */
 async function testStore() {
-  const base = { game: "tetris", round: "", nonce: "", mode: "max" as const, score: 0, cap: 3 };
+  const base = { game: "tetris", round: "", nonce: "", mode: "max" as const, score: 0, cap: 3, key: "k" };
   assert.equal(await recordRun({ ...base, name: "Ana", round: "r1", nonce: "n1", score: 10 }), "ok");
   assert.equal(await recordRun({ ...base, name: "ana", round: "r1", nonce: "n1", score: 99 }), "used", "ronde sama, nama beda huruf");
   assert.equal(await recordRun({ ...base, name: "Budi", round: "r1", nonce: "n1", score: 99 }), "used", "satu ronde tidak bisa diklaim nama lain");
@@ -56,7 +56,7 @@ async function testStore() {
   assert.equal(await recordRun({ ...base, name: "Ana", round: "r4", nonce: "n4", score: 50 }), "capped", "plafon harian");
   assert.deepEqual(await top("tetris"), [{ name: "Ana", score: 10, best: null }], "mode max simpan tertinggi");
 
-  const add = { game: "sudoku", mode: "add" as const, cap: 100 };
+  const add = { game: "sudoku", mode: "add" as const, cap: 100, key: "k" };
   assert.equal(await recordRun({ ...add, name: "Cici", round: "a", nonce: "a", score: 1, best: 300 }), "ok");
   assert.equal(await recordRun({ ...add, name: "Cici", round: "b", nonce: "b", score: 1, best: 200 }), "ok");
   assert.equal(await recordRun({ ...add, name: "Cici", round: "c", nonce: "c", score: 0 }), "ok", "kalah: tercatat, tidak menambah");
@@ -64,7 +64,7 @@ async function testStore() {
   assert.deepEqual(await top("sudoku"), [{ name: "Cici", score: 2, best: 200 }], "mode add menjumlahkan, best terkecil");
 
   // Papan tingkat: skor masuk total DAN papan tingkatnya; ronde tetap sekali pakai.
-  const lv = { game: "connectfour", mode: "add" as const, cap: 100 };
+  const lv = { game: "connectfour", mode: "add" as const, cap: 100, key: "k" };
   assert.equal(await recordRun({ ...lv, name: "Dodi", round: "m1", nonce: "m1", score: 1, level: "mudah" }), "ok");
   assert.equal(await recordRun({ ...lv, name: "Dodi", round: "s1", nonce: "s1", score: 1, level: "sulit" }), "ok");
   assert.equal(await recordRun({ ...lv, name: "Dodi", round: "s1", nonce: "s1", score: 1, level: "sulit" }), "used");
@@ -155,7 +155,7 @@ async function testRoute() {
   const post = (game: string, body: unknown, origin = "http://countdown.test") =>
     runPOST(new Request(`http://countdown.test/api/run?game=${game}`, {
       method: "POST",
-      body: JSON.stringify(body),
+      body: JSON.stringify({ key: "0".repeat(32), ...(body as object) }),
       headers: { host: "countdown.test", origin, "x-real-ip": `60.0.0.${++ip}` },
     }));
   const ticket = async (game: string) =>

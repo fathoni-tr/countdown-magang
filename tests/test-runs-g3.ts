@@ -6,7 +6,7 @@
 // Jalankan: npx tsx tests/test-runs-g3.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { rng } from "../lib/rng";
+import { rng, type Seed } from "../lib/rng";
 import type { RunCtx, RunResult, Verifier } from "../lib/runs/types";
 import { VERIFIERS } from "../lib/runs/registry";
 import { newSealed, openSealed, seal } from "../lib/runs/sealed";
@@ -24,6 +24,9 @@ import { _resetMemory, standing, submit } from "../lib/krillion-store";
 import { END, HINT } from "../lib/wordfind";
 
 const HOUR = 3600_000;
+/** Kunci browser pemain, dan nama yang diikat ke ronde saat langkah pertama. */
+const KEY = "0".repeat(32);
+let who = "Jujur";
 const ctx = (seed: number, ageMs = HOUR, issuedAt = Date.now() - ageMs): RunCtx => ({ seed, issuedAt, now: issuedAt + ageMs, ageMs });
 const v = (id: string): Verifier => {
   const x = VERIFIERS[id];
@@ -38,7 +41,7 @@ const fits = (id: string, score: number) => assert.ok(score <= GAMES[id]!.max, `
 /* ---------------------------------------------------------------- game temukan-kata (verify dari token) */
 
 type WordGame = "spellbee" | "squares" | "combinations";
-const LIST: Record<WordGame, (seed: number) => string[]> = {
+const LIST: Record<WordGame, (seed: Seed) => string[]> = {
   spellbee: (s) => makeHive(rng(s)).words,
   squares: (s) => makeBoard(rng(s)).words,
   combinations: (s) => makeRound(rng(s)).words,
@@ -106,11 +109,11 @@ const ticket = async (game: WordGame) => {
   return { status: r.status, body: (await r.json()) as Record<string, unknown> & { token: string; view: Record<string, unknown> } };
 };
 const step = async (game: WordGame, token: string, move: unknown) => {
-  const r = await stepPOST(new Request(`http://countdown.test/api/run/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move }), headers: H() }));
+  const r = await stepPOST(new Request(`http://countdown.test/api/run/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move, name: who, key: KEY }), headers: H() }));
   return { status: r.status, body: (await r.json()) as StepJson };
 };
 const post = async (game: string, body: unknown) => {
-  const r = await runPOST(new Request(`http://countdown.test/api/run?game=${game}`, { method: "POST", body: JSON.stringify(body), headers: H() }));
+  const r = await runPOST(new Request(`http://countdown.test/api/run?game=${game}`, { method: "POST", body: JSON.stringify({ key: KEY, ...(body as object) }), headers: H() }));
   return { status: r.status, body: (await r.json()) as Record<string, unknown> };
 };
 /** Token tersegel yang dibuat `ageMs` lalu (= pemain yang sudah main selama itu). */
@@ -195,6 +198,7 @@ async function testSealed(game: WordGame) {
     // Token lama tidak bisa bercabang; kiriman ulang langkah sama idempoten.
     assert.equal((await step(game, tok, words[2])).status, 409, `${game}: token lama ditolak`);
     const name = `Jujur-${game.slice(0, 5)}`;
+    who = name;
     const r1 = await post(game, { token: a.token, name, data: { words, score: 999 } });
     assert.deepEqual(r1.body, { ok: true, score: SCORE[game](words.slice(0, 2)) }, `${game}: skor dari token, data klien diabaikan`);
     assert.equal((await post(game, { token: a.token, name })).status, 409, `${game}: jumlah sama dikirim ulang`);
