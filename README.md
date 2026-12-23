@@ -1,6 +1,6 @@
 # Intern Countdown
 
-A single-page countdown to the last day of an internship — **29 January 2027, 16:00** local time — with daily motivational quotes, an anonymous live chat, and **51 mini-game cards** across five categories, most of them with a leaderboard.
+A single-page countdown to the last day of an internship — **29 January 2027, 16:00** local time — with daily motivational quotes, an anonymous live chat, and **56 mini-game cards** across five categories, most of them with a leaderboard.
 
 The UI is in Bahasa Indonesia. Built with Next.js 16, React 19, and Tailwind CSS 4, and deployed on Vercel.
 
@@ -11,7 +11,7 @@ The UI is in Bahasa Indonesia. Built with Next.js 16, React 19, and Tailwind CSS
   - **Work days only** — counts only working hours (Mon–Fri, 07:30–16:00), skips national holidays and *cuti bersama*, and freezes outside working hours.
 - **Quotes** that change with the time of day (morning, work, lunch break, after work, day off) and the day of the week.
 - **Anonymous bubble chat** — messages float up the screen for every visitor online at that moment, then vanish after 5 seconds. No accounts, no chat history.
-- **Games** — 51 cards in five categories (word, geography, math/logic, arcade, other) on a dedicated `/games` page. Each card links back to the countdown page with the game open, so a game URL can be shared.
+- **Games** — 56 cards in five categories (word, geography, math/logic, arcade, other) on a dedicated `/games` page. Each card links back to the countdown page with the game open, so a game URL can be shared.
 - **Per-game leaderboards** — top 10 players per game, with a second ranking value for win/loss games (fewest guesses, fastest time, and so on). Krillion also keeps a shared answer pool.
 - **Confetti** when the workday ends (once per day per device) and when the internship is over.
 - **Link previews** with an image and description when shared on WhatsApp, Telegram, X, and others.
@@ -22,6 +22,10 @@ The UI is in Bahasa Indonesia. Built with Next.js 16, React 19, and Tailwind CSS
 ## Games
 
 `/games` groups the same list that `lib/game-list.ts` uses for the game dock and the games page. A card opens `/?game=<id>`; a game can be closed again to return to the countdown.
+
+Each category shows its newest games first, and the latest release in each category carries a "Baru" (new) label. Both come from the `added` date in `lib/game-list.ts`.
+
+Many of these games are Indonesian versions of existing web games; see [Credits](#credits) for the originals.
 
 | Category | Cards |
 | --- | --- |
@@ -62,7 +66,7 @@ Then open <http://localhost:3000>; the games page is at <http://localhost:3000/g
 | `npm run dev` | Development server with hot reload |
 | `npm run build` | Production build |
 | `npm start` | Serve the production build |
-| `npm test` | All 31 logic checks in `tests/`, run with `tsx` |
+| `npm test` | All 69 checks in `tests/`, run with `tsx` |
 | `npm run lint` | ESLint |
 | `npx tsc --noEmit` | Type-check the whole project |
 
@@ -266,9 +270,67 @@ Bug reports, ideas, and pull requests are welcome — see [CONTRIBUTING.md](CONT
 
 ## Credits
 
+### Wordly and its game family
+
+The biggest inspiration for the games here is **[Wordly.org](https://wordly.org/)** and the games it links to under "Play Other Games". The word games follow the screen layout of those sites, rebuilt for this project with Indonesian content and this site's own theme. Please visit and play the originals:
+
+| Game here | Original site |
+| --- | --- |
+| Furdle | [wordly.org](https://wordly.org/) |
+| Dordle | [dordlewordle.com](https://dordlewordle.com/) |
+| Quordle | [quordly.com](https://quordly.com/) |
+| Octordle | [octordly.com](https://octordly.com/) |
+| Sedecordle | [sedecordlegame.org](https://sedecordlegame.org/) |
+| Mothshot | [mothshot.com](https://mothshot.com/) |
+| Krillion | [krillion.game](https://krillion.game/) |
+| CloseWord | [closeword.org](https://closeword.org/) |
+| SpellBee | [spellbee.org](https://spellbee.org/) |
+| Connect Game | [connect.game](https://connect.game/) |
+| Squares | [squares.org](https://squares.org/) |
+| Combinations | [combinations.org](https://combinations.org/) |
+| Phrazle | [phrazle.gg](https://phrazle.gg/) |
+| Waffle | [wordwaffle.org](https://wordwaffle.org/) |
+| Crosswordle | [crosswordle.org](https://crosswordle.org/) |
+| Strands | [strands.game](https://strands.game/) |
+| Weaver | [weavergame.org](https://weavergame.org/) |
+| Word Search | [wordsearch.io](https://wordsearch.io/) |
+| Unwordle | [unwordle.org](https://unwordle.org/) |
+| Townle | [townle.com](https://townle.com/) |
+| Globle | [globle.org](https://globle.org/) |
+| Worldle | [worldlegame.io](https://worldlegame.io/) |
+| Geo Riddle | [georiddle.org](https://georiddle.org/) |
+| Flagle | [flagle.org](https://flagle.org/) |
+| GeoGuesser | [geoguesser.io](https://geoguesser.io/) |
+| Numberle | [numberle.org](https://numberle.org/) |
+| Sudoku | [sudoku-online.com](https://sudoku-online.com/) |
+| 2048 | [2048.gg](https://2048.gg/) |
+| Solitaire | [solitaire.online](https://solitaire.online/) |
+| Snow Rider | [snowrider.com](https://snowrider.com/) |
+| Drift Boss | [driftboss.org](https://driftboss.org/) |
+
+The links are the ones Wordly.org lists. Some of those sites are themselves versions of earlier games, most notably [Wordle](https://www.nytimes.com/games/wordle/index.html), created by Josh Wardle, and The New York Times' Connections, Strands, and Spelling Bee.
+
+### Other game inspirations
+
+- **Google**: Minesweeper, Snake, and Color Tiles follow Google's versions; Dino Run follows Chrome's offline T-Rex game.
+- **Arcade classics**: PAC-MAN (Namco), Space Invaders (Taito), and Tetris (created by Alexey Pajitnov).
+- **Blocade** uses the rules of the board game Quoridor.
+- **Tes Buta Warna** is based on Ishihara plates, with a layout inspired by the EnChroma test.
+
+This is a non-commercial fan project. It is not affiliated with or endorsed by Wordly.org or any other site or company named here; all names and trademarks belong to their owners.
+
+### Data and media
+
 - Indonesian word lists: [geovedi/indonesian-wordlist](https://github.com/geovedi/indonesian-wordlist) (public domain). The answer list is narrowed down using word frequencies from [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (content licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)).
 - CloseWord data: [fastText](https://fasttext.cc) Common Crawl Indonesian vectors (CC BY-SA 3.0) and the same Indonesian word lists above.
 - Geography data: [world-countries](https://www.npmjs.com/package/world-countries) (ODbL) and [world-atlas](https://www.npmjs.com/package/world-atlas) / Natural Earth (public domain).
+- GeoGuesser and GeoGuesser Timeline photos: [Wikimedia Commons](https://commons.wikimedia.org/). Each photo keeps its own author and license, shown on its Commons page.
+- Flag images: [Flagcdn](https://flagcdn.com/) by Flagpedia.
+
+### Libraries, design, and fonts
+
+- Framework: [Next.js](https://nextjs.org), [React](https://react.dev), and [Tailwind CSS](https://tailwindcss.com) (MIT)
+- Maps: [d3-geo](https://github.com/d3/d3-geo) and [topojson-client](https://github.com/topojson/topojson-client) (ISC)
 - Flip clock: [@leenguyen/react-flip-clock-countdown](https://www.npmjs.com/package/@leenguyen/react-flip-clock-countdown) (MIT)
 - Globe: [cobe](https://github.com/shuding/cobe) (MIT)
 - Confetti: [canvas-confetti](https://github.com/catdad/canvas-confetti) (ISC)
