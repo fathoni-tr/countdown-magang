@@ -8,7 +8,7 @@ import type { Verifier } from "@/lib/runs/types";
 
 export const GREEN = "#22a55a";
 
-type Place = { code: string; name: string };
+type Place = { code: string; name: string; sub?: string };
 type Places<T> = ReadonlyMap<string, T>;
 
 /**
@@ -117,6 +117,7 @@ export function GloblePanel<T extends Place>({
         <div className="flex flex-col items-center gap-1 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-3 text-center">
           <div className="text-sm text-[var(--dim)]">{won ? `Ketemu dalam ${order.length} tebakan!` : "Jawabannya:"}</div>
           <div className="font-display text-xl text-[var(--fg)]">{target.name}</div>
+          {target.sub && <div className="text-xs text-[var(--dim)]">{target.sub}</div>}
           <button
             type="button"
             onClick={() => void run.newGame()}
