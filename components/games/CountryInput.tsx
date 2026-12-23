@@ -30,7 +30,7 @@ type PlaceProps<T> = Props<T> & {
   noun: string;
   /** Harus fungsi tingkat modul (identitas tetap). */
   search: (q: string, limit?: number, exclude?: Set<string>) => T[];
-  find: (q: string) => T | null;
+  find: (q: string, exclude?: Set<string>) => T | null;
   /** Keterangan kecil di samping saran. */
   sub?: (c: T, q: string) => string;
 };
@@ -64,7 +64,7 @@ export function PlaceInput<T extends { code: string; name: string }>({
 
   const submit = () => {
     if (disabled || !q.trim()) return;
-    const exact = find(q);
+    const exact = find(q, exclude);
     if (exact && exclude.has(exact.code)) return onError?.(`${exact.name} sudah ditebak`);
     const c = show ? list[Math.min(hi, list.length - 1)] : exact;
     if (c) return pick(c);

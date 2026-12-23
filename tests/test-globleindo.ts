@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { PROVINCES, findProvince, loadProvinces, provinceKm, searchProvinces } from "../lib/geo/provinces";
+import { PROVINCES, findProvince, loadProvinces, searchProvinces } from "../lib/geo/provinces";
+import { REGENCIES, findRegency, loadRegencies, regencyByCode, searchRegencies } from "../lib/geo/regencies";
+import { regionKm } from "../lib/geo/regions";
 import { GIVE_UP } from "../lib/globle";
-import { GLOBLE_INDO, INDO_MAX_KM, globleIndoAnswer } from "../lib/globleindo";
+import { GLOBLE_INDO, GLOBLE_KAB, INDO_MAX_KM, globleIndoAnswer, globleKabAnswer } from "../lib/globleindo";
 import type { GuessFeedback } from "../lib/runs/guess";
 
 async function main() {
@@ -13,7 +15,7 @@ async function main() {
   const km = (a: string, b: string) => {
     const [x, y] = [findProvince(a)!, findProvince(b)!];
     assert.ok(x && y, `${a} / ${b}`);
-    return provinceKm(map, x.code, y.code);
+    return regionKm(map, x.code, y.code);
   };
   // Berbatasan darat = 0, termasuk provinsi baru di Tanah Papua.
   for (const [a, b] of [["Jateng", "DIY"], ["Jakarta", "Banten"], ["Papua", "Papua Pegunungan"], ["Papua Barat", "Papua Barat Daya"], ["Papua Tengah", "Papua Barat"], ["Papua Selatan", "Papua Tengah"], ["Kaltim", "Kaltara"], ["Aceh", "Sumut"]])
@@ -25,8 +27,8 @@ async function main() {
   }
   let far = 0;
   for (const a of codes) for (const b of codes) {
-    const d = provinceKm(map, a, b);
-    assert.equal(d, provinceKm(map, b, a), "simetris");
+    const d = regionKm(map, a, b);
+    assert.equal(d, regionKm(map, b, a), "simetris");
     far = Math.max(far, d);
   }
   assert.ok(far > 4000 && far <= INDO_MAX_KM, `terjauh ${far}`);
@@ -46,7 +48,7 @@ async function main() {
   const ans = globleIndoAnswer(seed);
   const wrong = codes.filter((c) => c !== ans);
   const step = async (moves: string[], m: unknown) => (await sp.step(seed, "", moves, m))?.feedback as GuessFeedback<number | null> | undefined;
-  assert.deepEqual(await step([], wrong[0]), { f: provinceKm(map, wrong[0], ans), won: false, done: false });
+  assert.deepEqual(await step([], wrong[0]), { f: regionKm(map, wrong[0], ans), won: false, done: false });
   assert.equal(await step([wrong[0]], wrong[0]), undefined, "tebakan ulang ditolak");
   assert.equal(await step([], "ID"), undefined, "kode negara ditolak");
   assert.deepEqual(await step(wrong, ans), { f: 0, won: true, done: true, answer: ans });
@@ -54,6 +56,41 @@ async function main() {
   const v = (moves: string[]) => GLOBLE_INDO.verify({ opt: "", moves }, { seed, issuedAt: 0, now: 1, ageMs: 1 });
   assert.deepEqual(await v([...wrong, ans]), { score: 1, best: 38 });
   assert.equal(await v([wrong[0], GIVE_UP]), null, "menyerah tidak dihitung");
+  await regencies();
   console.log(`semua tes Globle Indonesia lulus (terjauh ${far} km)`);
+}
+
+async function regencies() {
+  const map = await loadRegencies();
+  const codes = REGENCIES.map((r) => r.code);
+  assert.equal(new Set(codes).size, 514);
+  assert.deepEqual([...map.shapes.keys()].sort(), [...codes].sort(), "tiap kabupaten/kota punya bentuk di peta");
+  const perProv = new Set(codes.map((c) => c.slice(0, 2)));
+  assert.equal(perProv.size, 38);
+
+  const km = (a: string, b: string) => regionKm(map, findRegency(a)!.code, findRegency(b)!.code);
+  // Kota di dalam kabupaten, lintas provinsi, dan sesama kota.
+  for (const [a, b] of [["Kab. Bogor", "Kota Bogor"], ["Kab. Magelang", "Kota Magelang"], ["Sleman", "Klaten"], ["Depok", "Jaksel"], ["Kota Jayapura", "Keerom"]])
+    assert.equal(km(a, b), 0, `${a}-${b}`);
+  const strait = km("Banyuwangi", "Jembrana");
+  assert.ok(strait >= 1 && strait <= 12, `Banyuwangi-Jembrana ${strait}`);
+  const end = km("Sabang", "Merauke");
+  assert.ok(end > 4000 && end < 5200, `Sabang-Merauke ${end}`);
+
+  // Nama kembar: tanpa "Kab."/"Kota" keduanya disarankan, dan yang sudah ditebak dilewati.
+  assert.deepEqual(searchRegencies("bogor").map((r) => r.name).sort(), ["Kab. Bogor", "Kota Bogor"]);
+  assert.equal(findRegency("bogor", new Set(["32.01"]))!.name, "Kota Bogor");
+  assert.equal(findRegency("Kabupaten Bandung")!.name, "Kab. Bandung");
+  assert.equal(findRegency("solo")!.name, "Kota Surakarta");
+  assert.equal(findRegency("Kota Jakarta Selatan")!.name, "Jakarta Selatan");
+  assert.equal(regencyByCode.get("95.01")!.sub, "Papua Pegunungan");
+
+  const sp = GLOBLE_KAB.sealed!;
+  const ans = globleKabAnswer(7);
+  const wrong = codes.filter((c) => c !== ans);
+  const a = (await sp.step(7, "", [], wrong[0]))!.feedback as GuessFeedback<number>;
+  assert.deepEqual(a, { f: regionKm(map, wrong[0], ans), won: false, done: false });
+  assert.equal(await sp.step(7, "", [], "32"), null, "kode provinsi ditolak");
+  assert.deepEqual(await GLOBLE_KAB.verify({ opt: "", moves: [...wrong, ans] }, { seed: 7, issuedAt: 0, now: 1, ageMs: 1 }), { score: 1, best: 514 });
 }
 void main();

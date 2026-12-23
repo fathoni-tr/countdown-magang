@@ -51,7 +51,7 @@ export const GAME_LIST = [
   { id: "sizematch", name: "Skala Asli", desc: "Ubah ukuran siluet merah sampai pas dengan skala aslinya dibanding acuan biru.", color: "#d7ddf2", cat: "other", added: "2026-12-22" },
   { id: "cryptarithm", name: "Cryptarithm", desc: "Ganti tiap huruf dengan satu angka sampai penjumlahan bersusunnya benar.", color: "#e2dcf5", cat: "math", added: "2026-12-19" },
   { id: "worldle", name: "Worldle", desc: "Tebak negara dari siluetnya dalam 6 kali, dibantu jarak dan arah.", color: "#cfe8d8", cat: "geo", added: "2026-12-17" },
-  { id: "globle", name: "Globle", desc: "Tebak negara di globe atau provinsi di peta Indonesia; makin merah, makin dekat.", color: "#f6d6c8", cat: "geo", added: "2026-12-17" },
+  { id: "globle", name: "Globle", desc: "Tebak negara di globe, atau provinsi dan kabupaten/kota di peta Indonesia; makin merah, makin dekat.", color: "#f6d6c8", cat: "geo", added: "2026-12-17" },
   { id: "flagle", name: "Flagle", desc: "Tebak negara dari bendera yang perlahan terbuka di balik enam ubin.", color: "#d7e7f5", cat: "geo", added: "2026-12-17" },
   { id: "georiddle", name: "Geo Riddle", desc: "Isi grid 3×3 dengan negara yang cocok untuk kriteria baris dan kolomnya.", color: "#dcebcf", cat: "geo", added: "2026-12-17" },
   { id: "townle", name: "Townle", desc: "Tebak kota misteri dari jarak, arah, dan selisih populasinya.", color: "#f0dbe8", cat: "geo", added: "2026-12-17" },

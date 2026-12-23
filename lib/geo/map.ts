@@ -217,11 +217,12 @@ const INDEX: NameEntry<Country>[] = COUNTRIES.map((c) => ({
   keys: [c.name, c.en, ...(ALIASES[c.code] ?? [])].map(normalizeName),
 }));
 
-/** Tempat yang salah satu namanya persis sama dengan q. */
-export function findIn<T>(index: readonly NameEntry<T>[], q: string): T | null {
+/** Tempat yang salah satu namanya persis sama dengan q; nama kembar (Kab./Kota Bogor) -> yang belum di `exclude` dulu. */
+export function findIn<T extends { code: string }>(index: readonly NameEntry<T>[], q: string, exclude?: Set<string>): T | null {
   const n = normalizeName(q);
   if (!n) return null;
-  return index.find((e) => e.keys.includes(n))?.c ?? null;
+  const hits = index.filter((e) => e.keys.includes(n)).map((e) => e.c);
+  return hits.find((c) => !exclude?.has(c.code)) ?? hits[0] ?? null;
 }
 
 /** Negara menurut nama Indonesia, Inggris, atau alias. */

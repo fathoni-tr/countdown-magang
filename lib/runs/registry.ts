@@ -28,6 +28,7 @@ import { verifier as numberle } from "./games/numberle";
 import { verifier as worldle } from "./games/worldle";
 import { verifier as globle } from "./games/globle";
 import { verifier as globleindo } from "./games/globleindo";
+import { verifier as globlekab } from "./games/globlekab";
 import { verifier as flagle } from "./games/flagle";
 import { verifier as georiddle } from "./games/georiddle";
 import { verifier as townle } from "./games/townle";
@@ -84,6 +85,7 @@ export const VERIFIERS: Record<string, Verifier | null> = {
   worldle,
   globle,
   globleindo,
+  globlekab,
   flagle,
   georiddle,
   townle,

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { geoDistance, geoOrthographic, geoPath } from "d3-geo";
 import CountryInput from "./CountryInput";
-import GlobleIndo from "./GlobleIndo";
+import GlobleIndo, { type IndoLevel } from "./GlobleIndo";
 import { GREEN, GlobleHeader, GloblePanel, MapButtons, useGloble } from "./globle-shared";
 import { byCode, type Country } from "@/lib/geo/countries";
 import { heatColor, loadWorld, loadWorldLite, type World } from "@/lib/geo/map";
@@ -18,15 +18,48 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 
 type Data = { world: World | null; lite: World | null; guesses: Guess[]; code: string | null; reveal: boolean };
 
-const MODES = [
-  { id: "globle", label: "Dunia" },
-  { id: "globleindo", label: "Indonesia" },
-] as const;
+type Mode = "globle" | IndoLevel;
+const MODES: [Mode, string][] = [
+  ["globle", "Dunia"],
+  ["globleindo", "Indonesia"],
+];
+const INDO_LEVELS: [Mode, string][] = [
+  ["globleindo", "Provinsi"],
+  ["globlekab", "Kabupaten/Kota"],
+];
 const MODE_KEY = "globle-mode";
 
-/** Globle: negara di globe, atau provinsi di peta Indonesia. Tiap mode punya ronde dan papan sendiri. */
+function Pills({ label, items, active, onPick, small }: { label: string; items: [Mode, string][]; active: Mode; onPick: (m: Mode) => void; small?: boolean }) {
+  return (
+    <div role="radiogroup" aria-label={label} className={`flex rounded-full border border-[var(--line)] bg-[var(--card)] p-1 ${small ? "text-xs" : "text-sm"}`}>
+      {items.map(([id, text]) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={active === id}
+          onClick={() => onPick(id)}
+          className={`rounded-full font-semibold outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${small ? "px-4 py-1" : "px-5 py-1.5"} ${
+            active === id ? "bg-[var(--fg)] text-[var(--bg)]" : "text-[var(--dim)] hover:text-[var(--fg)]"
+          }`}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Globle: negara di globe, atau provinsi / kabupaten di peta Indonesia. Tiap mode punya ronde dan papan sendiri. */
 export default function Globle({ onBoard }: { onBoard?: (game: string | null) => void }) {
-  const [mode, setMode] = useState<string>(() => (store.get(MODE_KEY) === "globleindo" ? "globleindo" : "globle"));
+  const [mode, setMode] = useState<Mode>(() => {
+    const m = store.get(MODE_KEY);
+    return m === "globleindo" || m === "globlekab" ? m : "globle";
+  });
+  const pick = (m: Mode) => {
+    setMode(m);
+    store.set(MODE_KEY, m);
+  };
   useEffect(() => {
     onBoard?.(mode);
     return () => onBoard?.(null);
@@ -34,26 +67,15 @@ export default function Globle({ onBoard }: { onBoard?: (game: string | null) =>
 
   return (
     <div className="flex flex-col items-center gap-4">
-      <div role="radiogroup" aria-label="Mode Globle" className="flex rounded-full border border-[var(--line)] bg-[var(--card)] p-1 text-sm">
-        {MODES.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            role="radio"
-            aria-checked={mode === m.id}
-            onClick={() => {
-              setMode(m.id);
-              store.set(MODE_KEY, m.id);
-            }}
-            className={`rounded-full px-5 py-1.5 font-semibold outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-              mode === m.id ? "bg-[var(--fg)] text-[var(--bg)]" : "text-[var(--dim)] hover:text-[var(--fg)]"
-            }`}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>
-      {mode === "globleindo" ? <GlobleIndo /> : <GlobleWorld />}
+      <Pills label="Mode Globle" items={MODES} active={mode === "globle" ? mode : "globleindo"} onPick={(m) => (m === "globle") !== (mode === "globle") && pick(m)} />
+      {mode === "globle" ? (
+        <GlobleWorld />
+      ) : (
+        <>
+          <Pills small label="Tingkat wilayah" items={INDO_LEVELS} active={mode} onPick={pick} />
+          <GlobleIndo key={mode} level={mode} />
+        </>
+      )}
     </div>
   );
 }

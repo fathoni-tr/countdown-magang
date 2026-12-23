@@ -1,13 +1,9 @@
-// 38 provinsi Indonesia untuk Globle mode Indonesia: nama, pencarian, bentuk, dan jarak batas.
+// 38 provinsi Indonesia untuk Globle mode Indonesia: nama, pencarian, dan bentuk.
 // code = kode wilayah Kemendagri. Bentuk (provinces-topo.json, disederhanakan) dari
 // github.com/denyherianto/indonesia-geojson-topojson-maps-with-38-provinces (CC BY 4.0);
 // diubah: properti dibuang dan id diganti kode Kemendagri (aslinya ganda di Tanah Papua).
-import { feature, neighbors } from "topojson-client";
-import type { GeometryCollection, Topology } from "topojson-specification";
-import type { FeatureCollection, MultiPolygon, Polygon } from "geojson";
-import { findIn, minPointsKm, normalizeName, ringsOf, searchIn, type NameEntry, type Shape } from "./map";
-
-export type Province = { code: string; name: string };
+import { findIn, normalizeName, searchIn, type NameEntry } from "./map";
+import { regionLoader, type Region } from "./regions";
 
 // kode, nama, alias
 const ROWS: [string, string, ...string[]][] = [
@@ -51,66 +47,11 @@ const ROWS: [string, string, ...string[]][] = [
   ["96", "Papua Barat Daya"],
 ];
 
-export const PROVINCES: readonly Province[] = ROWS.map(([code, name]) => ({ code, name }));
-export const provinceByCode: ReadonlyMap<string, Province> = new Map(PROVINCES.map((p) => [p.code, p]));
+export const PROVINCES: readonly Region[] = ROWS.map(([code, name]) => ({ code, name }));
+export const provinceByCode: ReadonlyMap<string, Region> = new Map(PROVINCES.map((p) => [p.code, p]));
 
-const INDEX: NameEntry<Province>[] = ROWS.map(([, ...names], i) => ({ c: PROVINCES[i], keys: names.map(normalizeName) }));
-export const findProvince = (q: string) => findIn(INDEX, q);
+const INDEX: NameEntry<Region>[] = ROWS.map(([, ...names], i) => ({ c: PROVINCES[i], keys: names.map(normalizeName) }));
+export const findProvince = (q: string, exclude?: Set<string>) => findIn(INDEX, q, exclude);
 export const searchProvinces = (q: string, limit?: number, exclude?: Set<string>) => searchIn(INDEX, q, limit, exclude);
 
-export type ProvinceMap = {
-  shapes: Map<string, Shape>;
-  /** Provinsi yang berbatasan darat (berbagi garis di topologi). */
-  adjacent: Map<string, Set<string>>;
-  /** Cache titik batas (vektor satuan xyz) per provinsi. */
-  samples: Map<string, Float64Array>;
-};
-
-let map: Promise<ProvinceMap> | null = null;
-
-/** Dimuat sekali; JSON-nya jadi chunk terpisah lewat import(). */
-export function loadProvinces(): Promise<ProvinceMap> {
-  map ??= import("./provinces-topo.json").then((m) => {
-    const topo = m.default as unknown as Topology;
-    const obj = topo.objects.provinces as GeometryCollection;
-    const { features } = feature(topo, obj) as unknown as FeatureCollection<Polygon | MultiPolygon>;
-    const codes = features.map((f) => String(f.id));
-    return {
-      shapes: new Map(features.map((f, i) => [codes[i], f])),
-      adjacent: new Map(neighbors(obj.geometries).map((l, i) => [codes[i], new Set(l.map((j) => codes[j]))])),
-      samples: new Map(),
-    };
-  });
-  map.catch(() => (map = null));
-  return map;
-}
-
-/** Jarak antar titik sampel batas, derajat (±3 km). */
-const STEP = 0.03;
-
-/** Garis pantai sederhana punya sisi panjang: isi titik di sepanjang sisi supaya selat sempit tidak terukur kejauhan. */
-function samplesOf(m: ProvinceMap, code: string): Float64Array {
-  const old = m.samples.get(code);
-  if (old) return old;
-  const out: number[] = [];
-  for (const r of ringsOf(m.shapes.get(code)!)) {
-    for (let i = 1; i < r.length; i++) {
-      const [x0, y0] = r[i - 1], [x1, y1] = r[i];
-      const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / STEP));
-      for (let k = 0; k < n; k++) {
-        const lng = ((x0 + ((x1 - x0) * k) / n) * Math.PI) / 180;
-        const lat = ((y0 + ((y1 - y0) * k) / n) * Math.PI) / 180;
-        out.push(Math.cos(lat) * Math.cos(lng), Math.cos(lat) * Math.sin(lng), Math.sin(lat));
-      }
-    }
-  }
-  const s = Float64Array.from(out);
-  m.samples.set(code, s);
-  return s;
-}
-
-/** Jarak batas-ke-batas, km bulat. 0 = sama atau berbatasan darat; terpisah laut minimal 1. */
-export function provinceKm(m: ProvinceMap, a: string, b: string): number {
-  if (a === b || m.adjacent.get(a)?.has(b)) return 0;
-  return Math.max(1, Math.round(minPointsKm(samplesOf(m, a), samplesOf(m, b))));
-}
+export const loadProvinces = regionLoader(() => import("./provinces-topo.json"));

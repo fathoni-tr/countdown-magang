@@ -1,22 +1,28 @@
 "use client";
 
-// Globle mode Indonesia: provinsi misteri di peta datar (SVG) yang bisa digeser dan diperbesar.
+// Globle mode Indonesia: provinsi atau kabupaten/kota misteri di peta datar (SVG) yang bisa digeser dan diperbesar.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { geoMercator, geoPath } from "d3-geo";
 import type { FeatureCollection } from "geojson";
 import { PlaceInput } from "./CountryInput";
 import { GREEN, GlobleHeader, GloblePanel, MapButtons, useGloble } from "./globle-shared";
 import { heatColor } from "@/lib/geo/map";
-import { findProvince, loadProvinces, provinceByCode, searchProvinces, type Province, type ProvinceMap } from "@/lib/geo/provinces";
-import { GLOBLE_INDO, INDO_MAX_KM } from "@/lib/globleindo";
+import { findProvince, loadProvinces, provinceByCode, searchProvinces } from "@/lib/geo/provinces";
+import { findRegency, loadRegencies, regencyByCode, searchRegencies } from "@/lib/geo/regencies";
+import type { Region, RegionMap } from "@/lib/geo/regions";
+import { GLOBLE_INDO, GLOBLE_KAB, INDO_MAX_KM } from "@/lib/globleindo";
+
+// id = id game (papan peringkat). focus = zoom minimal saat wilayah dipilih dari daftar tebakan; line = tebal garis batas.
+const LEVELS = {
+  globleindo: { noun: "provinsi", places: provinceByCode, find: findProvince, search: searchProvinces, load: loadProvinces, verifier: GLOBLE_INDO, maxZoom: 10, focus: 3, line: 0.8 },
+  globlekab: { noun: "kabupaten/kota", places: regencyByCode, find: findRegency, search: searchRegencies, load: loadRegencies, verifier: GLOBLE_KAB, maxZoom: 40, focus: 8, line: 0.4 },
+};
+export type IndoLevel = keyof typeof LEVELS;
 
 // Ukuran peta dalam satuan viewBox.
 const W = 1000;
 const H = 440;
-const MAX_ZOOM = 10;
-/** Zoom minimal saat provinsi dipilih dari daftar tebakan. */
-const FOCUS_ZOOM = 3;
-/** Provinsi yang tampil lebih kecil dari ini (satuan viewBox persegi) diberi titik, mis. DKI Jakarta. */
+/** Wilayah yang tampil lebih kecil dari ini (satuan viewBox persegi) diberi titik, mis. DKI Jakarta. */
 const DOT_AREA = 230;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -25,48 +31,53 @@ const color = (km: number) => heatColor(km, INDO_MAX_KM);
 /** k = zoom, x/y = titik peta di tengah layar. */
 type View = { k: number; x: number; y: number };
 const HOME: View = { k: 1, x: W / 2, y: H / 2 };
-/** Batasi zoom, dan jaga supaya layar tidak keluar dari peta. */
-const fit = (k0: number, x: number, y: number): View => {
-  const k = clamp(k0, 1, MAX_ZOOM);
+/** Jaga supaya layar tidak keluar dari peta. */
+const fit = (k: number, x: number, y: number): View => {
   return { k, x: clamp(x, W / 2 / k, W - W / 2 / k), y: clamp(y, H / 2 / k, H - H / 2 / k) };
 };
 /** Zoom dengan titik (px, py) di viewBox tetap di tempatnya. */
-const zoomAt = (v: View, f: number, px = W / 2, py = H / 2): View => {
-  const k = clamp(v.k * f, 1, MAX_ZOOM);
+const zoomAt = (v: View, f: number, max: number, px = W / 2, py = H / 2): View => {
+  const k = clamp(v.k * f, 1, max);
   return fit(k, v.x + (px - W / 2) * (1 / v.k - 1 / k), v.y + (py - H / 2) * (1 / v.k - 1 / k));
 };
 
-function layout(map: ProvinceMap) {
+function layout(map: RegionMap) {
   const all: FeatureCollection = { type: "FeatureCollection", features: [...map.shapes.values()] };
   const path = geoPath(geoMercator().fitExtent([[12, 12], [W - 12, H - 12]], all));
-  return new Map([...map.shapes].map(([code, f]) => [code, { d: path(f) ?? "", c: path.centroid(f), area: path.area(f) }]));
+  const shapes = new Map([...map.shapes].map(([code, f]) => [code, { d: path(f) ?? "", c: path.centroid(f), area: path.area(f) }]));
+  return { shapes, borders: path(map.borders) ?? "" };
 }
 
-export default function GlobleIndo() {
-  const [map, setMap] = useState<ProvinceMap | null>(null);
+const sub = (r: Region) => r.sub ?? "";
+
+/** `level` tidak boleh berganti selama terpasang (pasang ulang lewat key). */
+export default function GlobleIndo({ level }: { level: IndoLevel }) {
+  const { noun, places, find, search, load, verifier, maxZoom, focus: focusZoom, line } = LEVELS[level];
+  const [map, setMap] = useState<RegionMap | null>(null);
   const [failed, setFailed] = useState(false);
   const [view, setView] = useState(HOME);
   const [dragging, setDragging] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const shapes = useMemo(() => map && layout(map), [map]);
+  const drawn = useMemo(() => map && layout(map), [map]);
+  const shapes = drawn?.shapes;
 
   useEffect(() => {
     let alive = true;
-    loadProvinces()
+    load()
       .then((m) => alive && setMap(m))
       .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [load]);
 
-  const focus = (p: Province, zoom = FOCUS_ZOOM) => {
+  const focus = (p: Region, zoom = focusZoom) => {
     const s = shapes?.get(p.code);
     if (s) setView((v) => fit(Math.max(v.k, zoom), s.c[0], s.c[1]));
   };
-  // Setelah menebak: geser hanya kalau peta sedang diperbesar (tanpa zoom semua provinsi sudah terlihat).
-  const game = useGloble("globleindo", GLOBLE_INDO, provinceByCode, "provinsi", (p) => focus(p, 1));
+  // Setelah menebak: geser hanya kalau peta sedang diperbesar (tanpa zoom seluruh Indonesia sudah terlihat).
+  const game = useGloble(level, verifier, places, noun, (p) => focus(p, 1));
   const { run, guesses } = game;
 
   const fills = useMemo(() => {
@@ -87,11 +98,11 @@ export default function GlobleIndo() {
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const p = toBox(e.clientX, e.clientY);
-      setView((v) => zoomAt(v, Math.exp(-e.deltaY * 0.0015), p.x, p.y));
+      setView((v) => zoomAt(v, Math.exp(-e.deltaY * 0.0015), maxZoom, p.x, p.y));
     };
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
-  }, [toBox]);
+  }, [toBox, maxZoom]);
 
   const onDown = (e: React.PointerEvent<SVGSVGElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -108,7 +119,7 @@ export default function GlobleIndo() {
       // Cubit dua jari = zoom di titik tengahnya.
       const dist = (p: { x: number; y: number }) => Math.max(1, Math.hypot(p.x - other.x, p.y - other.y));
       const f = dist(now) / dist(old);
-      setView((v) => zoomAt(v, f, (now.x + other.x) / 2, (now.y + other.y) / 2));
+      setView((v) => zoomAt(v, f, maxZoom, (now.x + other.x) / 2, (now.y + other.y) / 2));
     } else setView((v) => fit(v.k, v.x - (now.x - old.x) / v.k, v.y - (now.y - old.y) / v.k));
   };
   const onUp = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -116,7 +127,7 @@ export default function GlobleIndo() {
     setDragging(pointers.current.size > 0);
   };
 
-  const zoomBy = (f: number) => setView((v) => zoomAt(v, f));
+  const zoomBy = (f: number) => setView((v) => zoomAt(v, f, maxZoom));
   const onKey = (e: React.KeyboardEvent) => {
     const step = 80;
     const moves: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
@@ -129,9 +140,22 @@ export default function GlobleIndo() {
     e.preventDefault();
   };
 
+  // Peta dasar tidak berubah saat digeser atau ditebak: elemennya dipakai ulang supaya 514 daerah tetap mulus.
+  const base = useMemo(
+    () =>
+      drawn && (
+        <g fill="color-mix(in oklab, var(--dim) 38%, var(--card))" stroke="var(--card)" strokeWidth={line} strokeLinejoin="round">
+          {[...drawn.shapes].map(([code, s]) => (
+            <path key={code} d={s.d} vectorEffect="non-scaling-stroke" />
+          ))}
+        </g>
+      ),
+    [drawn, line],
+  );
+
   return (
     <div className="flex w-[min(94vw,480px)] flex-col items-center gap-3 md:w-[min(96vw,860px)]">
-      <GlobleHeader sub="Makin merah, makin dekat ke provinsi misteri" run={run} />
+      <GlobleHeader sub={`Makin merah, makin dekat ke ${noun} misteri`} run={run} />
 
       <div className="relative w-full rounded-2xl border border-[var(--line)] bg-[var(--card)] p-2 shadow-sm">
         <svg
@@ -151,31 +175,23 @@ export default function GlobleIndo() {
             className={dragging ? "" : "transition-transform duration-300 ease-out motion-reduce:transition-none"}
             style={{ transform: `translate(${W / 2 - view.x * view.k}px, ${H / 2 - view.y * view.k}px) scale(${view.k})` }}
           >
+            {base}
+            {/* Nama hanya untuk yang sudah ditebak / jawabannya, supaya peta tidak jadi contekan. */}
             {shapes &&
-              [...shapes].map(([code, s]) => {
-                const fill = fills.get(code);
-                return (
-                  <path
-                    key={code}
-                    d={s.d}
-                    fill={fill ?? "color-mix(in oklab, var(--dim) 38%, var(--card))"}
-                    stroke="var(--card)"
-                    strokeWidth={0.8}
-                    strokeLinejoin="round"
-                    vectorEffect="non-scaling-stroke"
-                  >
-                    {/* Nama hanya untuk yang sudah ditebak / jawabannya, supaya peta tidak jadi contekan. */}
-                    {fill && <title>{provinceByCode.get(code)!.name}</title>}
-                  </path>
-                );
-              })}
+              [...fills].map(([code, fill]) => (
+                <path key={code} d={shapes.get(code)!.d} fill={fill} stroke="var(--card)" strokeWidth={line} strokeLinejoin="round" vectorEffect="non-scaling-stroke">
+                  <title>{places.get(code)!.name}</title>
+                </path>
+              ))}
+            {/* Batas provinsi lebih tebal, penunjuk arah di peta kabupaten. */}
+            {drawn && <path d={drawn.borders} fill="none" stroke="var(--card)" strokeWidth={1.2} vectorEffect="non-scaling-stroke" pointerEvents="none" />}
             {shapes &&
               [...fills].map(([code, fill]) => {
                 const s = shapes.get(code)!;
                 if (s.area * view.k ** 2 >= DOT_AREA) return null;
                 return (
                   <circle key={code} cx={s.c[0]} cy={s.c[1]} r={7 / view.k} fill={fill} stroke="var(--card)" strokeWidth={1} vectorEffect="non-scaling-stroke">
-                    <title>{provinceByCode.get(code)!.name}</title>
+                    <title>{places.get(code)!.name}</title>
                   </circle>
                 );
               })}
@@ -189,11 +205,12 @@ export default function GlobleIndo() {
         <MapButtons zoomBy={zoomBy} />
       </div>
 
-      <GloblePanel game={game} places={provinceByCode} noun="provinsi" color={color} onFocus={focus} className="md:max-w-[480px]">
+      <GloblePanel game={game} places={places} noun={noun} color={color} onFocus={focus} className="md:max-w-[480px]">
         <PlaceInput
-          noun="provinsi"
-          search={searchProvinces}
-          find={findProvince}
+          noun={noun}
+          search={search}
+          find={find}
+          sub={sub}
           onPick={game.guess}
           exclude={game.exclude}
           disabled={game.locked}
