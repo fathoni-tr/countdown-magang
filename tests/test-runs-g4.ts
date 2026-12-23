@@ -9,7 +9,7 @@ import type { RunCtx, RunResult, Verifier } from "../lib/runs/types";
 import { VERIFIERS } from "../lib/runs/registry";
 import { GAMES } from "../lib/leaderboard";
 import { GET as runGET, POST as runPOST } from "../app/api/run/route";
-import { HINT as C_HINT, encodeUsed, judge as connectJudge } from "../lib/connect";
+import { HINT as C_HINT, HINT_PENALTY as C_PENALTY, encodeUsed, judge as connectJudge } from "../lib/connect";
 import { BUNDLED } from "../lib/runs/bank";
 import { drawFrom } from "../lib/runs/games/connect";
 import { HINT as P_HINT, ROWS as PHRAZLE_ROWS, lettersOnly, pickPhrase } from "../lib/phrazle";
@@ -46,9 +46,11 @@ for (const seed of seeds.slice(0, 4)) {
   const wrong = [...p[0]!.words.slice(0, 3), p[1]!.words[0]!];
   assert.equal(connectJudge(p, wrong, []).kind, "oneaway");
   const moves = [wrong, C_HINT, ...p.map((g) => [...g.words].reverse())];
-  assert.deepEqual(run("connect", d(moves), cctx(seed)), { score: 1, best: 1, round: `s${pi}` });
+  assert.deepEqual(run("connect", d(moves), cctx(seed)), { score: 1, best: 600 + C_PENALTY, round: `s${pi}`, level: "waktu" });
+  // Waktu berhenti di langkah terakhir, bukan saat kiriman tiba.
+  assert.equal(run("connect", d(moves), { ...cctx(seed), lastAt: cctx(seed).issuedAt + 30_900 })?.best, 30 + C_PENALTY);
   const lose = p[1]!.words.map((w) => [...p[0]!.words.slice(0, 3), w]);
-  assert.deepEqual(run("connect", d(lose), cctx(seed)), { score: 0, round: `s${pi}` }, "kalah tetap tercatat");
+  assert.deepEqual(run("connect", d(lose), cctx(seed)), { score: 0, round: `s${pi}`, level: "waktu" }, "kalah tetap tercatat");
   assert.equal(run("connect", d(moves.slice(0, 3)), cctx(seed)), null, "belum selesai");
   assert.equal(run("connect", d([...moves, wrong]), cctx(seed)), null, "langkah setelah menang");
   assert.equal(run("connect", d([wrong, wrong, ...p.map((g) => g.words)]), cctx(seed)), null, "tebakan sama dua kali");
@@ -127,12 +129,12 @@ for (const level of Object.keys(LEVELS) as Difficulty[]) {
     const finds = b.words.map((w, i) => (i % 2 ? [w.cells[w.cells.length - 1], w.cells[0]] : [w.cells[0], w.cells[w.cells.length - 1]]));
     const c = ctx(seed, 40_400);
     const r = run("wordsearch", { level, finds, hints: 1, secs: 39 }, c);
-    if (level === "sulit") {
+    {
       assert.deepEqual(r, { score: 1, best: 39 + HINT_PENALTY, level }, "jam klien dalam batas");
       assert.equal(run("wordsearch", { level, finds, hints: 0, secs: 5 }, c)?.best, 40, "klaim terlalu cepat -> jam server");
       assert.equal(run("wordsearch", { level, finds, hints: 0, secs: 99 }, c)?.best, 40, "klaim lebih lama dari tiket -> jam server");
       assert.equal(run("wordsearch", { level, finds, hints: 0 }, c)?.best, 40, "tanpa secs -> jam server");
-    } else assert.deepEqual(r, { score: 1, level });
+    }
     assert.equal(run("wordsearch", { level, finds: finds.slice(1), hints: 0, secs: 39 }, c), null, "kata kurang");
     assert.equal(run("wordsearch", { level, finds: [finds[0], ...finds.slice(1, -1), finds[0]], hints: 0, secs: 39 }, c), null, "kata ganda");
     assert.equal(run("wordsearch", { level, finds, hints: 0, secs: 1 }, ctx(seed, LEVELS[level].count * 1000)), null, "terlalu cepat");
@@ -212,7 +214,7 @@ async function testRoute() {
       const b = makeBoard("sulit", rng(t.seed));
       const finds = b.words.map((w) => [w.cells[0], w.cells[w.cells.length - 1]]);
       const r = await post("wordsearch", t.token, { level: "sulit", finds, hints: 0, secs: 59 });
-      assert.deepEqual(r, { status: 200, body: { ok: true, score: 1, best: 59 } }, "wordsearch sulit");
+      assert.deepEqual(r, { status: 200, body: { ok: true, score: 1, best: 59, level: "sulit" } }, "wordsearch sulit");
       Date.now = realNow;
     }
     for (const [k, pi] of [0, 0].entries()) {

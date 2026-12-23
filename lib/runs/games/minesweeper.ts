@@ -34,7 +34,6 @@ export const verifier: Verifier | null = {
     if (!lv || !Array.isArray(d.moves) || !d.moves.length) return null;
     const res = replaySealed(lv, ctx.seed, d.moves);
     if (!res?.won) return null;
-    if (lv.id !== "sulit") return { score: 1, level: lv.id };
     return { score: 1, level: lv.id, best: Math.max(1, Math.floor(ctx.ageMs / 1000)) };
   },
 };

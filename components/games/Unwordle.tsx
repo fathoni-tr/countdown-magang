@@ -5,11 +5,12 @@ import { fire } from "@/lib/confetti";
 import type { Mark } from "@/lib/games";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
-import { HINT, HINT_PENALTY, LEN, MAX_HINTS, SEALED, checkGuess, fmtTime, type Check, type Feedback, type View } from "@/lib/unwordle";
+import { HINT, HINT_PENALTY, LENS, MAX_HINTS, SEALED, checkGuess, fmtTime, type Check, type Feedback, type UnLen, type View } from "@/lib/unwordle";
 import { playStep, stepError, viewOf } from "@/lib/wordplay";
 
-const WINS_KEY = "unwordle-wins";
-const BEST_KEY = "unwordle-best";
+const LEN_KEY = "unwordle-len";
+const winsKey = (n: UnLen) => (n === 5 ? "unwordle-wins" : `unwordle-wins-${n}`);
+const bestKey = (n: UnLen) => (n === 5 ? "unwordle-best" : `unwordle-best-${n}`);
 const KEY_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 
 const MARK_CLASS: Record<Mark, string> = {
@@ -39,6 +40,7 @@ const svg = {
 export default function Unwordle() {
   // Teka-teki dibuat setelah mount supaya SSR tidak beda dengan klien. Jawaban + pola memang terlihat
   // (view); kata contoh untuk petunjuk tetap di server (ronde tersegel, lib/unwordle.ts).
+  const [len, setLen] = useState<UnLen>(5);
   const [pz, setPz] = useState<View | null>(null);
   const [ticket, setTicket] = useState<RunTicket | null>(null);
   const [fills, setFills] = useState<string[]>([]);
@@ -63,15 +65,17 @@ export default function Unwordle() {
 
   // Teka-teki dari view tiket (server). Tiket diminta tepat saat ronde dimulai karena waktu papan
   // peringkat dihitung server sejak tiket dibuat; teka-teki lama tetap tampil sampai tiba.
-  const start = useCallback(() => {
+  const start = useCallback((n: UnLen) => {
     const id = ++req.current;
-    void getTicket("unwordle").then(async (tk) => {
-      const p = (await viewOf(tk, SEALED)) as View | undefined;
+    void getTicket("unwordle", 4000, String(n)).then(async (tk) => {
+      const p = (await viewOf(tk, SEALED, String(n))) as View | undefined;
       if (id !== req.current || !p) return;
       const t = Date.now();
       sending.current = false;
-      setWins(Number(store.get(WINS_KEY)) || 0);
-      setBest(Number(store.get(BEST_KEY)) || 0);
+      store.set(LEN_KEY, String(n));
+      setLen(n);
+      setWins(Number(store.get(winsKey(n))) || 0);
+      setBest(Number(store.get(bestKey(n))) || 0);
       setTicket(tk);
       setPz(p);
       setFills(p.patterns.map(() => ""));
@@ -89,7 +93,7 @@ export default function Unwordle() {
 
   // Ronde & statistik localStorage baru dibaca setelah mount (SSR aman).
   useEffect(() => {
-    start();
+    start(LENS.find((n) => String(n) === store.get(LEN_KEY)) ?? 5);
   }, [start]);
 
   const done = fills.length > 0 && fills.every(Boolean);
@@ -116,7 +120,7 @@ export default function Unwordle() {
       const id = req.current;
       sending.current = true;
       setBusy(true);
-      const r = await playStep(ticket, SEALED, "", moves, move);
+      const r = await playStep(ticket, SEALED, String(len), moves, move);
       if (id !== req.current) return null;
       sending.current = false;
       setBusy(false);
@@ -124,7 +128,7 @@ export default function Unwordle() {
       setMoves([...moves, move]);
       return { ok: true, fb: r.feedback as Feedback };
     },
-    [moves, ticket],
+    [len, moves, ticket],
   );
 
   const commit = useCallback(
@@ -156,26 +160,26 @@ export default function Unwordle() {
       const b = best ? Math.min(best, total) : total;
       setWins(w);
       setBest(b);
-      store.set(WINS_KEY, String(w));
-      store.set(BEST_KEY, String(b));
+      store.set(winsKey(len), String(w));
+      store.set(bestKey(len), String(b));
       // Server sudah menilai tiap isian; waktu papan = jam server sejak tiket + penalti petunjuk.
       if (ticket) void submitRun(ticket, {});
       void fire(false, () => {});
     },
-    [acc, active, best, busy, done, fills, hintCount, paused, pz, reject, send, since, ticket, wins],
+    [acc, active, best, busy, done, fills, hintCount, len, paused, pz, reject, send, since, ticket, wins],
   );
 
   const type = useCallback(
     (ch: string) => {
       if (!pz || done || paused || busy) return;
       setMsg("");
-      if (cur.length >= LEN) return;
+      if (cur.length >= len) return;
       const w = cur + ch;
       setCur(w);
       // Baris penuh langsung diperiksa; kalau salah hurufnya tetap tinggal untuk dihapus.
-      if (w.length === LEN) void commit(w);
+      if (w.length === len) void commit(w);
     },
-    [busy, commit, cur, done, paused, pz],
+    [busy, commit, cur, done, len, paused, pz],
   );
 
   const back = useCallback(() => {
@@ -210,7 +214,7 @@ export default function Unwordle() {
     if (!pz || done || paused || busy || hintCount >= MAX_HINTS) return;
     const row = active;
     const have = hints[row] ?? [];
-    if (have.length >= LEN) return setMsg("Baris ini sudah cukup terbuka");
+    if (have.length >= len) return setMsg("Baris ini sudah cukup terbuka");
     const r = await send([row, HINT, cur]);
     if (!r) return;
     if (!r.ok) return setMsg(r.reason === "bad-move" ? "Baris ini sudah cukup terbuka" : stepError(r.reason));
@@ -251,8 +255,10 @@ export default function Unwordle() {
   if (!pz) return <div className="w-[min(94vw,480px)] text-sm text-[var(--dim)]">Memuat…</div>;
 
   const inAnswer = new Set(pz.answer);
+  const cells = { gridTemplateColumns: `repeat(${len}, minmax(0, 1fr))` };
   const tile =
-    "relative grid aspect-square place-content-center rounded-md text-[length:calc(min(80vw,340px)/5*0.48)] font-bold uppercase ";
+    (len === 7 ? "text-[length:calc(min(88vw,440px)/7*0.48)] " : "text-[length:calc(min(80vw,340px)/5*0.48)] ") +
+    "relative grid aspect-square place-content-center rounded-md font-bold uppercase ";
 
   return (
     <div className="flex w-[min(94vw,480px)] flex-col items-center gap-3">
@@ -264,11 +270,28 @@ export default function Unwordle() {
           </svg>
         </IconBtn>
         <div className="text-center font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">Unwordle</div>
-        <IconBtn label="Teka-teki baru" onClick={start}>
+        <IconBtn label="Teka-teki baru" onClick={() => start(len)}>
           <svg {...svg} className="size-5">
             <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
           </svg>
         </IconBtn>
+      </div>
+
+      <div className="flex overflow-hidden rounded-lg border border-[var(--line)]" role="group" aria-label="Panjang kata">
+        {LENS.map((n) => (
+          <button
+            key={n}
+            type="button"
+            onClick={() => start(n)}
+            aria-pressed={n === len}
+            className={
+              "px-3 py-1 text-xs transition-colors " +
+              (n === len ? "bg-[var(--accent)] text-[var(--bg)]" : "text-[var(--dim)] hover:text-[var(--fg)]")
+            }
+          >
+            {n} huruf
+          </button>
+        ))}
       </div>
 
       <div className="text-xs text-[var(--dim)]">
@@ -280,14 +303,14 @@ export default function Unwordle() {
         <div className="w-full rounded-xl border border-[var(--line)] bg-[var(--card)] p-3 text-left text-xs leading-relaxed text-[var(--dim)]">
           <p className="mb-1 text-[var(--fg)]">Wordle terbalik: jawabannya sudah ada di baris bawah.</p>
           <p>
-            Isi tiap baris di atasnya dengan kata {LEN} huruf yang, bila ditebak, menghasilkan persis pola warna baris itu.
+            Isi tiap baris di atasnya dengan kata {len} huruf yang, bila ditebak, menghasilkan persis pola warna baris itu.
             Kata harus ada di kamus, tidak boleh jawabannya, dan tidak boleh dipakai dua kali. Klik baris (atau ↑/↓) untuk
             memilih. Petunjuk membuka satu huruf, +{HINT_PENALTY} detik.
           </p>
         </div>
       )}
 
-      <div className="relative flex w-[min(80vw,340px)] flex-col gap-1.5">
+      <div className={"relative flex flex-col gap-1.5 " + (len === 7 ? "w-[min(88vw,440px)]" : "w-[min(80vw,340px)]")}>
         {pz.patterns.map((pat, r) => {
           const filled = fills[r];
           const isActive = !done && !paused && r === active;
@@ -301,15 +324,16 @@ export default function Unwordle() {
               aria-label={`Baris ${r + 1}${filled ? `: ${filled}` : ""}`}
               onClick={() => select(r)}
               onKeyDown={(e) => (e.key === " " ? (e.preventDefault(), select(r)) : undefined)}
+              style={cells}
               className={
-                "grid grid-cols-5 gap-1.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] " +
+                "grid gap-1.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] " +
                 (filled || done ? "" : "cursor-pointer ") +
                 (isActive && shake ? "furdle-shake" : "")
               }
             >
               {pat.map((m, i) => {
                 const ghost = !word[i] ? ghosts.find(([j]) => j === i)?.[1] : undefined;
-                const caret = isActive && i === Math.min(cur.length, LEN - 1) && !filled;
+                const caret = isActive && i === Math.min(cur.length, len - 1) && !filled;
                 return (
                   <span
                     key={i}
@@ -328,7 +352,7 @@ export default function Unwordle() {
             </div>
           );
         })}
-        <div className="grid grid-cols-5 gap-1.5" aria-label={`Jawaban: ${pz.answer}`}>
+        <div className="grid gap-1.5" style={cells} aria-label={`Jawaban: ${pz.answer}`}>
           {[...pz.answer].map((ch, i) => (
             <span key={i} className={tile + (paused ? "bg-[var(--line)] text-transparent" : MARK_CLASS.hit)}>
               {paused ? "" : ch}
@@ -366,7 +390,7 @@ export default function Unwordle() {
         {done ? (
           <>
             Selesai dalam {fmtTime(seconds)}!{" "}
-            <button type="button" onClick={start} className="text-[var(--accent)] underline underline-offset-4">
+            <button type="button" onClick={() => start(len)} className="text-[var(--accent)] underline underline-offset-4">
               Main lagi
             </button>
           </>

@@ -144,11 +144,11 @@ export default function Word500() {
   const letterMark = useMemo(() => keyMarks(rows.map((r) => r.word), marks), [rows, marks]);
 
   return (
-    // Tampilan memakai kelas .furdle (globals.css). Selnya dikunci ke mode terpadat (6 huruf + 3 kotak
-    // angka), jadi kotak huruf dan kotak angka selalu sama besar di semua mode.
+    // Tampilan memakai kelas .furdle (globals.css). Selnya dikunci ke 6 huruf + 3 kotak angka, jadi
+    // kotaknya sama besar di mode 4-6; mode 7 huruf sedikit lebih kecil supaya muat.
     <div
       className="furdle flex flex-col gap-3"
-      style={{ "--furdle-gap": "5px", "--cell": "calc((var(--furdle-w) - var(--furdle-gap) * 9) / 9)" } as React.CSSProperties}
+      style={{ "--furdle-gap": "5px", "--fit": Math.max(6, len) + 3, "--cell": "calc((var(--furdle-w) - var(--furdle-gap) * var(--fit)) / var(--fit))" } as React.CSSProperties}
     >
       <div className="flex items-center justify-between gap-2 text-left">
         <div>

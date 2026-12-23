@@ -83,6 +83,8 @@ export function decodeUsed(s: string): number[] {
 
 /** Langkah ronde: 4 kata, atau HINT (buka nama kategori termudah yang belum terpecahkan/dibuka). */
 export const HINT = "?";
+/** Penalti waktu tiap petunjuk, detik. */
+export const HINT_PENALTY = 15;
 
 export type ConnectFeedback =
   | { k: "correct"; color: Color; title: string; words: string[]; done: boolean }

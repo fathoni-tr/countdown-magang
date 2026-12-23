@@ -23,7 +23,7 @@ assert.equal(replay(seed, "5", [...lose, other]), null, "melebihi jumlah baris")
 assert.equal(replay(seed, "5", ["qqqqq"]), null);
 assert.equal(replay(seed, "5", ["aba"]), null);
 assert.equal(replay(seed, "5", [5]), null);
-for (const bad of ["", "3", "7", "05", "x"]) assert.equal(replay(seed, bad, []), null, `opt ${bad}`);
+for (const bad of ["", "3", "8", "05", "x"]) assert.equal(replay(seed, bad, []), null, `opt ${bad}`);
 
 // Tiap panjang kata punya soal sendiri; kata dengan panjang lain ditolak.
 for (const n of LENGTHS) {

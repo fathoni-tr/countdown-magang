@@ -113,7 +113,7 @@ export default function WordSearch() {
     store.set(wonKey(level), String(w));
     const sum = ORDER.reduce((s, l) => s + (Number(store.get(wonKey(l))) || 0), 0);
     setWins(sum);
-    // Server menghitung ulang semuanya; best (Sulit) = detik menurut jam server + penalti petunjuk.
+    // Server menghitung ulang semuanya; best = detik menurut jam server + penalti petunjuk.
     if (ticket.current) {
       const finds = next.map((f) => [f.cells[0], f.cells[f.cells.length - 1]]);
       void submitRun(ticket.current, { level, finds, hints: penalty / HINT_PENALTY, secs });

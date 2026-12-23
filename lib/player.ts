@@ -37,7 +37,7 @@ export function announceTicket(t: RunTicket): void {
 }
 
 /**
- * Skor terakhir yang diterima server selama halaman ini terbuka. `level` hanya untuk game "skor tertinggi":
+ * Skor terakhir yang diterima server selama halaman ini terbuka. `level` hanya untuk game "skor tertinggi" dan papan waktu:
  * panel peringkat yang dibuka sesudahnya langsung ke papan itu, karena papan Total bisa saja tidak berubah.
  */
 let lastScore: { game: string; level?: string; at: number } | null = null;

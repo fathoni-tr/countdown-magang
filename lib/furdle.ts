@@ -26,7 +26,7 @@ export const HINT = "?";
 /** Umpan balik satu langkah. Jawaban hanya ikut saat ronde selesai. */
 export type Feedback = { f?: Mark[]; hint?: [number, string]; won: boolean; done: boolean; answer?: string };
 
-/** Pilihan ronde (?o=) = panjang kata, bentuk kanonik ("4" | "5" | "6"). */
+/** Pilihan ronde (?o=) = panjang kata, bentuk kanonik ("4" .. "7"). */
 export const lenOpt = (raw: string): string | null => (isLen(Number(raw)) && String(Number(raw)) === raw ? raw : null);
 
 /** Posisi bantuan ke-k: acak dari seed (sama di setiap putar ulang), hanya huruf yang belum diketahui. */

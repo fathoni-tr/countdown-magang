@@ -194,7 +194,7 @@ check("tidak ada huruf yang cocok", () => {
 });
 
 check("daftar kata sehat untuk tiap panjang", () => {
-  assert.deepEqual([...LENGTHS], [4, 5, 6]);
+  assert.deepEqual([...LENGTHS], [4, 5, 6, 7]);
   for (const n of LENGTHS) {
     const kata = WORDS[n];
     const jawab = ANSWERS[n];

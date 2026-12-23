@@ -81,7 +81,7 @@ function junk(g: string, seed: number) {
       const board = puzzle.map((v, i) => v || solution[i]!);
       const r = run(g, { level, board }, ctx(seed, 95_400));
       routeOk(g, r);
-      assert.deepEqual(r, level === "sulit" ? { score: 1, level, best: 95 } : { score: 1, level });
+      assert.deepEqual(r, { score: 1, level, best: 95 });
 
       const holes = puzzle.filter((v) => !v).length;
       const minMs = (holes - MAX_HINTS) * 400;
@@ -198,7 +198,7 @@ function playMines(lv: Level, seed: number, opts: { lose?: boolean } = {}) {
       chords += p.chords;
       const r = run(g, { opt: lv.id, moves: p.moves }, ctx(seed, 61_900));
       routeOk(g, r);
-      assert.deepEqual(r, lv.id === "sulit" ? { score: 1, level: lv.id, best: 61 } : { score: 1, level: lv.id });
+      assert.deepEqual(r, { score: 1, level: lv.id, best: 61 });
 
       const d = { opt: lv.id, moves: p.moves };
       assert.equal(step(g, seed, lv.id, p.moves, p.moves[0]), null, "minesweeper: langkah setelah menang");
@@ -403,9 +403,10 @@ function solve15(start: Board, n: number): number[] {
     }
     // Gambar dari server = pembagian seed (sumber kebenaran tetap server).
     assert.deepEqual(st.cards.map((c) => c.face), memDeal(MEM, rng(seed)).cards.map((c) => c.face));
-    const r = run(g, { moves: taps }, ctx(seed));
+    const c = ctx(seed);
+    const r = run(g, { moves: taps }, { ...c, firstAt: c.issuedAt + 5000, lastAt: c.issuedAt + 47_900 });
     routeOk(g, r);
-    assert.deepEqual(r, { score: 1, best: st.moves, level: MEM.id }, "memory: best = langkah");
+    assert.deepEqual(r, { score: 1, best: 42, level: `${MEM.id}-waktu` }, "memory: best = detik ketukan pertama sampai terakhir");
     assert.ok(st.moves >= N / 2 && st.moves <= N * 1.25);
     assert.equal(step(g, seed, MEM.id, taps, 0), null, "memory: ketukan setelah menang");
     assert.equal(run(g, { moves: taps }, ctx(seed, taps.length * 250 - 1001)), null, "memory: terlalu cepat");

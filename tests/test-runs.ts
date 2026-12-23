@@ -61,7 +61,14 @@ async function testStore() {
   assert.equal(await recordRun({ ...add, name: "Cici", round: "b", nonce: "b", score: 1, best: 200 }), "ok");
   assert.equal(await recordRun({ ...add, name: "Cici", round: "c", nonce: "c", score: 0 }), "ok", "kalah: tercatat, tidak menambah");
   assert.equal(await recordRun({ ...add, name: "Cici", round: "b", nonce: "b", score: 1 }), "used");
-  assert.deepEqual(await top("sudoku"), [{ name: "Cici", score: 2, best: 200 }], "mode add menjumlahkan, best terkecil");
+  assert.deepEqual(await top("sudoku"), [{ name: "Cici", score: 2, best: null }], "Total game waktu: jumlah menang saja");
+  // Papan waktu: tercepat dulu walaupun menangnya lebih sedikit; tanpa waktu paling bawah.
+  const tm = { ...add, level: "mudah" };
+  await recordRun({ ...tm, name: "Tua", round: "t0", nonce: "t0", score: 5 });
+  await recordRun({ ...tm, name: "Rajin", round: "t1", nonce: "t1", score: 1, best: 300 });
+  await recordRun({ ...tm, name: "Rajin", round: "t2", nonce: "t2", score: 1, best: 200 });
+  await recordRun({ ...tm, name: "Kilat", round: "t3", nonce: "t3", score: 1, best: 90 });
+  assert.deepEqual((await top("sudoku", "mudah")).map((e) => [e.name, e.score, e.best]), [["Kilat", 1, 90], ["Rajin", 2, 200], ["Tua", 5, null]]);
 
   // Papan tingkat: skor masuk total DAN papan tingkatnya; ronde tetap sekali pakai.
   const lv = { game: "connectfour", mode: "add" as const, cap: 100, key: "k" };
@@ -69,9 +76,9 @@ async function testStore() {
   assert.equal(await recordRun({ ...lv, name: "Dodi", round: "s1", nonce: "s1", score: 1, level: "sulit" }), "ok");
   assert.equal(await recordRun({ ...lv, name: "Dodi", round: "s1", nonce: "s1", score: 1, level: "sulit" }), "used");
   assert.deepEqual(await top("connectfour"), [{ name: "Dodi", score: 2, best: null }]);
-  assert.deepEqual(await top(boardId("connectfour", "mudah")), [{ name: "Dodi", score: 1, best: null }]);
-  assert.deepEqual(await top(boardId("connectfour", "sulit")), [{ name: "Dodi", score: 1, best: null }]);
-  assert.deepEqual(await top(boardId("connectfour", "sedang")), []);
+  assert.deepEqual(await top("connectfour", "mudah"), [{ name: "Dodi", score: 1, best: null }]);
+  assert.deepEqual(await top("connectfour", "sulit"), [{ name: "Dodi", score: 1, best: null }]);
+  assert.deepEqual(await top("connectfour", "sedang"), []);
   // mode sum (Krillion): total bertambah tiap ronde, papan tingkat hanya berubah kalau rekornya pecah.
   const sum = { game: "krillion", mode: "sum" as const, cap: 100, key: "k", name: "Gita" };
   await recordRun({ ...sum, round: "g1", nonce: "g1", score: 200, level: "harian" });
@@ -79,15 +86,15 @@ async function testStore() {
   await recordRun({ ...sum, round: "g3", nonce: "g3", score: 90, level: "latihan" });
   assert.equal(await recordRun({ ...sum, round: "g3", nonce: "g3", score: 90, level: "latihan" }), "used");
   assert.deepEqual((await top("krillion")).map((e) => e.score), [440], "total = jumlah semua ronde");
-  assert.deepEqual((await top(boardId("krillion", "harian"))).map((e) => e.score), [200], "harian = terbaik");
-  assert.deepEqual((await top(boardId("krillion", "latihan"))).map((e) => e.score), [90]);
+  assert.deepEqual((await top("krillion", "harian")).map((e) => e.score), [200], "harian = terbaik");
+  assert.deepEqual((await top("krillion", "latihan")).map((e) => e.score), [90]);
   assert.equal(VERIFIERS.krillion!.mode, "sum");
-  // Memory: langkah tidak sebanding antar ukuran, jadi hanya ada di papan ukurannya, bukan di total.
+  // Memory: waktu tidak sebanding antar ukuran, jadi hanya ada di papan ukurannya, bukan di total.
   const mm = { game: "memory", mode: "add" as const, cap: 100, key: "k" };
-  await recordRun({ ...mm, name: "Eka", round: "e1", nonce: "e1", score: 1, best: 30, level: "6x4" });
-  await recordRun({ ...mm, name: "Feri", round: "f1", nonce: "f1", score: 1, best: 6, level: "4x3" });
+  await recordRun({ ...mm, name: "Eka", round: "e1", nonce: "e1", score: 1, best: 30, level: "6x4-waktu" });
+  await recordRun({ ...mm, name: "Feri", round: "f1", nonce: "f1", score: 1, best: 6, level: "4x3-waktu" });
   assert.deepEqual((await top("memory")).map((e) => [e.name, e.score, e.best]), [["Eka", 1, null], ["Feri", 1, null]], "seri total: yang duluan");
-  assert.deepEqual(await top(boardId("memory", "4x3")), [{ name: "Feri", score: 1, best: 6 }]);
+  assert.deepEqual(await top("memory", "4x3-waktu"), [{ name: "Feri", score: 1, best: 6 }]);
   assert.ok(isLevel("wordsearch", "normal") && !isLevel("wordsearch", "sedang") && !isLevel("snake", "mudah"));
   assert.ok(!isLevel("connectfour", "constructor"), "kunci prototipe bukan tingkat");
 }

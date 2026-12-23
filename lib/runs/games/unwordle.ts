@@ -6,7 +6,7 @@
 // [baris, "?", ketikan] dinilai lewat /api/run/step (SEALED di lib/unwordle.ts).
 // Skor 1 per menang (mode "add"). best = waktu HASIL HITUNGAN SERVER: detik sejak tiket dibuat + penalti
 // petunjuk. Jeda di klien tidak mengurangi waktu papan (jam klien tidak bisa dibuktikan).
-import { HINT_PENALTY, SEALED, replay } from "../../unwordle";
+import { HINT_PENALTY, SEALED, optLen, replay } from "../../unwordle";
 import { sealedData } from "../../wordrun";
 import type { Verifier } from "../types";
 
@@ -19,8 +19,8 @@ export const verifier: Verifier = {
   sealed: SEALED,
   verify(data, ctx) {
     const d = sealedData(data);
-    const st = d?.opt === "" ? replay(ctx.seed, d.moves) : null;
+    const st = d && replay(ctx.seed, d.opt, d.moves);
     if (!st?.done) return null;
-    return { score: 1, best: Math.min(MAX_SECONDS, Math.floor(ctx.ageMs / 1000) + st.hints * HINT_PENALTY) };
+    return { score: 1, best: Math.min(MAX_SECONDS, Math.floor(ctx.ageMs / 1000) + st.hints * HINT_PENALTY), level: String(optLen(d!.opt)) };
   },
 };

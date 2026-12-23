@@ -209,7 +209,7 @@ export default function Furdle() {
   return (
     // Lebar papan dan ukuran huruf (ikut jumlah kolom) diatur .furdle di
     // globals.css; --cols dipakai grid tiap baris.
-    <div className="furdle flex flex-col gap-3" style={{ "--cols": len } as React.CSSProperties}>
+    <div className="furdle flex flex-col gap-3" style={{ "--cols": len, "--fit": Math.max(6, len) } as React.CSSProperties}>
       <div className="flex items-center justify-between gap-2 text-left">
         <div>
           <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">Furdle</div>

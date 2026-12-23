@@ -3,20 +3,21 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { fire } from "@/lib/confetti";
 import { MARK_RANK, type Mark } from "@/lib/games";
-import { GIVE_UP, LEN, MODES, SEALED, isWord, type Feedback } from "@/lib/multidle";
+import { GIVE_UP, LENS, MODES, SEALED, isWord, optOf, type Feedback, type MultiLen } from "@/lib/multidle";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { store } from "@/lib/storage";
 import { playStep, stepError } from "@/lib/wordplay";
 
 // Dordle / Quordle / Octordle / Sedecordle: satu tebakan dinilai di banyak papan sekaligus (lib/multidle.ts).
 const MODE_KEY = "multidle-mode";
-const winKey = (b: number) => `multidle-wins-${b}`;
+const LEN_KEY = "multidle-len";
+const winKey = (b: number, len: MultiLen) => `multidle-wins-${b}${len === 5 ? "" : `-${len}`}`;
 
 /**
  * Ronde aktif. Jawaban TIDAK ada di klien: tiap tebakan dinilai server (ronde tersegel) atau, kalau offline,
  * oleh SEALED dengan seed lokal (lib/wordplay.ts). Jawaban baru diketahui saat ronde selesai.
  */
-type Round = { mode: number; ticket: RunTicket };
+type Round = { opt: string; ticket: RunTicket };
 
 const CLASS: Record<Mark, string> = {
   hit: "bg-[var(--accent)] text-[var(--bg)]",
@@ -42,6 +43,7 @@ const LAYOUT: Record<number, { width: string; cols: string; strip: string; slim:
 
 export default function Multidle() {
   const [mode, setMode] = useState(0);
+  const [len, setLen] = useState<MultiLen>(5);
   const [round, setRound] = useState<Round | null>(null);
   const [guesses, setGuesses] = useState<string[]>([]);
   /** Warna tiap tebakan di tiap papan: marks[tebakan][papan] (dari umpan balik). */
@@ -59,16 +61,20 @@ export default function Multidle() {
 
   const { boards, rows, name } = MODES[mode];
   const L = LAYOUT[boards];
+  // 16 papan x 7 huruf: di layar kecil 3 papan sebaris supaya hurufnya tetap terbaca.
+  const boardCols = boards === 16 && len === 7 ? "grid-cols-3 sm:grid-cols-4 lg:grid-cols-8" : L.cols;
+  const cells = { gridTemplateColumns: `repeat(${len}, minmax(0, 1fr))` };
   // Papan selesai di tebakan ke-berapa (-1 = belum): baris yang semuanya hijau.
   const solvedAt = Array.from({ length: boards }, (_, b) => marks.findIndex((g) => g[b]?.every((m) => m === "hit")));
   const allSolved = solvedAt.every((s) => s >= 0);
   const lost = !allSolved && (gaveUp || guesses.length >= rows);
   const done = allSolved || lost;
 
-  const start = useCallback((m: number) => {
+  const start = useCallback((m: number, n: MultiLen) => {
     const id = ++req.current;
     sending.current = false;
     setMode(m);
+    setLen(n);
     setRound(null);
     setGuesses([]);
     setMarks([]);
@@ -77,18 +83,21 @@ export default function Multidle() {
     setMsg("");
     setGaveUp(false);
     setBusy(false);
-    setWins(Number(store.get(winKey(MODES[m].boards))) || 0);
+    setWins(Number(store.get(winKey(MODES[m].boards, n))) || 0);
     store.set(MODE_KEY, String(m));
-    void getTicket("multidle", 4000, String(m)).then((ticket) => {
-      if (id === req.current) setRound({ mode: m, ticket });
+    store.set(LEN_KEY, String(n));
+    const opt = optOf(m, n);
+    void getTicket("multidle", 4000, opt).then((ticket) => {
+      if (id === req.current) setRound({ opt, ticket });
     });
   }, []);
 
   useEffect(() => {
     const m = Number(store.get(MODE_KEY));
+    const n = LENS.find((x) => String(x) === store.get(LEN_KEY)) ?? 5;
     // localStorage baru boleh dibaca setelah mount (hindari hydration mismatch).
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    start(Number.isInteger(m) && m >= 0 && m < MODES.length ? m : 0);
+    start(Number.isInteger(m) && m >= 0 && m < MODES.length ? m : 0, n);
   }, [start]);
 
   /** Kirim satu langkah; null = gagal (pesan sudah tampil, state ronde tidak berubah). */
@@ -98,7 +107,7 @@ export default function Multidle() {
     sending.current = true;
     setBusy(true);
     const moves: string[] = [...guesses];
-    const r = await playStep(round.ticket, SEALED, String(round.mode), moves, move);
+    const r = await playStep(round.ticket, SEALED, round.opt, moves, move);
     if (id !== req.current) return null;
     sending.current = false;
     setBusy(false);
@@ -114,8 +123,8 @@ export default function Multidle() {
   // Tanpa useCallback: React Compiler yang memoisasi.
   const submit = async () => {
     if (done || busy) return;
-    if (cur.length < LEN) return setMsg("Kurang huruf");
-    if (!isWord(cur)) return setMsg("Tidak ada di daftar kata");
+    if (cur.length < len) return setMsg("Kurang huruf");
+    if (!isWord(cur, len)) return setMsg("Tidak ada di daftar kata");
     if (guesses.includes(cur)) return setMsg("Sudah pernah ditebak");
     if (!round) return setMsg("Memuat soal…");
     const word = cur;
@@ -129,8 +138,8 @@ export default function Multidle() {
       void fire(false, () => {});
       // Papan peringkat: server menilai tiap tebakan; skor = menang, seri = tebakan ekstra.
       void submitRun(round.ticket, {});
-      const w = (Number(store.get(winKey(boards))) || 0) + 1;
-      store.set(winKey(boards), String(w));
+      const w = (Number(store.get(winKey(boards, len))) || 0) + 1;
+      store.set(winKey(boards, len), String(w));
       setWins(w);
     }
   };
@@ -145,7 +154,7 @@ export default function Multidle() {
   const type = (ch: string) => {
     if (done || busy) return;
     setMsg("");
-    setCur((c) => (c.length < LEN ? c + ch : c));
+    setCur((c) => (c.length < len ? c + ch : c));
   };
   const back = () => !busy && setCur((c) => c.slice(0, -1));
 
@@ -175,7 +184,7 @@ export default function Multidle() {
     for (let r = 0; r < upto; r++) {
       const g = guesses[r];
       const gm = marks[r][b];
-      for (let i = 0; i < LEN; i++) {
+      for (let i = 0; i < len; i++) {
         const p = km[g[i]];
         if (!p || MARK_RANK[gm[i]] > MARK_RANK[p]) km[g[i]] = gm[i];
       }
@@ -198,7 +207,7 @@ export default function Multidle() {
             <button
               key={m.name}
               type="button"
-              onClick={() => start(i)}
+              onClick={() => start(i, len)}
               aria-pressed={i === mode}
               title={m.name}
               className={
@@ -212,6 +221,19 @@ export default function Multidle() {
               {m.boards}
             </button>
           ))}
+          <span role="group" aria-label="Panjang kata" className="flex gap-1.5 border-l border-[var(--line)] pl-1.5">
+            {LENS.map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => start(mode, n)}
+                aria-pressed={n === len}
+                className={pill + " " + (n === len ? "bg-[var(--accent)] text-[var(--bg)]" : "bg-[var(--card)] text-[var(--dim)] hover:text-[var(--fg)]")}
+              >
+                {n} huruf
+              </button>
+            ))}
+          </span>
           <button
             type="button"
             onClick={() => void giveUp()}
@@ -238,7 +260,7 @@ export default function Multidle() {
               <rect x="11" y="6" width="3" height="8" rx="0.5" />
             </svg>
           </button>
-          <button type="button" aria-label="Main baru" onClick={() => start(mode)} className={iconBtn}>
+          <button type="button" aria-label="Main baru" onClick={() => start(mode, len)} className={iconBtn}>
             <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
               <path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5V5h-2.5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
@@ -263,7 +285,7 @@ export default function Multidle() {
             <div key={m.name}>
               <div className="text-[0.6rem] uppercase tracking-wider text-[var(--dim)]">{m.name}</div>
               <div className="font-display text-sm tabular-nums text-[var(--fg)]">
-                {m.boards === boards ? wins : Number(store.get(winKey(m.boards))) || 0}
+                {m.boards === boards ? wins : Number(store.get(winKey(m.boards, len))) || 0}
               </div>
             </div>
           ))}
@@ -272,14 +294,14 @@ export default function Multidle() {
       {panel === "info" && (
         <div className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-3 text-left text-xs leading-relaxed text-[var(--dim)]">
           <div className="mb-1 font-display text-sm uppercase tracking-wider text-[var(--fg)]">Cara main</div>
-          Tebak {boards} kata 5 huruf sekaligus dalam {rows} percobaan. Setiap tebakan dinilai di semua papan:{" "}
+          Tebak {boards} kata {len} huruf sekaligus dalam {rows} percobaan. Setiap tebakan dinilai di semua papan:{" "}
           <span className="font-semibold text-[var(--accent)]">hijau</span> = posisi benar,{" "}
           <span className="font-semibold text-amber-500">kuning</span> = ada di posisi lain, abu-abu = tidak ada. Tiap tombol
           keyboard terbagi per papan, jadi kamu bisa melihat status huruf itu di masing-masing papan.
         </div>
       )}
 
-      <div className={"grid gap-x-3 gap-y-4 sm:gap-x-5 " + L.cols}>
+      <div className={"grid gap-x-3 gap-y-4 sm:gap-x-5 " + boardCols}>
         {Array.from({ length: boards }, (_, b) => {
           const a = answers?.[b] ?? "";
           const end = solvedAt[b] >= 0 ? solvedAt[b] + 1 : guesses.length;
@@ -297,7 +319,7 @@ export default function Multidle() {
               {shown.map((g, r) => {
                 const gm = marks[r][b];
                 return (
-                  <div key={r} className="grid grid-cols-5 gap-[3px]">
+                  <div key={r} className="grid gap-[3px]" style={cells}>
                     {gm.map((m, i) => (
                       <span
                         key={i}
@@ -310,8 +332,8 @@ export default function Multidle() {
                 );
               })}
               {showInput && (
-                <div className="my-[2px] grid grid-cols-5 gap-[3px]">
-                  {Array.from({ length: LEN }, (_, i) => {
+                <div className="my-[2px] grid gap-[3px]" style={cells}>
+                  {Array.from({ length: len }, (_, i) => {
                     const reveal = lost;
                     const ch = reveal ? a[i] : cur[i];
                     return (
@@ -334,8 +356,8 @@ export default function Multidle() {
                 </div>
               )}
               {Array.from({ length: Math.max(0, remaining) }, (_, r) => (
-                <div key={`e${r}`} className={"grid grid-cols-5 gap-[3px] " + (solved ? "opacity-40" : "")}>
-                  {Array.from({ length: LEN }, (_, i) => (
+                <div key={`e${r}`} className={"grid gap-[3px] " + (solved ? "opacity-40" : "")} style={cells}>
+                  {Array.from({ length: len }, (_, i) => (
                     <span key={i} className={`rounded-[3px] border border-[var(--line)] bg-[var(--card)] ${L.slim}`} />
                   ))}
                 </div>
@@ -353,7 +375,7 @@ export default function Multidle() {
               : answers
                 ? `Jawaban: ${answers.filter((_, b) => solvedAt[b] < 0).join(", ").toUpperCase()}. `
                 : ""}
-            <button onClick={() => start(mode)} className="underline underline-offset-4 hover:text-[var(--fg)]">
+            <button onClick={() => start(mode, len)} className="underline underline-offset-4 hover:text-[var(--fg)]">
               Main lagi
             </button>
           </>

@@ -16,6 +16,7 @@ import {
 const LEVELS: Difficulty[] = ["mudah", "sedang", "sulit"];
 const LEVEL_KEY = "sudoku-level";
 const wonKey = (d: Difficulty) => `sudoku-won-${d}`;
+const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 export default function Sudoku() {
   const [level, setLevel] = useState<Difficulty>("mudah");
@@ -28,6 +29,7 @@ export default function Sudoku() {
   const [pencil, setPencil] = useState(false);
   const [wins, setWins] = useState(0);
   const [hints, setHints] = useState(0);
+  const [secs, setSecs] = useState(0);
   // Tiket ronde: soal dibuat dari seed-nya supaya server bisa membuat ulang soal yang sama.
   const ticket = useRef<RunTicket | null>(null);
   // Nomor ronde: tiket yang datang terlambat untuk ronde lama diabaikan.
@@ -41,6 +43,7 @@ export default function Sudoku() {
     setNotes(Array(81).fill(0));
     setSel(null);
     setHints(0);
+    setSecs(0);
     ticket.current = null;
     store.set(LEVEL_KEY, d);
     setWins(Number(store.get(wonKey(d))) || 0);
@@ -61,12 +64,20 @@ export default function Sudoku() {
   const bad = useMemo(() => conflicts(board), [board]);
   const won = !!game && isSolved(board);
 
+  // Jam berjalan sejak soal tampil; papan peringkat memakai jam server sejak tiket dibuat.
+  useEffect(() => {
+    if (!game || won) return;
+    const from = Date.now();
+    const id = setInterval(() => setSecs(Math.floor((Date.now() - from) / 1000)), 500);
+    return () => clearInterval(id);
+  }, [game, won]);
+
   useEffect(() => {
     if (!won) return;
     void fire(false, () => {});
     const w = (Number(store.get(wonKey(level))) || 0) + 1;
     store.set(wonKey(level), String(w));
-    // Server membuat ulang soal dari seed tiket dan mencocokkan papan akhir; waktu (tingkat sulit)
+    // Server membuat ulang soal dari seed tiket dan mencocokkan papan akhir; waktu
     // dihitung server sejak tiket dibuat.
     if (ticket.current) void submitRun(ticket.current, { level, board });
     ticket.current = null;
@@ -134,7 +145,10 @@ export default function Sudoku() {
           <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">Sudoku</div>
           <div className="text-xs text-[var(--dim)]">Isi angka 1–9 tanpa bentrok</div>
         </div>
-        <Stat label="Menang" value={wins} />
+        <div className="flex gap-2">
+          <Stat label="Waktu" value={fmt(secs)} />
+          <Stat label="Menang" value={wins} />
+        </div>
       </div>
 
       <div className="flex items-center justify-between gap-2">
@@ -246,7 +260,7 @@ export default function Sudoku() {
       <p className="min-h-5 text-center text-xs text-[var(--dim)]">
         {won ? (
           <>
-            Selesai!{" "}
+            Selesai dalam {fmt(secs)}!{" "}
             <button onClick={() => start(level)} className="underline underline-offset-4 hover:text-[var(--fg)]">
               Main lagi
             </button>
@@ -265,7 +279,7 @@ export default function Sudoku() {
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
+function Stat({ label, value }: { label: string; value: number | string }) {
   return (
     <div className="min-w-14 rounded-lg border border-[var(--line)] px-2 py-1 text-center">
       <div className="text-[0.6rem] uppercase tracking-wider text-[var(--dim)]">{label}</div>

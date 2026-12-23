@@ -28,6 +28,9 @@ export type RunCtx = {
   now: number;
   /** now - issuedAt: durasi nyata maksimum ronde ini. Pakai untuk batas "terlalu cepat" dan skor waktu. */
   ageMs: number;
+  /** Ronde tersegel: waktu server saat langkah pertama / terakhir diterima (ms epoch). */
+  firstAt?: number;
+  lastAt?: number;
 };
 
 export type RunMode = "max" | "add" | "sum";

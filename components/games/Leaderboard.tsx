@@ -117,7 +117,9 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
   // Panel baru dirender setelah tombolnya ditekan (tidak pernah saat SSR), jadi aman membaca skor terakhir di sini.
   const [level, setLevel] = useState<string | null>(() => {
     const last = getLastScore();
-    return last?.game === game ? (last.level ?? null) : null;
+    if (last?.game === game && last.level) return last.level;
+    // Game waktu: buka papan tercepat, bukan Total (jumlah menang).
+    return isGame(game) && GAMES[game].best?.timed ? Object.keys(GAMES[game].levels!)[0] : null;
   });
   const [state, setState] = useState<{ key: string; entries: Entry[] | "error" } | null>(null);
   const levels = isGame(game) ? GAMES[game].levels : undefined;
@@ -155,6 +157,7 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
   if (!isGame(game)) return null;
   const cur = state?.key === key ? state.entries : null;
   const spec = GAMES[game].best;
+  const timed = !!lv && !!spec?.timed;
   const tabs: [string | null, string][] = levels ? [[null, "Total"], ...Object.entries(levels)] : [];
 
   return (
@@ -198,10 +201,14 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
                 {i + 1}. {e.name}
               </span>
               <span className="text-right tabular-nums">
+                {timed && `${e.best != null ? clock(e.best) : "—"} `}
+                <span className={timed ? "ml-1 text-[var(--dim)]" : undefined}>
+                {timed && "· "}
                 {GAMES[game].unit === "rupiah" ? formatRupiah(e.score) : `${e.score} ${GAMES[game].unit}`}
-                {spec && e.best != null && (
+                </span>
+                {!timed && spec && e.best != null && (
                   <span className="ml-1.5 text-[var(--dim)]">
-                    · {spec.word} {spec.unit === "detik" ? clock(e.best) : `${e.best} ${spec.unit}`}
+                    · {spec.word} {e.best} {spec.unit}
                   </span>
                 )}
               </span>

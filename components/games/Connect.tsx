@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fire } from "@/lib/confetti";
-import { COLORS, HINT, MAX_MISTAKES, MAX_USED_CHARS, PRACTICE, allWords, connectStep, encodeUsed, shuffle, type Color, type ConnectFeedback, type Group } from "@/lib/connect";
+import { COLORS, HINT, HINT_PENALTY, MAX_MISTAKES, MAX_USED_CHARS, PRACTICE, allWords, connectStep, encodeUsed, shuffle, type Color, type ConnectFeedback, type Group } from "@/lib/connect";
 import { getTicket, stepRun, submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
 import { stepError } from "@/lib/stepError";
@@ -32,8 +32,11 @@ type Move = string[] | typeof HINT;
 type View = { no: number; total: number; words: string[] };
 type Hist = { m: Move; fb: ConnectFeedback }[];
 /** token null = offline: soal latihan dari seed lokal, dinilai di klien, tidak masuk papan. */
-type Saved = { token: string | null; seed: number; view: View; hist: Hist };
-type Run = { t: RunTicket; view: View; hist: Hist };
+type Saved = { token: string | null; seed: number; view: View; hist: Hist; at?: number };
+/** at = saat soal tampil (jam klien); papan peringkat memakai jam server sejak tiket dibuat. */
+type Run = { t: RunTicket; view: View; hist: Hist; at: number };
+
+const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 function readUsed(): number[] {
   try {
@@ -70,7 +73,7 @@ function loadRun(): Saved | null {
 }
 
 function saveRun(r: Run) {
-  const s: Saved = { token: r.t.token, seed: r.t.seed, view: r.view, hist: r.hist };
+  const s: Saved = { token: r.t.token, seed: r.t.seed, view: r.view, hist: r.hist, at: r.at };
   store.set(RUN_KEY, isDone(r.hist) ? "" : JSON.stringify(s));
 }
 
@@ -83,6 +86,8 @@ export default function Connect() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [wins, setWins] = useState(0);
+  /** Soal tampil pada `from`; `now` berdetak sampai ronde selesai. */
+  const [clock, setClock] = useState({ from: 0, now: 0 });
   const [panel, setPanel] = useState<"help" | "stats" | null>(null);
   // Ronde online TERSEGEL: soal dipilih & dinilai server (lib/runs/games/connect.ts). Klien hanya
   // punya 16 kata; grup baru terlihat dari umpan balik (benar / kalah).
@@ -97,6 +102,7 @@ export default function Connect() {
     setView(r.view);
     setLocal(!r.t.token);
     setHist(r.hist);
+    setClock({ from: r.at, now: Date.now() });
     setTiles(r.view.words);
     setSel([]);
     setMsg("");
@@ -110,7 +116,7 @@ export default function Connect() {
       const s = resume ? loadRun() : null;
       if (s) {
         const t: RunTicket = { game: "connect", token: s.token, seed: s.seed, ...(s.token ? { sealed: true, view: s.view } : {}) };
-        return begin({ t, view: s.view, hist: s.hist });
+        return begin({ t, view: s.view, hist: s.hist, at: s.at ?? Date.now() });
       }
       run.current = null;
       setView(null);
@@ -119,14 +125,14 @@ export default function Connect() {
       if (my !== gen.current) return;
       let r: Run;
       if (t.sealed && t.token && isView(t.view)) {
-        r = { t, view: t.view, hist: [] };
+        r = { t, view: t.view, hist: [], at: Date.now() };
         // Semua soal sudah keluar -> server memulai putaran baru; catat ulang dari soal ini.
         const i = t.view.no - 1;
         store.set(USED_KEY, JSON.stringify(used.length >= t.view.total ? [i] : [...new Set([...used, i])]));
       } else {
         // Offline / server menolak: soal latihan, tidak dikirim ke papan.
         t.token = null;
-        r = { t, view: practiceView(t.seed), hist: [] };
+        r = { t, view: practiceView(t.seed), hist: [], at: Date.now() };
       }
       saveRun(r);
       begin(r);
@@ -166,6 +172,13 @@ export default function Connect() {
   const won = st.solved.length === 4;
   const lost = !won && mistakes >= MAX_MISTAKES;
   const done = won || lost;
+  const secs = Math.max(0, Math.floor((clock.now - clock.from) / 1000)) + st.hints.length * HINT_PENALTY;
+
+  useEffect(() => {
+    if (!view || done) return;
+    const id = setInterval(() => setClock((c) => ({ ...c, now: Date.now() })), 500);
+    return () => clearInterval(id);
+  }, [view, done]);
 
   /** Kirim satu langkah: online ke server (/api/run/step), offline dinilai lokal. null = gagal/ditolak. */
   const play = async (move: Move): Promise<ConnectFeedback | null> => {
@@ -274,7 +287,8 @@ export default function Connect() {
         </div>
       </div>
 
-      <div className="text-sm text-[var(--dim)]">
+      <div className="flex justify-between gap-2 text-sm text-[var(--dim)]">
+        <span>
         {local ? (
           <>Latihan offline #{no} dari {view.total} · tidak masuk papan peringkat</>
         ) : (
@@ -282,6 +296,8 @@ export default function Connect() {
             Teka-teki #{no} dari {view.total} · Menang <span className="tabular-nums text-[var(--fg)]">{wins}</span>
           </>
         )}
+        </span>
+        <span className="font-display tabular-nums text-[var(--fg)]" aria-label="Waktu">{fmt(secs)}</span>
       </div>
 
       {panel === "help" && (
@@ -289,7 +305,8 @@ export default function Connect() {
           <div className="mb-1 font-display text-sm uppercase tracking-wider text-[var(--fg)]">Cara main</div>
           Pilih 4 kata yang punya kesamaan lalu tekan <b className="text-[var(--fg)]">Kirim</b>. Ada 4 kategori, dari{" "}
           <b className="text-amber-500">kuning</b> (termudah) sampai <b className="text-violet-500">ungu</b> (tersulit). Salah{" "}
-          {MAX_MISTAKES} kali dan permainan berakhir. <b className="text-[var(--fg)]">Petunjuk</b> membuka nama satu kategori.
+          {MAX_MISTAKES} kali dan permainan berakhir. <b className="text-[var(--fg)]">Petunjuk</b> membuka nama satu kategori (+{HINT_PENALTY} detik).
+          Papan peringkat diurutkan dari waktu tercepat.
         </div>
       )}
       {panel === "stats" && (
@@ -368,7 +385,7 @@ export default function Connect() {
         )}
         <span className="text-xs font-semibold text-[var(--accent)]" aria-live="polite">
           {busy ? "Menilai…" : msg}
-          {won && "Hebat, semua grup ketemu!"}
+          {won && `Hebat, semua grup ketemu dalam ${fmt(secs)}!`}
           {lost && "Kesempatan habis. Ini jawabannya."}
         </span>
       </div>

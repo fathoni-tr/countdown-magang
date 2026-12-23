@@ -67,7 +67,7 @@ async function play(game: string, seed: number, opt: string, moves: unknown[]) {
 
 /* ---------------------------------------------------------------- Furdle */
 async function testFurdle() {
-  for (const len of [4, 5, 6] as Len[])
+  for (const len of [4, 5, 6, 7] as Len[])
     for (const seed of SEEDS) {
       const opt = String(len);
       const answer = furdle.pickAnswer(len, rng(seed));
@@ -103,19 +103,20 @@ async function testFurdle() {
   assert.equal(await spec("furdle").step(seed, "5", [], "!"), null, "langkah asing");
   assert.equal(furdle.lenOpt("5"), "5");
   assert.equal(furdle.lenOpt(""), null);
-  assert.equal(furdle.lenOpt("7"), null);
+  assert.equal(furdle.lenOpt("8"), null);
 }
 
 /* ---------------------------------------------------------------- Multidle */
 async function testMultidle() {
   for (let mode = 0; mode < multidle.MODES.length; mode++)
-    for (const seed of SEEDS) {
+    for (const len of multidle.LENS) for (const seed of SEEDS) {
       const m = multidle.MODES[mode];
-      const opt = String(mode);
-      const answers = multidle.pickAnswers(m.boards, rng(seed));
-      const filler = ANSWERS[5].filter((w) => !answers.includes(w)).slice(0, 2);
+      const opt = multidle.optOf(mode, len);
+      const answers = multidle.pickAnswers(m.boards, rng(seed), len);
+      assert.ok(answers.every((a) => a.length === len));
+      const filler = ANSWERS[len].filter((w) => !answers.includes(w)).slice(0, 2);
       const moves = [...filler, ...answers];
-      assert.deepEqual(await check("multidle", opt, moves, ctx(seed)), { score: 1, best: 2, level: m.name.toLowerCase() }, `multidle ${mode} ${seed}`);
+      assert.deepEqual(await check("multidle", opt, moves, ctx(seed)), { score: 1, best: 2, level: m.name.toLowerCase() + (len === 7 ? "-7" : "") }, `multidle ${opt} ${seed}`);
       await rejects("multidle", opt, moves, ctx(other(seed, () => false)), "seed lain");
       const fb = (await play("multidle", seed, opt, [filler[0]])).feedback as multidle.Feedback;
       assert.equal(fb.f!.length, m.boards, "warna per papan");
@@ -243,28 +244,31 @@ async function testCrosswordle() {
 
 /* ---------------------------------------------------------------- Unwordle */
 async function testUnwordle() {
-  for (const seed of SEEDS) {
-    const pz = unwordle.makePuzzle(rng(seed));
-    const view = (await spec("unwordle").view!(seed, "")) as unwordle.View;
+  // "" = tiket lama (5 huruf).
+  for (const [opt, len] of [["", 5], ["5", 5], ["7", 7]] as const) for (const seed of SEEDS) {
+    const level = String(len);
+    const pz = unwordle.makePuzzle(rng(seed), len);
+    assert.equal(pz.answer.length, len);
+    const view = (await spec("unwordle").view!(seed, opt)) as unwordle.View;
     assert.deepEqual(view, { answer: pz.answer, patterns: pz.patterns }, "view = jawaban + pola, tanpa kata contoh");
     const fills = pz.hidden.map((w, r) => [r, w]);
-    assert.deepEqual(await check("unwordle", "", fills, ctx(seed, 42_500)), { score: 1, best: 42 }, `unwordle ${seed}`);
+    assert.deepEqual(await check("unwordle", opt, fills, ctx(seed, 42_500)), { score: 1, best: 42, level }, `unwordle ${opt} ${seed}`);
     const withHints = [[0, unwordle.HINT, ""], [1, unwordle.HINT, "ab"], ...fills];
-    assert.deepEqual(await check("unwordle", "", withHints, ctx(seed, 42_500)), { score: 1, best: 42 + 2 * unwordle.HINT_PENALTY });
-    const s2 = other(seed, (s) => unwordle.makePuzzle(rng(s)).answer === pz.answer);
-    await rejects("unwordle", "", fills, ctx(s2), "seed lain");
-    const h = (await play("unwordle", seed, "", [[2, unwordle.HINT, ""]])).feedback as unwordle.Feedback;
+    assert.deepEqual(await check("unwordle", opt, withHints, ctx(seed, 42_500)), { score: 1, best: 42 + 2 * unwordle.HINT_PENALTY, level });
+    const s2 = other(seed, (s) => unwordle.makePuzzle(rng(s), len).answer === pz.answer);
+    await rejects("unwordle", opt, fills, ctx(s2), "seed lain");
+    const h = (await play("unwordle", seed, opt, [[2, unwordle.HINT, ""]])).feedback as unwordle.Feedback;
     assert.ok(h.hint && pz.hidden[2][h.hint[0]] === h.hint[1], "petunjuk = huruf kata contoh");
     // Posisi yang sudah benar di ketikan dilewati.
-    const typed = pz.hidden[0].slice(0, 4);
-    const h2 = (await play("unwordle", seed, "", [[0, unwordle.HINT, typed]])).feedback as unwordle.Feedback;
-    assert.equal(h2.hint![0], 4);
-    await rejects("unwordle", "", [fills[1], fills[0]], ctx(seed), "belum semua baris");
-    await rejects("unwordle", "", [[0, pz.hidden[1]], fills[1], fills[2]], ctx(seed), "pola salah / kata dipakai dua kali");
-    await rejects("unwordle", "", [fills[0], fills[0], fills[1], fills[2]], ctx(seed), "baris diisi dua kali");
-    await rejects("unwordle", "", [[0, pz.answer], fills[1], fills[2]], ctx(seed), "jawaban sebagai isian");
-    await rejects("unwordle", "", [...Array(4).fill([0, unwordle.HINT, ""]), ...fills], ctx(seed), "petunjuk kebanyakan");
-    await rejects("unwordle", "", [...fills, [0, unwordle.HINT, ""]], ctx(seed), "langkah setelah selesai");
+    const typed = pz.hidden[0].slice(0, len - 1);
+    const h2 = (await play("unwordle", seed, opt, [[0, unwordle.HINT, typed]])).feedback as unwordle.Feedback;
+    assert.equal(h2.hint![0], len - 1);
+    await rejects("unwordle", opt, [fills[1], fills[0]], ctx(seed), "belum semua baris");
+    await rejects("unwordle", opt, [[0, pz.hidden[1]], fills[1], fills[2]], ctx(seed), "pola salah / kata dipakai dua kali");
+    await rejects("unwordle", opt, [fills[0], fills[0], fills[1], fills[2]], ctx(seed), "baris diisi dua kali");
+    await rejects("unwordle", opt, [[0, pz.answer], fills[1], fills[2]], ctx(seed), "jawaban sebagai isian");
+    await rejects("unwordle", opt, [...Array(4).fill([0, unwordle.HINT, ""]), ...fills], ctx(seed), "petunjuk kebanyakan");
+    await rejects("unwordle", opt, [...fills, [0, unwordle.HINT, ""]], ctx(seed), "langkah setelah selesai");
     await rejects("unwordle", "x", fills, ctx(seed), "opt harus kosong");
   }
 }
@@ -343,7 +347,7 @@ async function testRoute() {
   for (const g of G2) spec(g).minStepMs = 0;
   try {
     // Opsi ronde divalidasi.
-    for (const [g, o] of [["furdle", "7"], ["furdle", ""], ["multidle", "9"], ["multidle", ""], ["numberle", "1"], ["closeword", "x"]] as const) {
+    for (const [g, o] of [["furdle", "8"], ["furdle", ""], ["multidle", "9"], ["multidle", "0-5"], ["multidle", "0-6"], ["unwordle", "6"], ["multidle", ""], ["numberle", "1"], ["closeword", "x"]] as const) {
       const r = await runGET(new Request(`http://countdown.test/api/run?game=${g}${o ? `&o=${o}` : ""}`, { headers: H() }));
       assert.equal(r.status, 400, `${g}: opsi "${o}" ditolak`);
     }
