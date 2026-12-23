@@ -34,6 +34,18 @@ export function kmLabel(km: number, hit: boolean): string {
   return `${Math.round(km).toLocaleString("id-ID")} km`;
 }
 
+/** Tambah langkah GIVE_UP: membuka jawaban; judgeSealed menolaknya, jadi ronde menyerah tidak bisa dikirim. */
+export const withGiveUp = (base: Verifier, answer: (seed: Seed) => string): Verifier => ({
+  ...base,
+  sealed: {
+    ...base.sealed!,
+    step: (seed, opt, moves, move) =>
+      move === GIVE_UP
+        ? { feedback: { f: null, won: false, done: true, answer: answer(seed) }, done: true }
+        : base.sealed!.step(seed, opt, moves, move),
+  },
+});
+
 const base = sealedGuessVerifier<string, string, number>({
   answer: globleAnswer,
   valid: (m, _o, prev): m is string => freshCode(m, prev),
@@ -47,17 +59,7 @@ const base = sealedGuessVerifier<string, string, number>({
   dailyCap: 60,
 });
 
-/** Ronde Globle. GIVE_UP membuka jawaban; judgeSealed menolaknya, jadi ronde menyerah tidak bisa dikirim. */
-export const GLOBLE: Verifier = {
-  ...base,
-  sealed: {
-    ...base.sealed!,
-    step: (seed, opt, moves, move) =>
-      move === GIVE_UP
-        ? { feedback: { f: null, won: false, done: true, answer: globleAnswer(seed) }, done: true }
-        : base.sealed!.step(seed, opt, moves, move),
-  },
-};
+export const GLOBLE: Verifier = withGiveUp(base, globleAnswer);
 
 /** Umpan balik Globle yang sah: km, atau null untuk langkah menyerah. */
 export const isGlobleF = (f: unknown): f is number | null => f === null || (typeof f === "number" && Number.isFinite(f) && f >= 0);

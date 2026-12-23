@@ -100,7 +100,7 @@ export const proximity = (km: number) => Math.round(Math.max(0, 1 - km / MAX_KM)
 
 // ---------- jarak batas-ke-batas (Globle) ----------
 
-const ringsOf = (s: Shape): Position[][] => (s.geometry.type === "Polygon" ? s.geometry.coordinates : s.geometry.coordinates.flat());
+export const ringsOf = (s: Shape): Position[][] => (s.geometry.type === "Polygon" ? s.geometry.coordinates : s.geometry.coordinates.flat());
 
 /** Titik batas sebagai vektor satuan [x,y,z,...]; dijarangkan sampai ±max titik, tiap ring minimal satu titik. */
 export function sampleShape(s: Shape, max = 1500): Float64Array {
@@ -147,9 +147,9 @@ export function borderDistanceKm(w: World, a: string, b: string): number {
   return minPointsKm(sa, sb);
 }
 
-/** Warna dingin (jauh, kuning pucat) -> panas (dekat, merah tua). */
-export function heatColor(km: number): string {
-  const t = 1 - Math.sqrt(Math.min(Math.max(km, 0), 12000) / 12000);
+/** Warna dingin (`max` km ke atas, kuning pucat) -> panas (dekat, merah tua). */
+export function heatColor(km: number, max = 12000): string {
+  const t = 1 - Math.sqrt(Math.min(Math.max(km, 0), max) / max);
   const h = Math.round(55 * (1 - t));
   const l = Math.round(88 - 58 * t);
   return `hsl(${h} 90% ${l}%)`;
@@ -210,25 +210,29 @@ const ALIASES: Record<string, string[]> = {
   PG: ["Papua New Guinea", "PNG"],
 };
 
-type Entry = { c: Country; keys: string[] };
-const INDEX: Entry[] = COUNTRIES.map((c) => ({
+/** Tempat + semua namanya (sudah dinormalkan; yang pertama = nama utama). */
+export type NameEntry<T> = { c: T; keys: string[] };
+const INDEX: NameEntry<Country>[] = COUNTRIES.map((c) => ({
   c,
   keys: [c.name, c.en, ...(ALIASES[c.code] ?? [])].map(normalizeName),
 }));
 
-/** Negara yang namanya (Indonesia, Inggris, atau alias) persis sama dengan q. */
-export function findCountry(q: string): Country | null {
+/** Tempat yang salah satu namanya persis sama dengan q. */
+export function findIn<T>(index: readonly NameEntry<T>[], q: string): T | null {
   const n = normalizeName(q);
   if (!n) return null;
-  return INDEX.find((e) => e.keys.includes(n))?.c ?? null;
+  return index.find((e) => e.keys.includes(n))?.c ?? null;
 }
 
+/** Negara menurut nama Indonesia, Inggris, atau alias. */
+export const findCountry = (q: string) => findIn(INDEX, q);
+
 /** Saran autocomplete: awalan nama dulu, lalu awalan kata, lalu mengandung. */
-export function searchCountries(q: string, limit = 6, exclude?: Set<string>): Country[] {
+export function searchIn<T extends { code: string; name: string }>(index: readonly NameEntry<T>[], q: string, limit = 6, exclude?: Set<string>): T[] {
   const n = normalizeName(q);
   if (!n) return [];
-  const scored: { c: Country; s: number }[] = [];
-  for (const e of INDEX) {
+  const scored: { c: T; s: number }[] = [];
+  for (const e of index) {
     if (exclude?.has(e.c.code)) continue;
     let s = 9;
     e.keys.forEach((k, i) => {
@@ -243,6 +247,8 @@ export function searchCountries(q: string, limit = 6, exclude?: Set<string>): Co
   scored.sort((a, b) => a.s - b.s || a.c.name.localeCompare(b.c.name, "id"));
   return scored.slice(0, limit).map((x) => x.c);
 }
+
+export const searchCountries = (q: string, limit?: number, exclude?: Set<string>) => searchIn(INDEX, q, limit, exclude);
 
 // ---------- pemilihan soal ----------
 

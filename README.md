@@ -326,7 +326,7 @@ This is a non-commercial fan project. It is not affiliated with or endorsed by W
 
 - Indonesian word lists: [geovedi/indonesian-wordlist](https://github.com/geovedi/indonesian-wordlist) (public domain). The answer list is narrowed down using word frequencies from [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (content licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)).
 - CloseWord data: [fastText](https://fasttext.cc) Common Crawl Indonesian vectors (CC BY-SA 3.0) and the same Indonesian word lists above.
-- Geography data: [world-countries](https://www.npmjs.com/package/world-countries) (ODbL) and [world-atlas](https://www.npmjs.com/package/world-atlas) / Natural Earth (public domain).
+- Geography data: [world-countries](https://www.npmjs.com/package/world-countries) (ODbL) and [world-atlas](https://www.npmjs.com/package/world-atlas) / Natural Earth (public domain). Indonesian provinces: [Indonesia GeoJSON & TopoJSON Maps (38 Provinces)](https://github.com/denyherianto/indonesia-geojson-topojson-maps-with-38-provinces) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); properties removed, province codes corrected).
 - GeoGuesser and GeoGuesser Timeline photos: [Wikimedia Commons](https://commons.wikimedia.org/). Each photo keeps its own author and license, shown on its Commons page.
 - Flag images: [Flagcdn](https://flagcdn.com/) by Flagpedia.
 

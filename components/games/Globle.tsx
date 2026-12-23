@@ -1,15 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { geoDistance, geoOrthographic, geoPath } from "d3-geo";
 import CountryInput from "./CountryInput";
+import GlobleIndo from "./GlobleIndo";
+import { GREEN, GlobleHeader, GloblePanel, MapButtons, useGloble } from "./globle-shared";
 import { byCode, type Country } from "@/lib/geo/countries";
 import { heatColor, loadWorld, loadWorldLite, type World } from "@/lib/geo/map";
-import { useGuessRun } from "@/lib/geo/useGuessRun";
-import { GIVE_UP, GLOBLE, addGuess, isGlobleF, kmLabel, type Guess } from "@/lib/globle";
+import { GLOBLE, type Guess } from "@/lib/globle";
+import { store } from "@/lib/storage";
 
-const GREEN = "#22a55a";
-const GAME = "globle";
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 10;
 /** Negara sekecil ini (km²) juga diberi titik supaya tetap terlihat di globe. */
@@ -18,15 +18,50 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 
 type Data = { world: World | null; lite: World | null; guesses: Guess[]; code: string | null; reveal: boolean };
 
-export default function Globle() {
+const MODES = [
+  { id: "globle", label: "Dunia" },
+  { id: "globleindo", label: "Indonesia" },
+] as const;
+const MODE_KEY = "globle-mode";
+
+/** Globle: negara di globe, atau provinsi di peta Indonesia. Tiap mode punya ronde dan papan sendiri. */
+export default function Globle({ onBoard }: { onBoard?: (game: string | null) => void }) {
+  const [mode, setMode] = useState<string>(() => (store.get(MODE_KEY) === "globleindo" ? "globleindo" : "globle"));
+  useEffect(() => {
+    onBoard?.(mode);
+    return () => onBoard?.(null);
+  }, [mode, onBoard]);
+
+  return (
+    <div className="flex flex-col items-center gap-4">
+      <div role="radiogroup" aria-label="Mode Globle" className="flex rounded-full border border-[var(--line)] bg-[var(--card)] p-1 text-sm">
+        {MODES.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            role="radio"
+            aria-checked={mode === m.id}
+            onClick={() => {
+              setMode(m.id);
+              store.set(MODE_KEY, m.id);
+            }}
+            className={`rounded-full px-5 py-1.5 font-semibold outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              mode === m.id ? "bg-[var(--fg)] text-[var(--bg)]" : "text-[var(--dim)] hover:text-[var(--fg)]"
+            }`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+      {mode === "globleindo" ? <GlobleIndo /> : <GlobleWorld />}
+    </div>
+  );
+}
+
+function GlobleWorld() {
   const [world, setWorld] = useState<World | null>(null);
   const [lite, setLite] = useState<World | null>(null);
   const [failed, setFailed] = useState(false);
-  // Ronde tersegel: jarak batas dihitung server; jawaban hanya dari umpan balik terakhir (menang/menyerah).
-  const run = useGuessRun(GAME, GLOBLE, isGlobleF);
-  const { ready, turns, over, won, wins, best, msg, setMsg, busy, dead } = run;
-  const code = run.answer;
-
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const data = useRef<Data>({ world: null, lite: null, guesses: [], code: null, reveal: false });
   const view = useRef({ rot: [-118, 0] as [number, number], zoom: 1 });
@@ -34,15 +69,6 @@ export default function Globle() {
   const anim = useRef(0);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{ x: number; y: number; rot: [number, number]; dist: number; zoom: number } | null>(null);
-
-  const target = code ? byCode.get(code) ?? null : null;
-  const order = useMemo(() => turns.map((t) => t.g).filter((g) => g !== GIVE_UP), [turns]); // urutan kronologis
-  // Terurut terdekat.
-  const guesses = useMemo(
-    () => turns.reduce<Guess[]>((l, t) => (t.g === GIVE_UP || t.fb.f === null ? l : addGuess(l, t.g, t.fb.f)), []),
-    [turns],
-  );
-  const exclude = useMemo(() => new Set(order), [order]);
 
   // ---------- gambar globe (canvas, dibaca dari ref supaya drag tidak memicu render React) ----------
   const draw = useCallback(() => {
@@ -160,6 +186,10 @@ export default function Globle() {
     [draw],
   );
 
+  const game = useGloble("globle", GLOBLE, byCode, "negara", flyTo);
+  const { run, guesses } = game;
+  const { over, answer: code } = run;
+
   useEffect(() => {
     data.current = { world, lite, guesses, code, reveal: over };
     requestDraw();
@@ -204,28 +234,6 @@ export default function Globle() {
       alive = false;
     };
   }, []);
-
-  const guess = (c: Country) => {
-    if (!ready || over || busy) return;
-    if (exclude.has(c.code)) return setMsg(`${c.name} sudah ditebak`);
-    void run.guess(c.code).then((fb) => {
-      if (!fb) return;
-      flyTo(c);
-      if (fb.won) return setMsg(`Benar! ${c.name} ketemu dalam ${order.length + 1} tebakan.`);
-      const km = fb.f ?? 0;
-      setMsg(km < 1 ? `${c.name} berbatasan dengan negara misteri!` : `${c.name}: ${kmLabel(km, false)} dari negara misteri`);
-    });
-  };
-
-  const giveUp = () => {
-    if (!ready || over || busy) return;
-    void run.guess(GIVE_UP).then((fb) => {
-      const t = typeof fb?.answer === "string" ? byCode.get(fb.answer) : undefined;
-      if (!t) return;
-      setMsg(`Jawabannya: ${t.name}`);
-      flyTo(t);
-    });
-  };
 
   // ---------- interaksi globe ----------
   const startGesture = () => {
@@ -299,25 +307,9 @@ export default function Globle() {
     }
   };
 
-  const latest = order[order.length - 1];
-  const btn = "rounded-lg border border-[var(--line)] bg-[var(--card)] text-[var(--fg)] hover:border-[var(--accent)]";
-
   return (
     <div className="flex w-[min(94vw,480px)] flex-col items-center gap-3 md:w-[min(96vw,860px)]">
-      <div className="flex w-full items-center justify-between gap-2 text-left">
-        <div>
-          <div className="font-display text-lg uppercase tracking-[0.18em] text-[var(--fg)]">Globle</div>
-          <div className="text-xs text-[var(--dim)]">Makin merah, makin dekat ke negara misteri</div>
-        </div>
-        <div className="text-right text-xs text-[var(--dim)]">
-          Menang <b className="font-display text-sm text-[var(--fg)]">{wins}</b>
-          {best > 0 && (
-            <>
-              {" · "}Terbaik <b className="font-display text-sm text-[var(--fg)]">{best}</b>
-            </>
-          )}
-        </div>
-      </div>
+      <GlobleHeader sub="Makin merah, makin dekat ke negara misteri" run={run} />
 
       <div className="flex w-full flex-col gap-3 md:flex-row md:items-start">
         <div className="relative w-full rounded-2xl border border-[var(--line)] bg-[var(--card)] p-2 shadow-sm md:flex-1">
@@ -338,74 +330,12 @@ export default function Globle() {
               {failed ? "Gagal memuat peta. Coba muat ulang." : "Memuat peta…"}
             </div>
           )}
-          <div className="absolute bottom-3 right-3 flex flex-col gap-1">
-            <button type="button" onClick={() => zoomBy(1.4)} aria-label="Perbesar" className={`${btn} h-8 w-8 text-lg leading-none`}>
-              +
-            </button>
-            <button type="button" onClick={() => zoomBy(1 / 1.4)} aria-label="Perkecil" className={`${btn} h-8 w-8 text-lg leading-none`}>
-              −
-            </button>
-          </div>
+          <MapButtons zoomBy={zoomBy} />
         </div>
 
-        <div className="flex w-full flex-col gap-2 md:w-72">
-          {over && target ? (
-            <div className="flex flex-col items-center gap-1 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-3 text-center">
-              <div className="text-sm text-[var(--dim)]">{won ? `Ketemu dalam ${order.length} tebakan!` : "Jawabannya:"}</div>
-              <div className="font-display text-xl text-[var(--fg)]">{target.name}</div>
-              <button
-                type="button"
-                onClick={() => void run.newGame()}
-                className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
-              >
-                Main lagi
-              </button>
-            </div>
-          ) : (
-            <CountryInput onPick={guess} exclude={exclude} disabled={!ready || busy || dead} onError={setMsg} />
-          )}
-
-          <p className="min-h-5 text-sm text-[var(--dim)]" aria-live="polite">
-            {msg ||
-              (busy ? "Menilai tebakan…" : ready && !over ? (order.length ? `${order.length} tebakan` : "Tebak negara mana saja untuk mulai") : !ready ? "Menyiapkan soal…" : "")}
-          </p>
-          {(dead || run.failed) && (
-            <button type="button" onClick={() => void run.newGame()} className="self-start text-sm text-[var(--accent)] underline underline-offset-4">
-              Mulai ronde baru
-            </button>
-          )}
-
-          {guesses.length > 0 && (
-            <ol className="flex max-h-72 flex-col gap-1 overflow-auto pr-1 text-left" aria-label="Tebakan, terdekat di atas">
-              {guesses.map((g) => {
-                const c = byCode.get(g.code)!;
-                const hit = g.code === code;
-                return (
-                  <li key={g.code}>
-                    <button
-                      type="button"
-                      onClick={() => flyTo(c)}
-                      title="Putar globe ke negara ini"
-                      className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm ${
-                        g.code === latest ? "border-[var(--accent)]" : "border-[var(--line)]"
-                      } bg-[var(--card)] text-[var(--fg)]`}
-                    >
-                      <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-[var(--line)]" style={{ background: hit ? GREEN : heatColor(g.km) }} />
-                      <span className="min-w-0 flex-1 truncate text-left">{c.name}</span>
-                      <span className="shrink-0 tabular-nums text-[var(--dim)]">{kmLabel(g.km, hit)}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-
-          {!over && ready && (
-            <button type="button" onClick={giveUp} disabled={busy || dead} className={`${btn} self-start px-3 py-1.5 text-xs text-[var(--dim)]`}>
-              Menyerah
-            </button>
-          )}
-        </div>
+        <GloblePanel game={game} places={byCode} noun="negara" color={heatColor} onFocus={flyTo} className="md:w-72">
+          <CountryInput onPick={game.guess} exclude={game.exclude} disabled={game.locked} onError={run.setMsg} />
+        </GloblePanel>
       </div>
     </div>
   );
