@@ -22,6 +22,7 @@ import {
   tierOf,
   validKey,
 } from "../lib/krillion";
+import { loadDaily, saveDaily } from "../lib/krillion-daily";
 import { QUESTIONS } from "../lib/krillion-round";
 import { _resetMemory, known, standing, submit, top } from "../lib/krillion-store";
 import { POST } from "../app/api/krillion/route";
@@ -115,6 +116,30 @@ assert.equal(dayIndex(Date.UTC(2025, 0, 1, 17, 0)), 1); // 00:00 WIB
 
 // daftar soal untuk klien = daftar lengkap di server, urutan sama (soal harian bergantung padanya)
 assert.deepEqual(QUESTIONS, PROMPTS.map(({ id, text }) => ({ id, text })));
+
+// soal harian sekali sehari: kemajuan tersimpan per hari dan hanya diterima kalau cocok dengan soal hari itu
+{
+  const mem = new Map<string, string>();
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
+  const day = 700;
+  const answers = dailyRound(day).map((p) => ({ id: p.id, key: "x", points: 50, skipped: false }));
+  const s = { day, ticket: null, answers: answers.slice(0, 3) };
+  assert.equal(loadDaily(day), null, "belum main");
+  saveDaily(s);
+  assert.deepEqual(loadDaily(day), s, "refresh melanjutkan");
+  assert.equal(loadDaily(day + 1), null, "besok soal baru");
+  saveDaily({ ...s, answers });
+  assert.equal(loadDaily(day)!.answers.length, ROUND_PROMPTS, "selesai tetap selesai");
+  for (const bad of [[...answers].reverse(), [...answers, answers[0]], [{ ...answers[0], points: 999 }], [null]]) {
+    saveDaily({ ...s, answers: bad as typeof answers });
+    assert.equal(loadDaily(day), null, "isi tidak cocok");
+  }
+  for (const raw of ["{", "null", "5"]) {
+    mem.set("krillion-daily", raw);
+    assert.equal(loadDaily(day), null);
+  }
+  delete (globalThis as { localStorage?: unknown }).localStorage;
+}
 
 // integritas seed
 assert.deepEqual(SEED_DUPES, []);

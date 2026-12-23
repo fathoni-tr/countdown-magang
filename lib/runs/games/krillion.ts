@@ -19,6 +19,8 @@ export const verifier: Verifier | null = {
   mode: "sum",
   dailyCap: 50,
   maxBytes: 4096,
+  // Ronde harian boleh dilanjutkan setelah browser ditutup (lib/krillion-daily.ts), jadi tiketnya berlaku sehari.
+  ttlMs: 24 * 60 * 60 * 1000,
   async verify(data, ctx) {
     if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
     const d = data as { daily?: unknown; day?: unknown; answers?: unknown };

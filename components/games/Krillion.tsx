@@ -18,6 +18,7 @@ import {
   ZONES,
   type Question,
 } from "@/lib/krillion-round";
+import { loadDaily, saveDaily, type DailyState } from "@/lib/krillion-daily";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
@@ -64,6 +65,17 @@ const ERR: Record<string, string> = {
 function clearAll(ids: Set<number>) {
   ids.forEach((id) => clearTimeout(id));
   ids.clear();
+}
+
+/** Susun lagi hasil ronde harian yang tersimpan (kedalaman dihitung ulang dari poin). */
+function restore(s: DailyState, round: Question[]): Result[] {
+  let from = 0;
+  return s.answers.map((a, i) => {
+    const depth = a.skipped ? 0 : depthOf(a.points);
+    const r = { prompt: round[i], key: a.key, points: a.points, skipped: a.skipped, depth, from, to: from + depth };
+    from = r.to;
+    return r;
+  });
 }
 
 const colorOf = (r: Result) => (r.skipped ? GREY : tierOf(r.depth).color);
@@ -160,7 +172,7 @@ function Panel({ label, children, className = "" }: { label: string; children: R
 export default function Krillion() {
   // null sampai efek pertama jalan: pilihan acak tidak boleh terjadi saat render (hidrasi).
   const [round, setRound] = useState<Question[] | null>(null);
-  /** true = soal harian (sama untuk semua pemain, ganti tiap tengah malam WIB); false = ronde latihan acak. */
+  /** true = soal harian (sekali sehari, ganti tiap tengah malam WIB; lib/krillion-daily.ts); false = ronde latihan acak. */
   const [daily, setDaily] = useState(true);
   const [idx, setIdx] = useState(0);
   const [results, setResults] = useState<Result[]>([]);
@@ -201,24 +213,66 @@ export default function Krillion() {
     timers.current.add(id);
   };
 
+  const finish = useCallback((list: Result[], isDaily: boolean) => {
+    setPhase("done");
+    const sum = list.reduce((s, r) => s + r.points, 0);
+    const prev = Number(store.get(BEST_KEY)) || 0;
+    if (sum > prev) {
+      store.set(BEST_KEY, String(sum));
+      setBest(sum);
+      setNewBest(true);
+    }
+    // Kirim jawaban (bukan poin): server menilai ulang tiap jawaban dari hitungan di store.
+    const answers = list.map((r) => (r.skipped ? "" : r.key));
+    const t = ticket.current;
+    ticket.current = null;
+    if (t && !isDaily) void submitRun(t, { daily: false, answers });
+    const saved = isDaily ? loadDaily(day.current) : null;
+    if (t && isDaily && !saved?.sent) {
+      const d = day.current;
+      void submitRun(t, { daily: true, day: d, answers }).then((r) => {
+        // Belum diputuskan (tanpa nama, nama dipakai orang, server sibuk): dikirim lagi saat dibuka berikutnya.
+        const final = r && (r.ok || ["used", "expired", "invalid-run", "bad-token", "banned"].includes(r.reason));
+        const s = final && loadDaily(d);
+        if (s) saveDaily({ ...s, sent: true });
+      });
+    }
+    setTops(Object.fromEntries(list.map((r) => [r.prompt.id, null])));
+    for (const r of list) {
+      const id = r.prompt.id;
+      fetch(`/api/krillion?prompt=${encodeURIComponent(id)}`, { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : Promise.reject()))
+        .then((d: { entries?: Top[] }) => setTops((t) => ({ ...t, [id]: d.entries ?? [] })))
+        .catch(() => setTops((t) => ({ ...t, [id]: [] })));
+    }
+  }, []);
+
   const start = useCallback(async (isDaily: boolean) => {
     clearAll(timers.current);
     const g = ++gen.current;
     ticket.current = null;
     setRound(null);
+    // Soal harian hari ini sudah dimulai: lanjutkan dari jawaban terakhir (atau tampilkan hasilnya).
+    let saved = isDaily ? loadDaily(dayIndex()) : null;
     // Ronde latihan dibuat dari seed server supaya bisa diperiksa ulang (offline: seed lokal, tidak dikirim).
-    const t = await getTicket("krillion");
+    const t = saved ? saved.ticket : await getTicket("krillion");
     if (g !== gen.current) return;
     ticket.current = t;
-    day.current = dayIndex();
-    setRound(isDaily ? dailyRound(day.current) : pickRound(rng(t.seed)));
+    day.current = saved?.day ?? dayIndex();
+    if (isDaily && !saved) {
+      saved = { day: day.current, ticket: t?.token ? t : null, answers: [] };
+      saveDaily(saved);
+    }
+    const next = isDaily ? dailyRound(day.current) : pickRound(rng(t!.seed));
+    const done = saved ? restore(saved, next) : [];
+    setRound(next);
     setDaily(isDaily);
-    setIdx(0);
-    setResults([]);
+    setIdx(Math.min(done.length, next.length - 1));
+    setResults(done);
     setPhase("input");
     setDive(null);
     setMs(900);
-    setCur(0);
+    setCur(done.at(-1)?.to ?? 0);
     setText("");
     setErr("");
     setSuggest(null);
@@ -226,7 +280,8 @@ export default function Krillion() {
     setTops({});
     setNewBest(false);
     setBest(Number(store.get(BEST_KEY)) || 0);
-  }, []);
+    if (done.length >= next.length) finish(done, isDaily);
+  }, [finish]);
 
   useEffect(() => {
     const t = timers.current;
@@ -254,8 +309,11 @@ export default function Krillion() {
   useEffect(() => {
     if (!ready || phase !== "input") return;
     endRef.current = Date.now() + ANSWER_SECONDS * 1000;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLeft(ANSWER_SECONDS);
+    const saved = daily ? loadDaily(day.current) : null;
+    if (saved?.deadline?.i === idx) endRef.current = Math.min(endRef.current, saved.deadline.at);
+    else if (saved) saveDaily({ ...saved, deadline: { i: idx, at: endRef.current } });
+     
+    setLeft(Math.max(0, (endRef.current - Date.now()) / 1000));
     const id = window.setInterval(() => {
       if (busyRef.current) {
         // Menunggu server: waktu dibekukan supaya jawaban yang sudah dikirim tidak hangus.
@@ -270,10 +328,17 @@ export default function Krillion() {
       }
     }, 100);
     return () => window.clearInterval(id);
-  }, [ready, phase, idx]);
+  }, [ready, phase, idx, daily]);
 
   function launch(r: Result) {
     const target = r.to;
+    // Disimpan sebelum animasi: refresh di tengah penyelaman tidak membuka lagi soal yang sudah dijawab.
+    const saved = daily ? loadDaily(day.current) : null;
+    if (saved)
+      saveDaily({
+        ...saved,
+        answers: [...results, r].map((x) => ({ id: x.prompt.id, key: x.key, points: x.points, skipped: x.skipped })),
+      });
     const t = diveMs(r.to - r.from);
     setDive(r);
     setText("");
@@ -292,6 +357,8 @@ export default function Krillion() {
   /** `answer` = koreksi yang disetujui; `decline` = koreksi ditolak (ketikan asli dicatat sebagai kata baru). */
   async function submit(skip = false, { answer, decline }: { answer?: string; decline?: boolean } = {}) {
     if (!round || busy || phase !== "input") return;
+    // Tab lain sudah lebih jauh di soal harian yang sama: ikuti, jangan jawab soal yang hasilnya sudah terlihat.
+    if (daily && (loadDaily(day.current)?.answers.length ?? 0) > results.length) return void start(true);
     const prompt = round[idx];
     const from = cur;
     if (skip) return launch({ prompt, key: "", points: 0, skipped: true, depth: 0, from, to: from });
@@ -346,34 +413,11 @@ export default function Krillion() {
     submitRef.current = submit;
   });
 
-  function finish(list: Result[]) {
-    setPhase("done");
-    const sum = list.reduce((s, r) => s + r.points, 0);
-    const prev = Number(store.get(BEST_KEY)) || 0;
-    if (sum > prev) {
-      store.set(BEST_KEY, String(sum));
-      setBest(sum);
-      setNewBest(true);
-    }
-    // Kirim jawaban (bukan poin): server menilai ulang tiap jawaban dari hitungan di store.
-    const answers = list.map((r) => (r.skipped ? "" : r.key));
-    if (ticket.current) void submitRun(ticket.current, daily ? { daily, day: day.current, answers } : { daily, answers });
-    ticket.current = null;
-    setTops(Object.fromEntries(list.map((r) => [r.prompt.id, null])));
-    for (const r of list) {
-      const id = r.prompt.id;
-      fetch(`/api/krillion?prompt=${encodeURIComponent(id)}`, { cache: "no-store" })
-        .then((res) => (res.ok ? res.json() : Promise.reject()))
-        .then((d: { entries?: Top[] }) => setTops((t) => ({ ...t, [id]: d.entries ?? [] })))
-        .catch(() => setTops((t) => ({ ...t, [id]: [] })));
-    }
-  }
-
   function next() {
     if (phase !== "landed") return;
     // Kamera tetap di kedalaman sekarang: jawaban berikutnya menyelam lebih dalam dari sini.
     setDive(null);
-    if (idx + 1 >= ROUND_PROMPTS) return finish(results);
+    if (idx + 1 >= ROUND_PROMPTS) return finish(results, daily);
     setIdx(idx + 1);
     setPhase("input");
   }
@@ -631,7 +675,7 @@ export default function Krillion() {
             </div>
             <div className="text-xs text-sky-100/70">Kedalaman akhir {cur} m · tekanan {pressureAt(cur)}× permukaan</div>
             {newBest && total > 0 && <div className="text-xs text-amber-300">Rekor baru!</div>}
-            {daily && <div className="text-xs text-sky-200/70">Soal harian baru muncul besok. Mau main lagi? Coba ronde latihan.</div>}
+            {daily && <div className="text-xs text-sky-200/70">Soal harian hanya bisa dimainkan sekali. Soal baru muncul besok; mau main lagi? Coba ronde latihan.</div>}
             <ol className="mt-2 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-1">
               {results.map((r, i) => {
                 const top = tops[r.prompt.id];
