@@ -1,4 +1,4 @@
-// Verifier papan peringkat untuk "connect" (mode add: 1 = menang, best = jumlah salah). TERSEGEL.
+// Verifier papan peringkat untuk "connect" (mode add: 1 = menang, best = waktu dalam detik). TERSEGEL.
 //
 // Soal dipilih server dari seed rahasia + bank khusus server (lib/runs/bank.ts), disegel di token. Klien hanya
 // menerima view { no, total, words } (nomor soal + 16 kata teracak). Tiap kiriman 4 kata / HINT ("?")
@@ -10,8 +10,11 @@
 // DITAMBAH di belakang, jangan diurut ulang; awalan beda dari `p` lama milik bank publik): tiap soal dihitung SEKALI per
 // pemain (percobaan pertama, termasuk kalah -- setelah kalah jawabannya ditampilkan), jadi menghafal
 // bank tidak menambah skor melebihi jumlah soal.
+//
+// Waktu = jam server sejak tiket dibuat (16 kata langsung terlihat) sampai langkah terakhir diterima,
+// ditambah HINT_PENALTY per petunjuk.
 import { bank } from "../bank";
-import { MAX_MISTAKES, MAX_USED_CHARS, allWords, connectReplay, connectStep, decodeUsed, encodeUsed, pickPuzzle, shuffle, type Puzzle } from "../../connect";
+import { HINT_PENALTY, MAX_MISTAKES, MAX_USED_CHARS, allWords, connectReplay, connectStep, decodeUsed, encodeUsed, pickPuzzle, shuffle, type Puzzle } from "../../connect";
 import { rng, subSeed, type Seed } from "../../rng";
 import type { Verifier } from "../types";
 
@@ -57,6 +60,9 @@ export const verifier: Verifier | null = {
     const { i, p } = ctx.q as Drawn;
     const st = connectReplay(p, moves);
     if (!st?.done) return null;
-    return st.solved.length === 4 ? { score: 1, best: st.mistakes, round: `s${i}` } : { score: 0, round: `s${i}` };
+    const base = { round: `s${i}`, level: "waktu" };
+    if (st.solved.length !== 4) return { score: 0, ...base };
+    const secs = Math.max(1, Math.floor(((ctx.lastAt ?? ctx.now) - ctx.issuedAt) / 1000));
+    return { score: 1, best: secs + st.hints.length * HINT_PENALTY, ...base };
   },
 };

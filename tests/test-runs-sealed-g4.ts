@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { GET as runGET, POST as runPOST } from "../app/api/run/route";
 import { POST as stepPOST } from "../app/api/run/step/route";
-import { COLORS, HINT as C_HINT, PRACTICE as C_PRACTICE, allWords, encodeUsed } from "../lib/connect";
+import { COLORS, HINT as C_HINT, HINT_PENALTY as C_PENALTY, PRACTICE as C_PRACTICE, allWords, encodeUsed } from "../lib/connect";
 import { PRACTICE as P_PRACTICE, HINT as P_HINT, lettersOnly, type Phrase } from "../lib/phrazle";
 import { BUNDLED } from "../lib/runs/bank";
 import { puzzleFor, inDict } from "../lib/runs/games/strands";
@@ -129,7 +129,10 @@ async function main() {
     const b = await playAll("connect", a.token, p.map((g) => g.words));
     assert.deepEqual(b.fbs.map((f) => f.feedback.color), COLORS);
     assert.equal(b.fbs.at(-1)!.done, true);
-    assert.deepEqual((await submit("connect", b.token, "Jujur")).body, { ok: true, score: 1, best: 1 });
+    const won = (await submit("connect", b.token, "Jujur")).body as Record<string, unknown>;
+    assert.deepEqual({ ...won, best: 0 }, { ok: true, score: 1, best: 0, level: "waktu" });
+    const secs = (won.best as number) - C_PENALTY;
+    assert.ok(secs >= 1 && secs <= 5, `connect: detik jam server + penalti petunjuk, dapat ${won.best}`);
     // Soal yang sama untuk nama yang sama tidak dihitung lagi (round = soal).
     const used = PUZZLES.map((_, i) => i).filter((i) => i !== v.no - 1);
     const again = (await ticket("connect", encodeUsed(used))).body;
@@ -145,7 +148,7 @@ async function main() {
     assert.ok(l.fbs.slice(0, 3).every((f) => !("answer" in f.feedback)));
     assert.deepEqual(l.fbs[3]!.feedback.answer, q);
     assert.equal((await step("connect", l.token, q[0]!.words)).status, 409, "kalah: selesai");
-    assert.deepEqual((await submit("connect", l.token, "Kalah")).body, { ok: true, score: 0 });
+    assert.deepEqual((await submit("connect", l.token, "Kalah")).body, { ok: true, score: 0, level: "waktu" });
     assert.equal((await ticket("connect", "zz")).status, 400, "pilihan asing");
   }
 

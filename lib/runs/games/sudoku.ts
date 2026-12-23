@@ -26,7 +26,6 @@ export const verifier: Verifier | null = {
     // Bantuan boleh mengisi MAX_HINTS sel; sisanya harus diisi sendiri.
     const holes = puzzle.filter((v) => v === 0).length;
     if (ctx.ageMs < (holes - MAX_HINTS) * MIN_MS_PER_CELL) return null;
-    if (level !== "sulit") return { score: 1, level };
     return { score: 1, level, best: Math.max(1, Math.round(ctx.ageMs / 1000)) };
   },
 };

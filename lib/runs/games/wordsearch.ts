@@ -4,7 +4,7 @@
 // situ) dan di akhir mengirim { level, finds, hints, secs }: ujung-ujung tiap garis yang menemukan
 // kata (urut), jumlah petunjuk, dan waktu tampilan klien. Server membuat ulang papan, memeriksa tiap
 // garis lurus mengeja kata yang belum ketemu (matchWord yang sama), dan semua kata ketemu.
-// best (hanya Sulit) = detik + penalti petunjuk. Detik diambil dari jam SERVER (ctx.ageMs = sejak
+// best = detik + penalti petunjuk. Detik diambil dari jam SERVER (ctx.ageMs = sejak
 // tiket dibuat); angka klien hanya dipakai bila <= jam server dan paling banyak 3 detik lebih
 // cepat (selisih jaringan saat mengambil tiket/mengirim), selain itu dipakai jam server.
 import { HINT_PENALTY, LEVELS, SIZE, lineCells, makeBoard, matchWord, type Difficulty } from "../../wordsearch";
@@ -46,7 +46,6 @@ export const verifier: Verifier | null = {
       if (!w) return null;
       found.push(w);
     }
-    if (level !== "sulit") return { score: 1, level };
     const server = Math.max(1, Math.round(ctx.ageMs / 1000));
     const ok = typeof secs === "number" && Number.isInteger(secs) && secs <= server && secs >= server - CLOCK_SLACK;
     const t = ok ? Math.max(1, secs) : server;

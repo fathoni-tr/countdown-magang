@@ -2,8 +2,8 @@
 //
 // Ronde TERSEGEL, opt = ukuran papan: kartu dibagi dari seed rahasia di server. Klien mengirim index kartu
 // yang diketuk satu per satu (POST /api/run/step) dan baru menerima gambar kartu itu + hasil cocok.
-// Bot tidak bisa membaca susunan kartu dari seed. Skor 1 (menang), best = jumlah langkah hasil
-// pemutaran ulang ketukan DI DALAM token.
+// Bot tidak bisa membaca susunan kartu dari seed. Skor 1 (menang), best = detik
+// jam server dari ketukan pertama sampai terakhir (papan tertutup tidak membocorkan apa pun sebelum itu).
 import { MAX_TAPS, optSize, replayTaps, sealedTap } from "../../memory";
 import { rng } from "../../rng";
 import type { Verifier } from "../types";
@@ -30,6 +30,8 @@ export const verifier: Verifier | null = {
     const size = optSize(opt);
     if (!size || !Array.isArray(taps) || ctx.ageMs + 1000 < taps.length * MIN_STEP_MS) return null;
     const moves = replayTaps(size, taps, rng(ctx.seed));
-    return moves === null ? null : { score: 1, best: moves, level: size.id };
+    if (moves === null) return null;
+    const ms = (ctx.lastAt ?? ctx.now) - (ctx.firstAt ?? ctx.issuedAt);
+    return { score: 1, best: Math.max(1, Math.floor(ms / 1000)), level: `${size.id}-waktu` };
   },
 };

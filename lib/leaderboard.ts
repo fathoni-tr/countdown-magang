@@ -15,17 +15,20 @@ import { shared } from "./shared";
 
 // Ukuran peringkat ("score" selalu makin besar makin baik):
 //   - game menang-kalah: score = jumlah menang; seri diputus oleh `best` (makin kecil makin baik),
-//     mis. tebakan paling sedikit, langkah paling sedikit, atau waktu tercepat dalam detik.
+//     mis. tebakan paling sedikit atau langkah paling sedikit.
+//   - game waktu (best.timed): papan tingkat diurutkan dari waktu TERCEPAT; jumlah menang hanya memutus
+//     seri dan menjadi urutan papan Total (waktu antar tingkat tidak sebanding).
 //   - game poin / kata / level: score = poin tertinggi, tanpa `best`.
 // perLevel: ukuran kedua hanya sebanding di tingkat yang sama (langkah di papan 4x3 vs 6x4), jadi hanya
 // tampil dan memutus seri di papan tingkat, tidak di papan total.
-type BestSpec = { unit: string; word: string; max: number; perLevel?: true };
+type BestSpec = { unit: string; word: string; max: number; perLevel?: true; timed?: true };
 const guess = (unit: string, max = 999): BestSpec => ({ unit, word: "terbaik", max });
+const TIMED: BestSpec = { unit: "detik", word: "tercepat", max: 86_400, perLevel: true, timed: true };
 // Game dengan tingkat / ukuran / mode: selain papan total, tiap jenis punya papan sendiri (id
 // `${game}-${jenis}`). Jenis ditentukan verifier di server. Snake tanpa kecepatan: server tidak bisa
 // membuktikan kecepatan yang dipilih (ronde boleh dijeda), jadi tidak dijadikan papan.
 const LV = { mudah: "Mudah", sedang: "Sedang", sulit: "Sulit" };
-const LEN = { "4": "4 huruf", "5": "5 huruf", "6": "6 huruf" };
+const LEN = { "4": "4 huruf", "5": "5 huruf", "6": "6 huruf", "7": "7 huruf" };
 
 // max: plafon kewarasan untuk skor satu ronde (mode "max") / total (mode "add").
 export const GAMES: Record<
@@ -37,9 +40,9 @@ export const GAMES: Record<
   warnabeda: { label: "Warna Beda", unit: "level", max: 200 },
   cryptarithm: { label: "Cryptarithm", unit: "teka-teki", max: 5000 },
   furdle: { label: "Furdle", unit: "menang", max: 5000, best: guess("tebakan", 6), levels: LEN },
-  multidle: { label: "Dordle/Quordle/Octordle", unit: "menang", max: 5000, best: guess("tebakan ekstra"), levels: { dordle: "Dordle", quordle: "Quordle", octordle: "Octordle", sedecordle: "Sedecordle" } },
+  multidle: { label: "Dordle/Quordle/Octordle", unit: "menang", max: 5000, best: guess("tebakan ekstra"), levels: { dordle: "Dordle", quordle: "Quordle", octordle: "Octordle", sedecordle: "Sedecordle", "dordle-7": "Dordle 7 huruf", "quordle-7": "Quordle 7 huruf", "octordle-7": "Octordle 7 huruf", "sedecordle-7": "Sedecordle 7 huruf" } },
   spellbee: { label: "SpellBee", unit: "kata", max: 200 },
-  sudoku: { label: "Sudoku", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat (sulit)", max: 86400 }, levels: LV },
+  sudoku: { label: "Sudoku", unit: "menang", max: 5000, best: TIMED, levels: LV },
   bluepuzzle: { label: "Blue Puzzle", unit: "level", max: 99 },
   game2048: { label: "2048", unit: "poin", max: 4_000_000 },
   blockblast: { label: "Block Blast", unit: "poin", max: 1_000_000 },
@@ -47,7 +50,8 @@ export const GAMES: Record<
   waffle: { label: "Waffle", unit: "menang", max: 5000, best: guess("tukar") },
   squares: { label: "Squares", unit: "kata", max: 100 },
   combinations: { label: "Combinations", unit: "poin", max: 200 },
-  connect: { label: "Connect Game", unit: "menang", max: 5000, best: guess("salah") },
+  // Id "waktu": `best` di papan `connect` lama berisi jumlah salah, jangan sampai terbaca sebagai detik.
+  connect: { label: "Connect Game", unit: "menang", max: 5000, best: TIMED, levels: { waktu: "Tercepat" } },
   phrazle: { label: "Phrazle", unit: "menang", max: 5000, best: guess("salah") },
   strands: { label: "Strands", unit: "menang", max: 5000, best: guess("petunjuk"), levels: { harian: "Harian", bebas: "Bebas" } },
   krillion: { label: "Krillion", unit: "poin", max: 700, levels: { harian: "Harian", latihan: "Latihan" } },
@@ -57,10 +61,10 @@ export const GAMES: Record<
     label: "Word Search",
     unit: "menang",
     max: 5000,
-    best: { unit: "detik", word: "tercepat (sulit)", max: 86400 },
+    best: TIMED,
     levels: { mudah: "Mudah", normal: "Normal", sulit: "Sulit" },
   },
-  unwordle: { label: "Unwordle", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat", max: 86400 } },
+  unwordle: { label: "Unwordle", unit: "menang", max: 5000, best: TIMED, levels: { "5": "5 huruf", "7": "7 huruf" } },
   mothshot: { label: "Mothshot", unit: "poin", max: 1000 },
   numberle: { label: "Numberle", unit: "menang", max: 5000, best: guess("tebakan", 6) },
   worldle: { label: "Worldle", unit: "menang", max: 5000, best: guess("tebakan") },
@@ -69,10 +73,10 @@ export const GAMES: Record<
   georiddle: { label: "Geo Riddle", unit: "teka-teki", max: 5000, best: { unit: "salah", word: "paling sedikit", max: 99 } },
   townle: { label: "Townle", unit: "menang", max: 5000, best: guess("tebakan", 6) },
   geoguesser: { label: "GeoGuesser", unit: "poin", max: 25000 },
-  solitaire: { label: "Solitaire", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat", max: 86400 }, levels: { "1": "Ambil 1", "3": "Ambil 3" } },
+  solitaire: { label: "Solitaire", unit: "menang", max: 5000, best: TIMED, levels: { "1": "Ambil 1", "3": "Ambil 3" } },
   snowrider: { label: "Snow Rider", unit: "poin", max: 1_000_000 },
   driftboss: { label: "Drift Boss", unit: "poin", max: 1_000_000 },
-  minesweeper: { label: "Minesweeper", unit: "menang", max: 5000, best: { unit: "detik", word: "tercepat (sulit)", max: 86400 }, levels: LV },
+  minesweeper: { label: "Minesweeper", unit: "menang", max: 5000, best: TIMED, levels: LV },
   tetris: { label: "Tetris", unit: "poin", max: 10_000_000 },
   snake: {
     label: "Snake",
@@ -93,8 +97,9 @@ export const GAMES: Record<
     label: "Memory",
     unit: "menang",
     max: 5000,
-    best: { ...guess("langkah"), perLevel: true },
-    levels: { "4x3": "4×3", "4x4": "4×4", "6x4": "6×4" },
+    best: TIMED,
+    // Akhiran "-waktu": papan `memory-4x3` dst. yang lama menyimpan langkah, bukan detik.
+    levels: { "4x3-waktu": "4×3", "4x4-waktu": "4×4", "6x4-waktu": "6×4" },
   },
   tictacgo: { label: "Tic-Tac-Go", unit: "menang", max: 5000, levels: LV },
   colortiles: { label: "Color Tiles", unit: "poin", max: 100_000, levels: { besar: "23×15", ringkas: "15×11" } },
@@ -228,8 +233,10 @@ export async function advanceRun(nonce: string, from: number, hash: string): Pro
 export const topCache = shared("lb-top", () => new Map<GameId, { at: number; entries: Entry[] }>());
 
 /** Urutan peringkat: score besar dulu, seri -> best kecil dulu (kosong paling bawah), lalu yang duluan. */
-const rank = (a: Row, b: Row) =>
-  b.score - a.score || (a.best ?? Infinity) - (b.best ?? Infinity) || a.at - b.at;
+const byBest = (a: Row, b: Row) => (a.best ?? 1e9) - (b.best ?? 1e9);
+const rank = (a: Row, b: Row) => b.score - a.score || byBest(a, b) || a.at - b.at;
+/** Papan waktu: tercepat dulu, seri -> menang terbanyak. Baris lama tanpa waktu paling bawah. */
+const rankTimed = (a: Row, b: Row) => byBest(a, b) || b.score - a.score || a.at - b.at;
 
 /**
  * Simpan SATU ronde yang sudah diverifikasi server (lihat supabase/verified-runs.sql, fungsi submit_run).
@@ -309,19 +316,22 @@ export async function recordRun(r: {
   return "ok";
 }
 
-/** 10 teratas satu papan; `board` = boardId(game, level?) yang sudah divalidasi pemanggil. */
-export async function top(board: string): Promise<Entry[]> {
+/** 10 teratas satu papan (game & tingkat sudah divalidasi pemanggil). */
+export async function top(game: GameId, level?: string | null): Promise<Entry[]> {
   // Papan total game yang `best`-nya tidak sebanding antar tingkat: urut skor saja (lihat BestSpec.perLevel).
-  const noBest = Object.hasOwn(GAMES, board) && !!GAMES[board]!.best?.perLevel;
+  const board = boardId(game, level);
+  const spec = GAMES[game]!.best;
+  const noBest = !level && !!spec?.perLevel;
+  const timed = !!level && !!spec?.timed;
   if (persistent) {
     const cols = noBest ? "name,score" : "name,score,best";
-    const order = noBest ? "score.desc,updated_at.asc" : "score.desc,best.asc.nullslast,updated_at.asc";
+    const order = noBest ? "score.desc,updated_at.asc" : timed ? "best.asc.nullslast,score.desc,updated_at.asc" : "score.desc,best.asc.nullslast,updated_at.asc";
     const res = await sb(`scores?game=eq.${encodeURIComponent(board)}&limit=${TOP}&select=${cols}&order=${order}`);
     return (await res.json()) as Entry[];
   }
   return [...(mem.get(board)?.values() ?? [])]
     .map((r) => (noBest ? { ...r, best: null } : r))
-    .sort(rank)
+    .sort(timed ? rankTimed : rank)
     .slice(0, TOP)
     .map(({ name, score, best }) => ({ name, score, best }));
 }

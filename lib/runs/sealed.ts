@@ -24,6 +24,7 @@ export type SealedState = {
   /** soal ronde ini + jawabannya (SealedSpec.draw) */ q?: unknown;
   /** langkah yang sudah diterima server, berurutan */ m: unknown[];
   /** waktu langkah terakhir diterima (ms, jam server); = t kalau belum ada langkah */ l: number;
+  /** waktu langkah PERTAMA diterima (ms, jam server); kosong = belum ada langkah */ f?: number;
   /** ronde sudah selesai menurut server (langkah berikutnya ditolak) */ d?: 1;
   /** nama pemain, diikat saat langkah pertama; skor ronde ini hanya bisa masuk ke nama ini */ p?: string;
   /** alasan ronde ini tidak masuk papan (diputuskan saat langkah pertama) */ r?: string;

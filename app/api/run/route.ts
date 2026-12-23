@@ -75,6 +75,7 @@ export async function POST(req: Request) {
   const ttl = v.ttlMs ?? DEFAULT_TTL_MS;
 
   let seed: number, issuedAt: number, nonce: string, data: unknown, q: unknown;
+  let firstAt: number | undefined, lastAt: number | undefined;
   let unranked: string | null = null;
   if (v.sealed) {
     // Tiket biasa (seed terbuka) TIDAK diterima untuk game tersegel.
@@ -85,6 +86,8 @@ export async function POST(req: Request) {
     ({ t: issuedAt, n: nonce, q } = o.st);
     seed = o.st.s as unknown as number; // teks 128 bit, lihat RunCtx.seed
     data = { opt: o.st.o, moves: o.st.m };
+    firstAt = o.st.f;
+    lastAt = o.st.l;
     // Skor masuk ke nama yang diikat saat langkah pertama, bukan nama di kiriman ini.
     if (o.st.p) name = o.st.p;
     else unranked = o.st.r ?? "invalid-run";
@@ -98,7 +101,7 @@ export async function POST(req: Request) {
 
   let r: RunResult | null;
   try {
-    r = await v.verify(data, { seed, issuedAt, now, ageMs: now - issuedAt, nonce, q });
+    r = await v.verify(data, { seed, issuedAt, now, ageMs: now - issuedAt, nonce, q, firstAt, lastAt });
   } catch {
     r = null;
   }
@@ -135,7 +138,9 @@ export async function POST(req: Request) {
       score: r.score,
       ...(r.best !== undefined ? { best: r.best } : {}),
       // Papan "skor tertinggi": klien perlu tahu bahwa ronde yang diterima belum tentu mengubah papan.
-      ...(v.mode === "max" ? { keepsBest: true, ...(r.level ? { level: r.level } : {}) } : {}),
+      ...(v.mode === "max" ? { keepsBest: true } : {}),
+      // Papan yang berubah: panel peringkat langsung membuka tingkat ini.
+      ...((v.mode === "max" || spec.best?.timed) && r.level ? { level: r.level } : {}),
       ...(v.mode === "sum" ? { addsToTotal: true } : {}),
     });
   } catch {

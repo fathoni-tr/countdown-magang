@@ -12,7 +12,7 @@ The UI is in Bahasa Indonesia. Built with Next.js 16, React 19, and Tailwind CSS
 - **Quotes** that change with the time of day (morning, work, lunch break, after work, day off) and the day of the week.
 - **Anonymous bubble chat** — messages float up the screen for every visitor online at that moment, then vanish after 5 seconds. No accounts, no chat history.
 - **Games** — 56 cards in five categories (word, geography, math/logic, arcade, other) on a dedicated `/games` page. Each card links back to the countdown page with the game open, so a game URL can be shared.
-- **Per-game leaderboards** — top 10 players per game, with a second ranking value for win/loss games (fewest guesses, fastest time, and so on). Krillion also keeps a shared answer pool.
+- **Per-game leaderboards** — top 10 players per game, with a second ranking value for win/loss games (fewest guesses, fewest moves, and so on) and boards ranked by fastest time for timed games (Word Search, Connect, Memory, Sudoku, Minesweeper, Solitaire, Unwordle). Krillion also keeps a shared answer pool.
 - **Confetti** when the workday ends (once per day per device) and when the internship is over.
 - **Link previews** with an image and description when shared on WhatsApp, Telegram, X, and others.
 - **Search & AI discoverability**: `robots.txt`, `sitemap.xml`, schema.org JSON-LD (`WebSite` + `WebApplication`), a text summary in the static HTML for crawlers that don't run JavaScript, and [`/llms.txt`](https://llmstxt.org) for AI agents.
@@ -36,6 +36,8 @@ Many of these games are Indonesian versions of existing web games; see [Credits]
 | **Lainnya** (7) | Tes Buta Warna, Warna Beda, Solitaire, Simon, Block Blast, Skala Asli, Color Match |
 
 Multidle is one game with four cards: Dordle, Quordle, Octordle, and Sedecordle (mode is stored in the URL as `&mode=0..3`).
+
+Word length can be picked inside the game: 4–7 letters in Furdle and Word500, 5 or 7 in Unwordle and the four Multidle modes.
 
 Some games are more than they look:
 
@@ -212,6 +214,7 @@ supabase/
   purge-cheaters.sql   Bans a name and deletes its scores
   import-old-scores.sql  One-off copy of the old leaderboard into the verified one
   backfill-4x4.sql     One-off copy of old Memory and Puzzle 15 totals into their 4x4 boards
+  backfill-unwordle-5.sql  One-off copy of old Unwordle times into the 5-letter board
   schema.sql, leaderboard-best.sql  Old (unverified) leaderboard, kept for reference
   krillion.sql         Krillion answers table and RPC
 tests/                 self-checks run by npm test (including the sealed-round route tests)
@@ -235,7 +238,7 @@ Because messages live in a single server process's memory, visitors only see eac
 
 Scores are never taken from the browser. When a round starts the game asks `GET /api/run?game=<id>` for a signed ticket with a server-chosen seed, builds the round from that seed, and records the player's moves. At the end it sends `POST /api/run?game=<id> { token, name, data }`. The game's verifier in `lib/runs/games/<id>.ts` replays or re-checks the round with the same pure logic and the server stores the score it computed itself. Each ticket counts once, rounds faster than real time are rejected, and each player has a daily cap per game.
 
-`/api/leaderboard` returns the top 10 for `?game=<id>`. Games with difficulty levels, board sizes, or modes also have one board for each (`&level=mudah`, `&level=4x4`, and so on) next to the total. `best` is the tie-breaker for games that measure fewest guesses, fastest time, or similar. There are no accounts: a name belongs to the first browser that uses it, and a bot that really plays a valid round can still score, so scores are not meant for prizes.
+`/api/leaderboard` returns the top 10 for `?game=<id>`. Games with difficulty levels, board sizes, or modes also have one board for each (`&level=mudah`, `&level=4x4`, and so on) next to the total. `best` is the tie-breaker for games that measure fewest guesses or similar. Timed games (`timed` in `lib/leaderboard.ts`) rank their level boards by `best` in seconds, fastest first, using the server's clock; their total board ranks by wins. There are no accounts: a name belongs to the first browser that uses it, and a bot that really plays a valid round can still score, so scores are not meant for prizes.
 
 `/api/krillion` serves a prompt's answers and accepts `POST { prompt, answer }`. Normalization maps spelling variants to a canonical answer, and an answer becomes part of the official pool after three submissions. Both endpoints use Supabase when the environment variables are set and an in-memory fallback otherwise.
 

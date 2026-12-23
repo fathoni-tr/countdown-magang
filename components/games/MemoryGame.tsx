@@ -97,16 +97,14 @@ export default function MemoryGame() {
     return () => clearTimeout(t);
   }, [st, put]);
 
-  // Timer hanya berjalan saat tab terlihat.
+  // Jam nyata, termasuk saat tab disembunyikan: papan peringkat memakai jam server.
   useEffect(() => {
     if (!running) return;
     let last = performance.now();
     const id = setInterval(() => {
       const now = performance.now();
-      if (document.visibilityState === "visible") {
-        msRef.current += now - last;
-        setMs(msRef.current);
-      }
+      msRef.current += now - last;
+      setMs(msRef.current);
       last = now;
     }, 250);
     return () => clearInterval(id);
@@ -117,7 +115,7 @@ export default function MemoryGame() {
     setRunning(false);
     const t = Math.max(1, Math.floor(msRef.current / 1000));
     const best = readBest(r.size.id);
-    const isRecord = !best || n.moves < best.moves || (n.moves === best.moves && t < best.secs);
+    const isRecord = !best || t < best.secs || (t === best.secs && n.moves < best.moves);
     if (isRecord) {
       store.set(BEST_KEY + r.size.id, `${n.moves},${t}`);
       setBest({ moves: n.moves, secs: t });
@@ -301,7 +299,7 @@ export default function MemoryGame() {
         <Stat label="Langkah" value={st.moves} />
         <Stat label="Waktu" value={fmtTime(secs)} />
         <Stat label="Pasangan" value={`${found}/${pairs}`} />
-        <Stat label="Rekor" value={best ? `${best.moves}` : "—"} sub={best ? fmtTime(best.secs) : undefined} />
+        <Stat label="Rekor" value={best ? fmtTime(best.secs) : "—"} sub={best ? `${best.moves} lk` : undefined} />
       </div>
 
       <div
@@ -351,7 +349,7 @@ export default function MemoryGame() {
           {err && !won
             ? err
             : won
-            ? `${record ? "Rekor baru! " : "Beres! "}${st.moves} langkah · ${fmtTime(secs)}`
+            ? `${record ? "Rekor baru! " : "Beres! "}${fmtTime(secs)} · ${st.moves} langkah`
             : st.moves === 0 && st.open.length === 0 && !pending.length
               ? "Ketuk kartu mana saja untuk mulai."
               : ""}

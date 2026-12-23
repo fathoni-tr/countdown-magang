@@ -56,7 +56,7 @@ export async function POST(req: Request) {
     r = null;
   }
   if (!r) return json({ reason: "bad-move" }, 400);
-  const nextState: SealedState = { ...st, m: [...st.m, b.move], l: now, ...(r.done ? { d: 1 as const } : {}) };
+  const nextState: SealedState = { ...st, m: [...st.m, b.move], l: now, f: st.f ?? now, ...(r.done ? { d: 1 as const } : {}) };
   if (seal(nextState).length > MAX_SEALED_TOKEN) return json({ reason: "too-large" }, 413);
   // Umpan balik baru dikirim SETELAH langkah dikunci: token lama tidak bisa menghasilkan umpan balik kedua.
   // Langkah pertama sekaligus mendaftarkan ronde ke nama pemain (dihitung ke plafon harian), SEBELUM umpan

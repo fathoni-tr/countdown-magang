@@ -37,7 +37,7 @@ export async function GET(req: Request) {
     return json({ reason: "slow-down" }, 429);
   }
   try {
-    const entries = await top(board);
+    const entries = await top(game, level);
     cache.set(board, { at: Date.now(), entries });
     return json({ entries }, 200, cc);
   } catch {

@@ -65,8 +65,10 @@ async function memory(MEM: MemSize) {
 
   // Bot jujur: hanya tahu gambar yang sudah dibuka server.
   let st: MemState = hiddenDeal(MEM);
+  let first = 0;
   const tap = async (i: number) => {
     tick(260);
+    first ||= clock;
     const r = await step(g, token, i);
     assert.equal(r.status, 200, `memory: ketukan ${i}`);
     token = r.body.token;
@@ -100,11 +102,13 @@ async function memory(MEM: MemSize) {
     known.set(k, st.cards[k]!.face);
   }
   assert.ok(st.moves >= (MEM.cols * MEM.rows) / 2);
+  const best = Math.max(1, Math.floor((clock - first) / 1000));
+  tick(9000); // kiriman telat tidak menambah waktu
   const ok = await submit(g, token, "MemoriJujur", { taps: [0, 1], score: 99, best: 1 });
   assert.equal(ok.status, 200);
-  assert.deepEqual(ok.body, { ok: true, score: 1, best: st.moves }, "memory: skor dari token, data klien diabaikan");
-  const lb = await top(boardId(g, MEM.id));
-  assert.deepEqual(lb, [{ name: who, score: 1, best: st.moves }], `memory: papan ${MEM.id}`);
+  assert.deepEqual(ok.body, { ok: true, score: 1, best, level: `${MEM.id}-waktu` }, "memory: skor dari token, data klien diabaikan");
+  const lb = await top(g, `${MEM.id}-waktu`);
+  assert.deepEqual(lb, [{ name: who, score: 1, best }], `memory: papan ${MEM.id}`);
   assert.equal((await submit(g, token, "MemoriJujur")).status, 409, "memory: token sekali pakai");
   tick(300);
   assert.equal((await step(g, token, 0)).status, 409, "memory: ronde selesai");
@@ -194,18 +198,19 @@ async function minesweeper() {
   tick(110);
   assert.equal((await step(g, tok, sealedMove(MS_LEVELS[0]!, 0, 0, 3))).status, 400, "minesweeper: aksi pertama harus gali");
 
+  const easyAt = clock;
   const easy = await playMines("mudah");
   assert.equal(easy.dead, false);
   assert.ok(easy.chords > 0, "minesweeper: chord lewat rute");
   const ok = await submit(g, easy.token, "RanjauJujur", { level: "sulit", moves: [] });
-  assert.deepEqual(ok.body, { ok: true, score: 1 }, "minesweeper: tingkat dari token");
+  assert.deepEqual(ok.body, { ok: true, score: 1, best: Math.max(1, Math.floor((clock - easyAt) / 1000)), level: "mudah" }, "minesweeper: tingkat dari token");
 
   // Sulit: best = detik jam server sejak tiket.
   const issued = clock;
   const hard = await playMines("sulit");
   tick(5000);
   const hr = await submit(g, hard.token, "RanjauJujur");
-  assert.deepEqual(hr.body, { ok: true, score: 1, best: Math.floor((clock - issued) / 1000) });
+  assert.deepEqual(hr.body, { ok: true, score: 1, best: Math.floor((clock - issued) / 1000), level: "sulit" });
 
   const lost = await playMines("sedang", true);
   assert.equal(lost.dead, true);
