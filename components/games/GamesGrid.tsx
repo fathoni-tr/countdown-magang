@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { GameArt } from "./GameArt";
-import { CATS, GAME_LIST, gameHref, type GameCat } from "@/lib/game-list";
+import { CATS, gameHref, gamesIn, type GameCat } from "@/lib/game-list";
 
 const isCat = (v: string): v is GameCat => CATS.some((c) => c.id === v);
 
@@ -57,7 +57,7 @@ export function GamesGrid() {
       {CATS.map((c) => (
         <div key={c.id} hidden={c.id !== cat}>
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
-            {GAME_LIST.filter((g) => g.cat === c.id).map((g) => (
+            {gamesIn(c.id).map(({ game: g, isNew }) => (
               <li key={`${g.id}-${"mode" in g ? g.mode : ""}`}>
                 <Link
                   href={gameHref(g)}
@@ -71,8 +71,7 @@ export function GamesGrid() {
                       id={g.id}
                       mode={"mode" in g ? g.mode : undefined}
                     />
-                    {/* Kartu pertama di daftar = game terbaru. */}
-                    {g === GAME_LIST[0] && (
+                    {isNew && (
                       <span className="absolute right-2 top-2 rounded-full bg-[#ef4444] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white shadow">
                         Baru
                       </span>
