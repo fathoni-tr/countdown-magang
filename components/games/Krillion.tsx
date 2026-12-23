@@ -16,8 +16,8 @@ import {
   tierOf,
   validKey,
   ZONES,
-  type Prompt,
-} from "@/lib/krillion";
+  type Question,
+} from "@/lib/krillion-round";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { rng } from "@/lib/rng";
 import { store } from "@/lib/storage";
@@ -40,7 +40,7 @@ const GREY = "#94a3b8";
 const GRACE_MS = 5000;
 
 type Result = {
-  prompt: Prompt;
+  prompt: Question;
   key: string;
   points: number;
   skipped: boolean;
@@ -159,7 +159,7 @@ function Panel({ label, children, className = "" }: { label: string; children: R
 
 export default function Krillion() {
   // null sampai efek pertama jalan: pilihan acak tidak boleh terjadi saat render (hidrasi).
-  const [round, setRound] = useState<Prompt[] | null>(null);
+  const [round, setRound] = useState<Question[] | null>(null);
   /** true = soal harian (sama untuk semua pemain, ganti tiap tengah malam WIB); false = ronde latihan acak. */
   const [daily, setDaily] = useState(true);
   const [idx, setIdx] = useState(0);
