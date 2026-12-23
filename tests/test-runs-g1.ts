@@ -13,6 +13,8 @@ import { encodePng, flagSource } from "../lib/geo/flagtile";
 import { playStep, readTurns, savedTicket, stepError } from "../lib/geo/run";
 import { MAX_GUESSES as WORLDLE_MAX, WORLDLE, isRow, isSilhouette, worldleAnswer } from "../lib/worldle";
 import { GIVE_UP, globleAnswer } from "../lib/globle";
+import { globleIndoAnswer } from "../lib/globleindo";
+import { PROVINCES } from "../lib/geo/provinces";
 import { flagleFromSeed } from "../lib/flagle";
 import { townleAnswer } from "../lib/townle";
 import { CELLS, SPARE, isRiddle, solveRiddle, validAnswer, type Move, type Riddle } from "../lib/georiddle";
@@ -22,7 +24,7 @@ import { VERIFIERS } from "../lib/runs/registry";
 import { openSealed } from "../lib/runs/sealed";
 import { issueTicket } from "../lib/runs/ticket";
 
-const G1 = ["worldle", "globle", "flagle", "townle", "georiddle", "geoguesser"] as const;
+const G1 = ["worldle", "globle", "globleindo", "flagle", "townle", "georiddle", "geoguesser"] as const;
 const MIN_MS: Record<string, number> = {};
 for (const g of G1) {
   const v = VERIFIERS[g];
@@ -66,6 +68,7 @@ type GuessGame = { id: string; max: number; answer: (seed: Seed) => string; all:
 const guessGames: GuessGame[] = [
   { id: "worldle", max: WORLDLE_MAX, answer: worldleAnswer, all: COUNTRIES.map((c) => c.code) },
   { id: "globle", max: COUNTRIES.length, answer: globleAnswer, all: COUNTRIES.map((c) => c.code) },
+  { id: "globleindo", max: PROVINCES.length, answer: globleIndoAnswer, all: PROVINCES.map((p) => p.code) },
   { id: "flagle", max: 6, answer: (s) => flagleFromSeed(s).code, all: COUNTRIES.map((c) => c.code) },
   { id: "townle", max: 6, answer: townleAnswer, all: CITIES.map((c) => c.name) },
 ];
@@ -222,7 +225,7 @@ async function minStep() {
   // Jeda minimum menurut jam server: langkah pertama langsung setelah tiket ditolak.
   for (const g of G1) {
     const t = await ticket(g);
-    const move = g === "georiddle" ? [0, "ID"] : g === "geoguesser" ? [0, 0] : g === "townle" ? "Jakarta" : "ID";
+    const move = g === "georiddle" ? [0, "ID"] : g === "geoguesser" ? [0, 0] : g === "townle" ? "Jakarta" : g === "globleindo" ? "31" : "ID";
     const r = await stepRes(g, t.token, move);
     assert.equal(r.status, 429, `${g}: terlalu cepat`);
     assert.equal(((await r.json()) as { reason: string }).reason, "too-fast");

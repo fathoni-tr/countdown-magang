@@ -68,8 +68,8 @@ const Word500 = dynamic(() => import("./Word500"), { ssr: false });
 
 // Daftar, nama, dan urutan game ada di lib/game-list.ts; di sini cuma
 // pemetaan id -> komponen. Record<GameId, ...> memaksa setiap game baru di
-// daftar punya komponennya.
-const COMPONENTS: Record<GameId, ComponentType> = {
+// daftar punya komponennya. onBoard: untuk game yang modenya punya papan peringkat sendiri (Globle).
+const COMPONENTS: Record<GameId, ComponentType<{ onBoard?: (game: string | null) => void }>> = {
   tetris: Tetris,
   snake: Snake,
   blockbreaker: BlockBreaker,
@@ -167,6 +167,8 @@ function Dock() {
   const Comp = id ? COMPONENTS[id] : null;
   const [board, setBoard] = useState<string | null>(null);
   const [rename, setRename] = useState(false);
+  const [modeBoard, setModeBoard] = useState<string | null>(null);
+  const ranked = modeBoard ?? id;
 
   // Halaman perlu tahu ada game yang jalan supaya jam flip mengecil dan
   // dekorasi dilepas. Lewat atribut di <html> saja: page.tsx tetap komponen
@@ -232,10 +234,10 @@ function Dock() {
                 </svg>
               </button>
             </div>
-            <Comp key={id} />
-            {isGame(id) && (
+            <Comp key={id} onBoard={setModeBoard} />
+            {isGame(ranked) && (
               <>
-                <RankNotice game={id} onRename={() => setRename(true)} />
+                <RankNotice game={ranked} onRename={() => setRename(true)} />
                 <button
                   type="button"
                   onClick={() => setBoard((b) => (b === id ? null : id))}
@@ -243,7 +245,7 @@ function Dock() {
                 >
                   {board === id ? "Tutup peringkat" : "Lihat peringkat"}
                 </button>
-                {board === id && <Leaderboard game={id} onRename={() => setRename(true)} />}
+                {board === id && <Leaderboard game={ranked} onRename={() => setRename(true)} />}
               </>
             )}
           </div>

@@ -1,13 +1,13 @@
 "use client";
 
-// Input autocomplete nama negara (dipakai Worldle & Globle). Bukan game sendiri.
+// Input autocomplete nama negara (Worldle, Globle, ...) atau tempat lain (PlaceInput). Bukan game sendiri.
 import { useId, useMemo, useRef, useState } from "react";
 import type { Country } from "@/lib/geo/countries";
 import { findCountry, normalizeName, searchCountries } from "@/lib/geo/map";
 
-type Props = {
-  onPick: (c: Country) => void;
-  /** Kode negara yang sudah ditebak (tidak disarankan lagi). */
+type Props<T> = {
+  onPick: (c: T) => void;
+  /** Kode tempat yang sudah ditebak (tidak disarankan lagi). */
   exclude: Set<string>;
   disabled?: boolean;
   placeholder?: string;
@@ -15,16 +15,46 @@ type Props = {
   onError?: (msg: string) => void;
 };
 
-export default function CountryInput({ onPick, exclude, disabled, placeholder = "Ketik nama negara…", onError }: Props) {
+// Tampilkan nama Inggris bila yang diketik cocok ke sana, bukan ke nama Indonesia.
+const englishName = (c: Country, q: string) => {
+  const nq = normalizeName(q);
+  return nq && !normalizeName(c.name).includes(nq) && c.en !== c.name ? c.en : "";
+};
+
+export default function CountryInput(props: Props<Country>) {
+  return <PlaceInput noun="negara" search={searchCountries} find={findCountry} sub={englishName} {...props} />;
+}
+
+type PlaceProps<T> = Props<T> & {
+  /** Jenis tempat untuk label & pesan: "negara", "provinsi". */
+  noun: string;
+  /** Harus fungsi tingkat modul (identitas tetap). */
+  search: (q: string, limit?: number, exclude?: Set<string>) => T[];
+  find: (q: string) => T | null;
+  /** Keterangan kecil di samping saran. */
+  sub?: (c: T, q: string) => string;
+};
+
+export function PlaceInput<T extends { code: string; name: string }>({
+  onPick,
+  exclude,
+  disabled,
+  noun,
+  placeholder = `Ketik nama ${noun}…`,
+  onError,
+  search,
+  find,
+  sub,
+}: PlaceProps<T>) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const id = useId();
-  const list = useMemo(() => searchCountries(q, 6, exclude), [q, exclude]);
+  const list = useMemo(() => search(q, 6, exclude), [search, q, exclude]);
   const show = open && !disabled && list.length > 0;
 
-  const pick = (c: Country) => {
+  const pick = (c: T) => {
     setQ("");
     setOpen(false);
     setHi(0);
@@ -34,11 +64,11 @@ export default function CountryInput({ onPick, exclude, disabled, placeholder = 
 
   const submit = () => {
     if (disabled || !q.trim()) return;
-    const exact = findCountry(q);
+    const exact = find(q);
     if (exact && exclude.has(exact.code)) return onError?.(`${exact.name} sudah ditebak`);
     const c = show ? list[Math.min(hi, list.length - 1)] : exact;
     if (c) return pick(c);
-    onError?.("Negara tidak dikenal");
+    onError?.(`${noun[0].toUpperCase()}${noun.slice(1)} tidak dikenal`);
   };
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -55,10 +85,6 @@ export default function CountryInput({ onPick, exclude, disabled, placeholder = 
       setOpen(false);
     }
   };
-
-  // Tampilkan nama Inggris bila yang diketik cocok ke sana, bukan ke nama Indonesia.
-  const nq = normalizeName(q);
-  const sub = (c: Country) => (nq && !normalizeName(c.name).includes(nq) && c.en !== c.name ? c.en : "");
 
   return (
     <form
@@ -85,7 +111,7 @@ export default function CountryInput({ onPick, exclude, disabled, placeholder = 
         autoCorrect="off"
         spellCheck={false}
         role="combobox"
-        aria-label="Nama negara"
+        aria-label={`Nama ${noun}`}
         aria-expanded={show}
         aria-controls={`${id}-list`}
         aria-autocomplete="list"
@@ -120,7 +146,7 @@ export default function CountryInput({ onPick, exclude, disabled, placeholder = 
               className={`cursor-pointer px-3 py-2 text-sm text-[var(--fg)] ${i === hi ? "bg-[color-mix(in_oklab,var(--accent)_16%,transparent)]" : ""}`}
             >
               {c.name}
-              {sub(c) && <span className="ml-2 text-xs text-[var(--dim)]">{sub(c)}</span>}
+              {sub?.(c, q) && <span className="ml-2 text-xs text-[var(--dim)]">{sub(c, q)}</span>}
             </li>
           ))}
         </ul>

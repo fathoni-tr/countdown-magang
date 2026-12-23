@@ -69,6 +69,7 @@ export const GAMES: Record<
   numberle: { label: "Numberle", unit: "menang", max: 5000, best: guess("tebakan", 6) },
   worldle: { label: "Worldle", unit: "menang", max: 5000, best: guess("tebakan") },
   globle: { label: "Globle", unit: "menang", max: 5000, best: guess("tebakan") },
+  globleindo: { label: "Globle Indonesia", unit: "menang", max: 5000, best: guess("tebakan", 38) },
   flagle: { label: "Flagle", unit: "menang", max: 5000, best: guess("tebakan", 6) },
   georiddle: { label: "Geo Riddle", unit: "teka-teki", max: 5000, best: { unit: "salah", word: "paling sedikit", max: 99 } },
   townle: { label: "Townle", unit: "menang", max: 5000, best: guess("tebakan", 6) },
