@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { GAMES, NAME_RE, isGame, type Entry } from "@/lib/leaderboard";
 import { formatRupiah } from "@/lib/money";
-import { NAME_EVENT, RANK_EVENT, SCORE_EVENT, getName, getRankStatus, randomName, setName } from "@/lib/player";
+import { NAME_EVENT, RANK_EVENT, SCORE_EVENT, getLastScore, getName, getRankStatus, randomName, setName } from "@/lib/player";
 
 const subscribe = (cb: () => void) => {
   window.addEventListener(NAME_EVENT, cb);
@@ -74,6 +74,9 @@ export function UsernamePrompt({ forceOpen, onClose }: { forceOpen?: boolean; on
 const RANK_MSG: Record<string, string> = {
   sending: "Mengirim skor…",
   ok: "Skor masuk peringkat.",
+  "ok-sum": "Skor masuk peringkat dan ditambahkan ke Total.",
+  "ok-max": "Skor tercatat. Papan hanya menampilkan skor terbaikmu, jadi berubah kalau rekormu pecah.",
+  used: "Soal ini sudah pernah dihitung untukmu, jadi ronde ini tidak menambah skor.",
   offline: "Server tidak terjangkau. Ronde ini tidak masuk papan.",
   failed: "Skor ronde ini gagal masuk papan.",
   expired: "Ronde ini terlalu lama dibiarkan, jadi tidak masuk papan.",
@@ -94,7 +97,7 @@ export function RankNotice({ game, onRename }: { game: string; onRename: () => v
   const msg = s?.game === game ? RANK_MSG[s.reason] : undefined;
   if (!s || !msg) return null;
   return (
-    <p role="status" className={"w-[min(94vw,420px)] text-center text-xs " + (s.reason === "ok" || s.reason === "sending" ? "text-[var(--dim)]" : "text-red-500")}>
+    <p role="status" className={"w-[min(94vw,420px)] text-center text-xs " + (["ok", "ok-sum", "ok-max", "used", "sending"].includes(s.reason) ? "text-[var(--dim)]" : "text-red-500")}>
       {msg}{" "}
       {s.reason === "taken" && (
         <button type="button" onClick={onRename} className="underline underline-offset-4">
@@ -105,10 +108,17 @@ export function RankNotice({ game, onRename }: { game: string; onRename: () => v
   );
 }
 
+/** Panel yang terbuka dimuat ulang sesering ini supaya skor pemain lain ikut tampil. */
+const REFRESH_MS = 20_000;
+
 /** Panel peringkat 10 teratas untuk satu game; game bertingkat punya tab Total + per tingkat. */
 export function Leaderboard({ game, onRename }: { game: string; onRename: () => void }) {
   const me = usePlayerName();
-  const [level, setLevel] = useState<string | null>(null);
+  // Panel baru dirender setelah tombolnya ditekan (tidak pernah saat SSR), jadi aman membaca skor terakhir di sini.
+  const [level, setLevel] = useState<string | null>(() => {
+    const last = getLastScore();
+    return last?.game === game ? (last.level ?? null) : null;
+  });
   const [state, setState] = useState<{ key: string; entries: Entry[] | "error" } | null>(null);
   const levels = isGame(game) ? GAMES[game].levels : undefined;
   const lv = level && levels && Object.hasOwn(levels, level) ? level : null;
@@ -118,18 +128,25 @@ export function Leaderboard({ game, onRename }: { game: string; onRename: () => 
   useEffect(() => {
     const cb = () => setTick((t) => t + 1);
     window.addEventListener(SCORE_EVENT, cb);
-    return () => window.removeEventListener(SCORE_EVENT, cb);
+    const id = window.setInterval(() => document.visibilityState === "visible" && cb(), REFRESH_MS);
+    return () => {
+      window.removeEventListener(SCORE_EVENT, cb);
+      window.clearInterval(id);
+    };
   }, []);
 
   useEffect(() => {
     if (!isGame(game)) return;
     let live = true;
-    // Setelah skor sendiri terkirim (tick > 0) lewati salinan CDN supaya skor baru langsung tampil.
-    const q = `game=${game}${lv ? `&level=${lv}` : ""}${tick ? `&fresh=${tick}` : ""}`;
+    // Baru saja mengirim skor (juga sebelum panel dibuka): lewati salinan CDN supaya skor baru langsung tampil.
+    const last = getLastScore();
+    const fresh = last?.game === game && Date.now() - last.at < 60_000;
+    const q = `game=${game}${lv ? `&level=${lv}` : ""}${fresh ? `&fresh=${last.at}` : ""}`;
     fetch(`/api/leaderboard?${q}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((d: { entries: Entry[] }) => live && setState({ key, entries: d.entries }))
-      .catch(() => live && setState({ key, entries: "error" }));
+      // Muat ulang berkala yang gagal tidak menghapus papan yang sudah tampil.
+      .catch(() => live && setState((s) => (s?.key === key && s.entries !== "error" ? s : { key, entries: "error" })));
     return () => {
       live = false;
     };

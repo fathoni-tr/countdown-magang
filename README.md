@@ -81,7 +81,7 @@ The countdown, quotes, chat, and all game logic need **no environment variables*
 
 Without the Supabase pair, leaderboards and Krillion answers live in server memory: they reset when the process restarts and are not shared between serverless instances. With them, set up the database once:
 
-1. Before deploying, in the Supabase SQL editor, run `supabase/verified-runs.sql` (verified leaderboard) and `supabase/krillion.sql` (Krillion answers). Both are safe to run repeatedly.
+1. Before deploying, in the Supabase SQL editor, run `supabase/verified-runs.sql` (verified leaderboard) and `supabase/krillion.sql` (Krillion answers). Both are safe to run repeatedly; run `verified-runs.sql` again when it changes (Krillion's cumulative Total needs the current version).
 2. Add both variables to the deployment environment and redeploy.
 3. Upgrading from the old leaderboard: after deploying, run `supabase/import-old-scores.sql`. It copies every old score into the new board (nothing is deleted; the old `leaderboard` table stays as an archive), skips only the known fake `Lab AP` rows, and drops the old `submit_score` function that accepted raw scores and the old `submit_run` without name ownership.
 4. Blocking a cheater: add the name to `supabase/purge-cheaters.sql` and run it. The name goes into `banned_names` (every later submission is answered `banned`) and all its scores are deleted.
@@ -183,6 +183,7 @@ lib/
   runs/guess.ts        Sealed-round helper for "one answer in N guesses" games
   runs/bank.ts         Server-only question banks, read from the `soal` branch (fallback: runs/data/)
   http.ts              Capped body reads and per-IP rate limiting for API routes
+  krillion-round.ts    Krillion prompts and round picking, safe for the browser (no answers)
   krillion-store.ts    Krillion answer storage: Supabase or memory
   game-list.ts         Game ids, names, categories, and links
   games.ts             Shared game logic (2048, Furdle, Block Blast, Minesweeper)

@@ -22,6 +22,7 @@ import {
   tierOf,
   validKey,
 } from "../lib/krillion";
+import { QUESTIONS } from "../lib/krillion-round";
 import { _resetMemory, known, standing, submit, top } from "../lib/krillion-store";
 import { POST } from "../app/api/krillion/route";
 
@@ -112,6 +113,9 @@ assert.equal(dayIndex(Date.UTC(2025, 0, 1, 0, 0)), 0);
 assert.equal(dayIndex(Date.UTC(2025, 0, 1, 16, 59)), 0);
 assert.equal(dayIndex(Date.UTC(2025, 0, 1, 17, 0)), 1); // 00:00 WIB
 
+// daftar soal untuk klien = daftar lengkap di server, urutan sama (soal harian bergantung padanya)
+assert.deepEqual(QUESTIONS, PROMPTS.map(({ id, text }) => ({ id, text })));
+
 // integritas seed
 assert.deepEqual(SEED_DUPES, []);
 assert.deepEqual(ALIAS_ERRORS, []);
@@ -125,13 +129,16 @@ assert.equal(canonical("buah", "tidak ada"), "tidak ada");
 assert.equal(canonical("olahraga", "bulutangkis"), "bulu tangkis");
 assert.equal(canonical("buah", "buah semangka"), "semangka");
 assert.equal(canonical("buah", "semangkaa"), "semangka");
+assert.equal(canonical("gunung", "gunung kerinci"), "kerinci");
+assert.equal(canonical("merek-kendaraan", "mobil avanza"), "avanza");
+assert.equal(canonical("benda-merah", "mobil avanza"), "mobil avanza"); // hanya di soal yang cocok
 assert.equal(canonical("buah", "mang"), "mang"); // terlalu pendek untuk ditebak
 assert.ok(PROMPTS.length >= 25, `prompt: ${PROMPTS.length}`);
 assert.equal(new Set(PROMPTS.map((p) => p.id)).size, PROMPTS.length);
 for (const p of PROMPTS) {
   const keys = Object.keys(p.seeds);
   // Data inti + lib/krillion-data: cukup lengkap supaya jawaban wajar langsung dikenal.
-  assert.ok(keys.length >= 120 && keys.length <= 600, `${p.id}: ${keys.length}`);
+  assert.ok(keys.length >= 120 && keys.length <= 1000, `${p.id}: ${keys.length}`);
   for (const k of keys) {
     assert.equal(normalize(k), k, `${p.id}/${k} tidak baku`);
     assert.ok(validKey(k), `${p.id}/${k} tidak sah`);
@@ -211,6 +218,10 @@ async function route() {
   assert.equal((await post("buahkhayal")).body.status, "unknown");
   assert.equal((await known("buah", "buahkhayal")).known, true);
   assert.equal((await post("buahkhayal")).body.status, "ok");
+
+  // jawaban resmi tidak kena filter kata kasar: "anjing" memang hewan (di soal lain tetap ditolak)
+  for (const [prompt, a] of [["hewan-peliharaan", "anjing"], ["hewan-kaki-empat", "Monyet"], ["serangga", "jangkrik"]] as const)
+    assert.equal((await post(a, {}, prompt)).body.status, "ok", a);
 
   // kata kasar / tidak sah tidak disimpan
   assert.equal((await post("anjing")).body.reason, "bad-word");

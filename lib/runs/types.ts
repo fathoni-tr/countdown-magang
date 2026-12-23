@@ -30,9 +30,11 @@ export type RunCtx = {
   ageMs: number;
 };
 
+export type RunMode = "max" | "add" | "sum";
+
 export type RunResult = {
   /**
-   * mode "max": skor ronde ini (papan menyimpan yang tertinggi).
+   * mode "max" / "sum": skor ronde ini (papan "max" menyimpan yang tertinggi).
    * mode "add": tambahan untuk total pemain (biasanya 1 = menang, 0 = kalah/tidak dihitung).
    */
   score: number;
@@ -100,8 +102,11 @@ export type SealedSpec = {
 export type Verifier = {
   /** Ada = ronde tersegel (lihat SealedSpec). */
   sealed?: SealedSpec;
-  /** "max" = game poin/level (simpan tertinggi). "add" = game menang-kalah (jumlahkan kemenangan). */
-  mode: "max" | "add";
+  /**
+   * "max" = game poin/level (simpan tertinggi). "add" = game menang-kalah (jumlahkan kemenangan).
+   * "sum" = papan Total menjumlahkan poin semua ronde, papan tingkat menyimpan ronde terbaik.
+   */
+  mode: RunMode;
   /**
    * Plafon per pemain per 24 jam untuk game ini (default 200): kiriman terverifikasi, dan untuk ronde
    * tersegel juga ronde yang DIMULAI (ronde gagal yang tidak dikirim tetap dihitung). Membatasi

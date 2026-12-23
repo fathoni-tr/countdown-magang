@@ -1,5 +1,6 @@
 // Krillion: sebutkan jawaban langka, makin sedikit pemain yang menjawab sama, makin besar poinnya.
-// Berkas ini murni data + logika (aman dipakai klien dan server). Penyimpanan: lib/krillion-store.ts.
+// Berkas ini kunci jawaban + penilaian (server dan tes saja; besar). Klien memakai lib/krillion-round.ts.
+// Penyimpanan: lib/krillion-store.ts.
 
 import { EXTRA as EXTRA_1 } from "./krillion-data/part1";
 import { EXTRA as EXTRA_2 } from "./krillion-data/part2";
@@ -8,6 +9,11 @@ import { EXTRA as FIX_1 } from "./krillion-data/fix-1";
 import { EXTRA as FIX_2 } from "./krillion-data/fix-2";
 import { EXTRA as FIX_3 } from "./krillion-data/fix-3";
 import { EXTRA as FIX_4 } from "./krillion-data/fix-4";
+import { EXTRA as MORE_1 } from "./krillion-data/more-1";
+import { EXTRA as MORE_2 } from "./krillion-data/more-2";
+import { EXTRA as MORE_3 } from "./krillion-data/more-3";
+import { EXTRA as MORE_4 } from "./krillion-data/more-4";
+import { EXTRA as MORE_5 } from "./krillion-data/more-5";
 import { NEW as NEW_1 } from "./krillion-data/new-1";
 import { NEW as NEW_2 } from "./krillion-data/new-2";
 import { NEW as NEW_3 } from "./krillion-data/new-3";
@@ -16,103 +22,9 @@ import { NEW as NEW_5 } from "./krillion-data/new-5";
 import { NEW as NEW_6 } from "./krillion-data/new-6";
 import { NEW as NEW_7 } from "./krillion-data/new-7";
 import { NEW as NEW_8 } from "./krillion-data/new-8";
+import { dailyRound as dailyQuestions, MAX_POINTS, normalize, pickRound as pickQuestions } from "./krillion-round";
 
-/** Batas lama jumlah jawaban per prompt (dipertahankan untuk kompatibilitas). */
-export const MAX_ANSWERS = 10;
-export const MAX_POINTS = 100;
-/** Satu ronde = sekian prompt acak berbeda, satu jawaban per prompt. */
-export const ROUND_PROMPTS = 7;
-/** Skor ronde tertinggi yang mungkin (7 x 100 = 700). */
-export const MAX_ROUND_SCORE = ROUND_PROMPTS * MAX_POINTS;
-
-/* ---------------------------------------------------------------- penyelaman */
-
-/** Meter per poin: 5 poin -> 50 m, 100 poin -> 1000 m (tambahan kedalaman per jawaban). */
-export const METERS_PER_POINT = 10;
-export const MAX_DEPTH = MAX_POINTS * METERS_PER_POINT;
-/** Kedalaman terdalam satu ronde: tiap jawaban menambah kedalaman, tidak kembali ke permukaan. */
-export const MAX_DIVE = ROUND_PROMPTS * MAX_DEPTH;
-
-/** Kedalaman (m) untuk sejumlah poin. Monoton naik, dijepit 0..MAX_DEPTH. */
-export const depthOf = (pts: number): number =>
-  Math.round(Math.min(MAX_POINTS, Math.max(0, Number.isFinite(pts) ? pts : 0)) * METERS_PER_POINT);
-
-/** Tekanan air dalam kelipatan tekanan permukaan (1 atm tiap 10 m). */
-export const pressureAt = (m: number): number => Math.round(Math.max(0, m) / 10 + 1);
-
-export type Tier = { name: string; from: number; color: string };
-
-/** Tingkat kelangkaan satu jawaban menurut tambahan kedalamannya (m), urut naik. */
-export const TIERS: Tier[] = [
-  { name: "PERMUKAAN", from: 0, color: "#7dd3fc" },
-  { name: "PERENANG", from: 100, color: "#34d399" },
-  { name: "PENYELAM", from: 250, color: "#facc15" },
-  { name: "PEMBURU DALAM", from: 500, color: "#fb923c" },
-  { name: "LEGENDA PALUNG", from: 750, color: "#f43f5e" },
-];
-
-export function tierOf(depth: number): Tier {
-  let t = TIERS[0];
-  for (const x of TIERS) if (depth >= x.from) t = x;
-  return t;
-}
-
-/** Zona laut sungguhan menurut kedalaman total ronde (m), digambar sebagai garis di laut. */
-export const ZONES: Tier[] = [
-  { name: "ZONA SENJA", from: 200, color: "#38bdf8" },
-  { name: "ZONA TENGAH MALAM", from: 1000, color: "#818cf8" },
-  { name: "ZONA ABISAL", from: 4000, color: "#c084fc" },
-  { name: "ZONA HADAL", from: 6000, color: "#f43f5e" },
-];
-
-/** Catatan kecil yang muncul di laut pada kedalaman total tertentu (m), urut naik. */
-export const DEPTH_FACTS: { m: number; text: string }[] = [
-  { m: 10, text: "Tekanan sudah 2× permukaan" },
-  { m: 40, text: "Batas penyelam rekreasi" },
-  { m: 100, text: "Cahaya matahari mulai redup" },
-  { m: 200, text: "Zona senja — tumbuhan tak bisa berfotosintesis" },
-  { m: 332, text: "Rekor selam scuba manusia" },
-  { m: 500, text: "Penguin kaisar menyelam sedalam ini" },
-  { m: 600, text: "Kapal selam militer jarang turun lebih dalam" },
-  { m: 800, text: "Ikan lentera memancarkan cahayanya sendiri" },
-  { m: 1000, text: "Zona tengah malam — tanpa cahaya matahari" },
-  { m: 1500, text: "Cumi-cumi vampir hidup di kegelapan ini" },
-  { m: 2250, text: "Paus sperma menyelam memburu cumi raksasa" },
-  { m: 2992, text: "Rekor selam paus paruh Cuvier" },
-  { m: 3800, text: "Bangkai kapal Titanic beristirahat di sini" },
-  { m: 4000, text: "Zona abisal — air nyaris membeku" },
-  { m: 5000, text: "Ikan tripod berdiri di atas lumpur dasar laut" },
-  { m: 6000, text: "Zona hadal — palung terdalam di Bumi" },
-  { m: 7000, text: "Palung Jawa, titik terdalam Samudra Hindia" },
-];
-
-/** Pilih n prompt acak berbeda (Fisher-Yates parsial). */
-export function pickRound(rand: () => number = Math.random, n = ROUND_PROMPTS): Prompt[] {
-  const a = PROMPTS.slice();
-  const k = Math.min(n, a.length);
-  for (let i = 0; i < k; i++) {
-    const j = i + Math.floor(rand() * (a.length - i));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a.slice(0, k);
-}
-
-/** Bentuk baku jawaban: huruf kecil, hanya huruf + spasi tunggal, maks 30 karakter. */
-export function normalize(answer: string): string {
-  return answer
-    .normalize("NFKC")
-    .toLowerCase()
-    // Penulisan ulang ala chat: "kupu2" -> "kupu kupu".
-    .replace(/(\p{L}+)2(?!\p{L}|\d)/gu, "$1 $1")
-    .replace(/[^\p{L} ]+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 30)
-    .trim();
-}
-
-/** Jawaban sah: 2-30 karakter, huruf/spasi. */
-export const validKey = (k: string) => /^[\p{L}]+( [\p{L}]+)*$/u.test(k) && k.length >= 2 && k.length <= 30;
+export * from "./krillion-round";
 
 /**
  * Poin berbasis porsi (share = count/total) pada skala logaritmik:
@@ -213,7 +125,7 @@ export const PROMPTS: Prompt[] = [
 
 /* ---------------------------------------------------------------- data tambahan + alias */
 
-// lib/krillion-data/: part*.ts + fix-*.ts = jawaban tambahan ("jawaban:jumlah|...") dan alias
+// lib/krillion-data/: part*.ts + fix-*.ts + more-*.ts = jawaban tambahan ("jawaban:jumlah|...") dan alias
 // ("varian>baku|...") untuk prompt yang sudah ada; new-*.ts = prompt baru lengkap. Jumlah memakai skala
 // yang sama dengan daftar inti. Beberapa berkas boleh mengisi prompt yang sama (digabung).
 
@@ -222,7 +134,7 @@ type Extra = { extra: string; aliases: string };
 /** Alias yang tidak sah (target tidak ada / bentrok dengan jawaban). Harus kosong; dicek tests/test-krillion.ts. */
 export const ALIAS_ERRORS: string[] = [];
 
-const sources: Record<string, Extra>[] = [EXTRA_1, EXTRA_2, EXTRA_3, FIX_1, FIX_2, FIX_3, FIX_4];
+const sources: Record<string, Extra>[] = [EXTRA_1, EXTRA_2, EXTRA_3, FIX_1, FIX_2, FIX_3, FIX_4, MORE_1, MORE_2, MORE_3, MORE_4, MORE_5];
 const pending: Record<string, Extra[]> = {};
 const queue = (id: string, x: Extra) => (pending[id] ??= []).push(x);
 
@@ -269,6 +181,29 @@ for (const [id, list] of Object.entries(pending)) {
 
 /** Kata pengantar yang sering diketik di depan jawaban: "buah apel", "si kancil", "nama hewan kucing". */
 const FILLER = new Set(["buah", "hewan", "si", "sang", "nama", "jenis", "kota", "negara", "sayur", "bunga", "namanya", "yaitu", "itu"]);
+/** Kata pengantar yang hanya wajar di soal tertentu: "gunung kerinci", "mobil avanza", "tari piring". */
+const PROMPT_FILLER: Record<string, string[]> = {
+  gunung: ["gunung"],
+  pulau: ["pulau", "kepulauan"],
+  pohon: ["pohon"],
+  "jenis-burung": ["burung"],
+  "hewan-terbang": ["burung"],
+  "ikan-air-tawar": ["ikan"],
+  "sungai-danau": ["sungai", "danau", "kali", "telaga", "situ", "waduk"],
+  transportasi: ["mobil", "motor"],
+  "merek-kendaraan": ["mobil", "motor"],
+  "tarian-daerah": ["tari", "tarian"],
+  "bahasa-daerah": ["bahasa", "suku"],
+  "bahasa-dunia": ["bahasa"],
+  kabupaten: ["kabupaten"],
+  kerajaan: ["kerajaan", "kesultanan", "dinasti"],
+  penyakit: ["penyakit", "sakit"],
+  obat: ["obat"],
+  dewa: ["dewa", "dewi"],
+  "batu-mineral": ["batu"],
+  "genre-musik": ["musik"],
+  "jajanan-pasar": ["kue"],
+};
 
 /** Jarak edit Damerau (transposisi bertetangga dihitung 1), cukup untuk selisih 1 huruf. */
 function within1(a: string, b: string): boolean {
@@ -298,7 +233,7 @@ function loose(id: string, key: string): string | undefined {
   const seeds = PROMPT_BY_ID[id].seeds;
   const words = key.split(" ");
   // "buah apel" / "si kancil" -> kata pengantar dibuang.
-  while (words.length > 1 && FILLER.has(words[0])) {
+  while (words.length > 1 && (FILLER.has(words[0]) || PROMPT_FILLER[id]?.includes(words[0]))) {
     words.shift();
     const rest = words.join(" ");
     if (rest in seeds) return rest;
@@ -328,47 +263,8 @@ export const canonical = (promptId: string, key: string): string => {
   return loose(promptId, key) ?? key;
 };
 
-/* ---------------------------------------------------------------- soal harian */
+/* ---------------------------------------------------------------- ronde */
 
-const mulberry32 = (seed: number) => () => {
-  seed = (seed + 0x6d2b79f5) | 0;
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
-
-/** Nomor hari (hari ke-0 = 1 Jan 2025) menurut waktu Jakarta (WIB, UTC+7): ganti soal tiap tengah malam WIB. */
-export const dayIndex = (now = Date.now()): number => Math.floor((now + 7 * 3600_000) / 86_400_000) - 20089;
-
-/**
- * Ronde harian: sama untuk semua pemain pada hari yang sama, beda tiap hari. Soal diambil berurutan dari
- * kocokan seluruh prompt (kocokan baru tiap daftar habis), jadi tidak ada prompt yang berulang sebelum
- * semua prompt lain keluar. Dihitung dari hari ke-0 supaya hasilnya deterministik.
- */
-export function dailyRound(day: number = dayIndex(), n = ROUND_PROMPTS): Prompt[] {
-  const ids = PROMPTS.map((p) => p.id);
-  const k = Math.min(n, ids.length);
-  let epoch = 0;
-  let pool: string[] = [];
-  const refill = (avoid: Set<string>) => {
-    const rand = mulberry32(0x5eed + epoch++);
-    const a = ids.slice();
-    for (let i = a.length - 1; i > 0; i--) {
-      const j = Math.floor(rand() * (i + 1));
-      [a[i], a[j]] = [a[j], a[i]];
-    }
-    // Yang sudah keluar hari ini ditaruh paling belakang supaya tidak dobel dalam satu ronde.
-    pool = [...a.filter((x) => !avoid.has(x)), ...a.filter((x) => avoid.has(x))];
-  };
-  refill(new Set());
-  let today: string[] = [];
-  for (let d = 0; d <= Math.max(0, day); d++) {
-    today = [];
-    while (today.length < k) {
-      if (!pool.length) refill(new Set(today));
-      const x = pool.shift()!;
-      if (!today.includes(x)) today.push(x);
-    }
-  }
-  return today.map((id) => PROMPT_BY_ID[id]);
-}
+/** Ronde (lib/krillion-round.ts) lengkap dengan jawabannya. */
+export const pickRound = (...a: Parameters<typeof pickQuestions>): Prompt[] => pickQuestions(...a).map((q) => PROMPT_BY_ID[q.id]);
+export const dailyRound = (...a: Parameters<typeof dailyQuestions>): Prompt[] => dailyQuestions(...a).map((q) => PROMPT_BY_ID[q.id]);

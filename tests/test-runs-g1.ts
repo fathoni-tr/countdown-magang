@@ -211,7 +211,7 @@ async function guesserFlow() {
   }
   globalThis.fetch = realFetch;
   const res = await submit("geoguesser", tok, "Jujur guesser", { pins: [], score: MAX_TOTAL });
-  assert.deepEqual(await res.json(), { ok: true, score: total }, "skor = poin hitungan server");
+  assert.deepEqual(await res.json(), { ok: true, score: total, keepsBest: true }, "skor = poin hitungan server");
   assert.equal((await stepRes("geoguesser", tok, [0, 0])).status, 409, "lebih dari 5 ronde");
   const t2 = await ticket("geoguesser");
   assert.equal((await stepRes("geoguesser", t2.token, [90, 0])).status, 400, "pin di luar batas");

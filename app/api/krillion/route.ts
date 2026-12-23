@@ -70,7 +70,10 @@ export async function POST(req: Request) {
   const typed = normalize(b.answer);
   const key = canonical(b.prompt, typed);
   if (!validKey(typed) || !validKey(key)) return json({ reason: "invalid" }, 400);
-  if (!validate(typed).ok || !validate(key).ok) return json({ reason: "bad-word" }, 400);
+  // Jawaban bawaan selalu boleh: "anjing" makian di chat, tapi jawaban wajar untuk "hewan peliharaan". Ketikan
+  // lain (termasuk koreksi yang ditolak, karena ketikan aslinya dicatat) tetap disaring.
+  const official = Object.hasOwn(PROMPT_BY_ID[b.prompt].seeds, key) && (key === typed || b.decline !== true);
+  if (!official && (!validate(typed).ok || !validate(key).ok)) return json({ reason: "bad-word" }, 400);
   const ip = clientIp(req.headers);
   if (!allowPost(ip)) return json({ reason: "slow-down" }, 429);
   try {
