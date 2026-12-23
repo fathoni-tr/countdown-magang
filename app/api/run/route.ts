@@ -130,7 +130,14 @@ export async function POST(req: Request) {
     if (status !== "ok") return json({ reason: status }, 409);
     topCache.delete(game);
     if (r.level) topCache.delete(boardId(game, r.level));
-    return json({ ok: true, score: r.score, ...(r.best !== undefined ? { best: r.best } : {}) });
+    return json({
+      ok: true,
+      score: r.score,
+      ...(r.best !== undefined ? { best: r.best } : {}),
+      // Papan "skor tertinggi": klien perlu tahu bahwa ronde yang diterima belum tentu mengubah papan.
+      ...(v.mode === "max" ? { keepsBest: true, ...(r.level ? { level: r.level } : {}) } : {}),
+      ...(v.mode === "sum" ? { addsToTotal: true } : {}),
+    });
   } catch {
     return json({ reason: "unavailable" }, 503);
   }

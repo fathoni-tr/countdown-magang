@@ -1,3 +1,4 @@
+import type { RunMode } from "./runs/types";
 import { shared } from "./shared";
 
 // Leaderboard. Penyimpanan: Supabase Postgres (PostgREST lewat fetch, tanpa dependensi tambahan) kalau
@@ -232,7 +233,7 @@ const rank = (a: Row, b: Row) =>
 
 /**
  * Simpan SATU ronde yang sudah diverifikasi server (lihat supabase/verified-runs.sql, fungsi submit_run).
- * mode "max" = simpan tertinggi, "add" = jumlahkan. Satu (game, pemain, round) dan satu (nonce, round)
+ * mode "max" = simpan tertinggi, "add" = jumlahkan, "sum" = papan total dijumlahkan, papan tingkat tertinggi. Satu (game, pemain, round) dan satu (nonce, round)
  * hanya dihitung sekali; maksimal `cap` ronde per pemain per 24 jam. Dengan `level`, skor juga masuk
  * ke papan tingkat `boardId(game, level)` (ronde & plafon tetap dihitung sekali, di game-nya).
  */
@@ -243,27 +244,35 @@ export async function recordRun(r: {
   key: string;
   round: string;
   nonce: string;
-  mode: "max" | "add";
+  mode: RunMode;
   score: number;
   best?: number;
   cap: number;
   level?: string;
 }): Promise<RunStatus> {
   if (persistent) {
-    const res = await sb("rpc/submit_run", {
-      method: "POST",
-      body: JSON.stringify({
-        p_game: r.game,
-        p_name: r.name,
-        p_key: r.key,
-        p_round: r.round,
-        p_nonce: r.nonce,
-        p_mode: r.mode,
-        p_score: r.score,
-        p_best: r.best ?? null,
-        p_cap: r.cap,
-        p_level: r.level ?? null,
-      }),
+    const submit = (mode: RunMode) =>
+      sb("rpc/submit_run", {
+        method: "POST",
+        body: JSON.stringify({
+          p_game: r.game,
+          p_name: r.name,
+          p_key: r.key,
+          p_round: r.round,
+          p_nonce: r.nonce,
+          p_mode: mode,
+          p_score: r.score,
+          p_best: r.best ?? null,
+          p_cap: r.cap,
+          p_level: r.level ?? null,
+        }),
+      });
+    const res = await submit(r.mode).catch((e: unknown) => {
+      // submit_run lama belum kenal "sum" dan menolak tanpa menyimpan apa pun: skor pemain tetap masuk
+      // sebagai skor tertinggi sampai supabase/verified-runs.sql dijalankan ulang.
+      if (r.mode !== "sum" || !(e instanceof Error) || e.message !== "supabase 400") throw e;
+      console.error("[leaderboard] submit_run belum kenal mode sum; jalankan ulang supabase/verified-runs.sql");
+      return submit("max");
     });
     const s = (await res.json()) as unknown;
     if (s === "ok" || s === "used" || s === "capped" || s === "banned" || s === "taken") return s;
@@ -287,12 +296,13 @@ export async function recordRun(r: {
     for (const board of r.level ? [r.game, boardId(r.game, r.level)] : [r.game]) {
       const g = mem.get(board) ?? mem.set(board, new Map()).get(board)!;
       const cur = g.get(k);
+      const add = r.mode === "add" || (r.mode === "sum" && board === r.game);
       const best = cur?.best == null ? (r.best ?? null) : r.best === undefined ? cur.best : Math.min(cur.best, r.best);
       g.set(k, {
         name: r.name,
-        score: !cur ? r.score : r.mode === "add" ? cur.score + r.score : Math.max(cur.score, r.score),
+        score: !cur ? r.score : add ? cur.score + r.score : Math.max(cur.score, r.score),
         best,
-        at: cur && r.mode === "max" && r.score <= cur.score && best === cur.best ? cur.at : now,
+        at: cur && !add && r.score <= cur.score && best === cur.best ? cur.at : now,
       });
     }
   }

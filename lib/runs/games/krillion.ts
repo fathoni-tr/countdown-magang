@@ -16,7 +16,7 @@ const MIN_MS_PER_PROMPT = 1500;
 const MIN_MS_PER_ANSWER = 1000;
 
 export const verifier: Verifier | null = {
-  mode: "max",
+  mode: "sum",
   dailyCap: 50,
   maxBytes: 4096,
   async verify(data, ctx) {

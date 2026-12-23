@@ -23,7 +23,7 @@ function playerKey(): string {
 
 export const RANK_EVENT = "player-rank-status";
 let rank: { game: string; reason: string } | null = null;
-/** Nasib ronde terakhir di papan: "ok" = masuk, "sending", atau alasan tidak masuk; null = belum ada kabar. */
+/** Nasib ronde terakhir di papan: "ok" / "ok-sum" / "ok-max" = masuk, "sending", atau alasan tidak masuk; null = belum ada kabar. */
 export const getRankStatus = () => rank;
 function setRankStatus(game: string, reason?: string): void {
   rank = reason ? { game, reason } : null;
@@ -33,8 +33,15 @@ function setRankStatus(game: string, reason?: string): void {
 /** Tiket ronde baru sudah di tangan: bilang di AWAL kalau ronde ini lokal, atau hapus kabar ronde lama. */
 export function announceTicket(t: RunTicket): void {
   if (!t.token) setRankStatus(t.game, "offline");
-  else if (rank && ["ok", "sending", "offline", "failed"].includes(rank.reason)) setRankStatus(t.game);
+  else if (rank && ["ok", "ok-sum", "ok-max", "used", "sending", "offline", "failed"].includes(rank.reason)) setRankStatus(t.game);
 }
+
+/**
+ * Skor terakhir yang diterima server selama halaman ini terbuka. `level` hanya untuk game "skor tertinggi":
+ * panel peringkat yang dibuka sesudahnya langsung ke papan itu, karena papan Total bisa saja tidak berubah.
+ */
+let lastScore: { game: string; level?: string; at: number } | null = null;
+export const getLastScore = () => lastScore;
 
 export function setName(n: string): void {
   store.set(NAME_KEY, n);
@@ -175,18 +182,21 @@ export async function submitRun(t: RunTicket, data: unknown): Promise<RunReply |
         // Browser menolak keepalive untuk body > 64 KB; rekaman sepanjang itu dikirim biasa.
         keepalive: body.length < 60_000,
       });
-      const reply = (await r.json().catch(() => ({}))) as { score?: number; best?: number; reason?: string };
+      const reply = (await r.json().catch(() => ({}))) as { score?: number; best?: number; keepsBest?: boolean; addsToTotal?: boolean; level?: string; reason?: string };
       if (r.ok) {
+        lastScore = { game: t.game, level: reply.level, at: Date.now() };
         window.dispatchEvent(new Event(SCORE_EVENT));
         // Skor 0 = ronde kalah yang tetap dicatat (mis. Connect); tidak ada yang perlu dikabarkan.
-        setRankStatus(t.game, reply.score ? "ok" : undefined);
+        setRankStatus(t.game, reply.score ? (reply.addsToTotal ? "ok-sum" : reply.keepsBest ? "ok-max" : "ok") : undefined);
         return { ok: true, score: reply.score ?? 0, best: reply.best };
       }
       reason = reply.reason ?? String(r.status);
       if (reason === "used") {
-        // Percobaan sebelumnya sudah tersimpan, hanya balasannya yang hilang.
+        // attempt > 0: percobaan sebelumnya sudah tersimpan, hanya balasannya yang hilang. Percobaan pertama:
+        // soal ini memang sudah pernah dihitung (mis. soal harian yang dimainkan lagi).
+        lastScore = { game: t.game, at: Date.now() };
         window.dispatchEvent(new Event(SCORE_EVENT));
-        setRankStatus(t.game, attempt ? "ok" : undefined);
+        setRankStatus(t.game, attempt ? "ok" : "used");
         return { ok: false, reason };
       }
       if (r.status < 500 && reason !== "slow-down") break;

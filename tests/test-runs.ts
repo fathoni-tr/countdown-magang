@@ -17,7 +17,7 @@ import {
 } from "../lib/snake";
 import { checkTicket, issueTicket } from "../lib/runs/ticket";
 import { VERIFIERS } from "../lib/runs/registry";
-import { GAMES, boardId, isLevel, recordRun, top } from "../lib/leaderboard";
+import { GAMES, boardId, isLevel, recordRun, top, topCache } from "../lib/leaderboard";
 import { limiter } from "../lib/http";
 import { GET as runGET, POST as runPOST } from "../app/api/run/route";
 import { GET as lbGET } from "../app/api/leaderboard/route";
@@ -72,6 +72,16 @@ async function testStore() {
   assert.deepEqual(await top(boardId("connectfour", "mudah")), [{ name: "Dodi", score: 1, best: null }]);
   assert.deepEqual(await top(boardId("connectfour", "sulit")), [{ name: "Dodi", score: 1, best: null }]);
   assert.deepEqual(await top(boardId("connectfour", "sedang")), []);
+  // mode sum (Krillion): total bertambah tiap ronde, papan tingkat hanya berubah kalau rekornya pecah.
+  const sum = { game: "krillion", mode: "sum" as const, cap: 100, key: "k", name: "Gita" };
+  await recordRun({ ...sum, round: "g1", nonce: "g1", score: 200, level: "harian" });
+  await recordRun({ ...sum, round: "g2", nonce: "g2", score: 150, level: "harian" });
+  await recordRun({ ...sum, round: "g3", nonce: "g3", score: 90, level: "latihan" });
+  assert.equal(await recordRun({ ...sum, round: "g3", nonce: "g3", score: 90, level: "latihan" }), "used");
+  assert.deepEqual((await top("krillion")).map((e) => e.score), [440], "total = jumlah semua ronde");
+  assert.deepEqual((await top(boardId("krillion", "harian"))).map((e) => e.score), [200], "harian = terbaik");
+  assert.deepEqual((await top(boardId("krillion", "latihan"))).map((e) => e.score), [90]);
+  assert.equal(VERIFIERS.krillion!.mode, "sum");
   // Memory: langkah tidak sebanding antar ukuran, jadi hanya ada di papan ukurannya, bukan di total.
   const mm = { game: "memory", mode: "add" as const, cap: 100, key: "k" };
   await recordRun({ ...mm, name: "Eka", round: "e1", nonce: "e1", score: 1, best: 30, level: "6x4" });
@@ -179,7 +189,7 @@ async function testRoute() {
   assert.equal((await post("snake", { token, name: "jujur", data: honest }, "https://evil.example")).status, 403, "lintas situs");
   const r = await post("snake", { token, name: "jujur", data: honest, score: 999 });
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { ok: true, score: 1 }, "skor = hasil putar ulang, field score diabaikan");
+  assert.deepEqual(await r.json(), { ok: true, score: 1, keepsBest: true, level: "kecil" }, "skor = hasil putar ulang, field score diabaikan");
   assert.equal((await post("snake", { token, name: "jujur", data: honest })).status, 409, "tiket sekali pakai");
   assert.equal((await post("snake", { token, name: "lain", data: honest })).status, 409, "tiket tidak bisa dipakai nama lain");
 
@@ -200,6 +210,15 @@ async function testRoute() {
   const lb = (q: string) => lbGET(new Request(`http://countdown.test/api/leaderboard?${q}`));
   const ok = await lb("game=snake");
   assert.match(ok.headers.get("cache-control") ?? "", /s-maxage=/);
+  assert.doesNotMatch(ok.headers.get("cache-control") ?? "", /stale-while-revalidate/, "papan tidak boleh basi sampai semenit");
+  assert.equal((await lb("game=snake&fresh=1")).headers.get("cache-control"), "no-store", "fresh tidak lewat CDN");
+  {
+    // Instance lain masih memegang salinan 2 detik lalu: permintaan biasa memakainya, fresh membaca ulang.
+    topCache.set("snake", { at: Date.now() - 2000, entries: [] });
+    const names = async (q: string) => ((await (await lb(q)).json()) as { entries: { name: string }[] }).entries.map((e) => e.name);
+    assert.deepEqual(await names("game=snake"), []);
+    assert.deepEqual(await names("game=snake&fresh=2"), ["jujur"]);
+  }
   assert.equal((await lb("game=connectfour&level=mudah")).status, 200);
   assert.equal((await lb("game=connectfour&level=ekstrem")).status, 400, "tingkat asing");
   assert.equal((await lb("game=snake&level=mudah")).status, 400, "game tanpa tingkat");

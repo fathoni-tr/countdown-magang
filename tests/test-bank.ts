@@ -156,7 +156,7 @@ async function main() {
     total += r.body.feedback.points;
     token = r.body.token;
   }
-  assert.deepEqual((await post("", { token })).body, { ok: true, score: total });
+  assert.deepEqual((await post("", { token })).body, { ok: true, score: total, keepsBest: true });
   sp.minStepMs = min;
   console.log("test-bank OK", IDS.map((g) => `${g} ${BUNDLED[g].length}`).join(", "));
 }

@@ -200,7 +200,7 @@ async function testSealed(game: WordGame) {
     const name = `Jujur-${game.slice(0, 5)}`;
     who = name;
     const r1 = await post(game, { token: a.token, name, data: { words, score: 999 } });
-    assert.deepEqual(r1.body, { ok: true, score: SCORE[game](words.slice(0, 2)) }, `${game}: skor dari token, data klien diabaikan`);
+    assert.deepEqual(r1.body, { ok: true, score: SCORE[game](words.slice(0, 2)), keepsBest: true }, `${game}: skor dari token, data klien diabaikan`);
     assert.equal((await post(game, { token: a.token, name })).status, 409, `${game}: jumlah sama dikirim ulang`);
     if (game === "combinations") assert.equal((await post(game, { token: a.token, name: "Lain" })).status, 409, "tiket sudah dipakai");
 
@@ -220,7 +220,7 @@ async function testSealed(game: WordGame) {
       assert.deepEqual(e.fbs[3]!.feedback, { k: "end", all: ew }, "waktu habis: daftar kata dibuka");
       assert.ok(e.fbs.slice(0, 3).every((x) => !("all" in x.feedback)), "daftar kata tidak dibuka sebelum selesai");
       assert.equal((await step(game, e.token, ew[3])).status, 409, "kata setelah waktu habis");
-      assert.deepEqual((await post(game, { token: e.token, name: "Kombo" })).body, { ok: true, score: SCORE[game](ew.slice(0, 3)) });
+      assert.deepEqual((await post(game, { token: e.token, name: "Kombo" })).body, { ok: true, score: SCORE[game](ew.slice(0, 3)), keepsBest: true });
       assert.equal((await post(game, { token: e.token, name: "Kombo" })).status, 409, "satu tiket = satu kiriman");
       const late = oldToken(game, 3 * 60_000);
       const lw = LIST[game](seedOf(game, late));
@@ -236,13 +236,13 @@ async function testSealed(game: WordGame) {
       assert.equal((await step(game, h.token, END)).status, 400, `${game}: tidak ada menyerah`);
       // Sarang/grid yang sama boleh dikirim lagi saat jumlah kata bertambah.
       const b = await playAll(game, h.token, words.slice(2, 5));
-      assert.deepEqual((await post(game, { token: b.token, name })).body, { ok: true, score: 5 });
+      assert.deepEqual((await post(game, { token: b.token, name })).body, { ok: true, score: 5, keepsBest: true });
       // Semua kata ketemu: ronde selesai, langkah berikutnya ditolak.
       const c = await playAll(game, b.token, words.slice(5));
       assert.equal(c.fbs.at(-1)!.done, true);
       assert.equal((c.fbs.at(-1)!.feedback as { all?: unknown }).all, undefined, `${game}: daftar tidak dibuka`);
       assert.equal((await step(game, c.token, HINT)).status, 409, `${game}: selesai`);
-      assert.deepEqual((await post(game, { token: c.token, name })).body, { ok: true, score: words.length });
+      assert.deepEqual((await post(game, { token: c.token, name })).body, { ok: true, score: words.length, keepsBest: true });
     }
     if (game !== "spellbee") {
       const t3 = await playAll(game, oldToken(game, age), [HINT, HINT, HINT]);

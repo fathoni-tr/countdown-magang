@@ -292,7 +292,7 @@ async function bluepuzzle() {
     assert.equal(r.body.feedback.lv, lv + 1);
     board = hexBoard(r.body.feedback.b, gridSize(lv + 1))!;
     const s = await submit(g, token, "BiruJujur");
-    assert.deepEqual(s.body, { ok: true, score: lv }, `bluepuzzle: skor = level ${lv}`);
+    assert.deepEqual(s.body, { ok: true, score: lv, keepsBest: true }, `bluepuzzle: skor = level ${lv}`);
   }
   assert.equal((await top(g))[0]?.score, 3);
   // Papan tidak selesai: ditolak, sesi tetap.

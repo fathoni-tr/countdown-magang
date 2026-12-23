@@ -160,6 +160,8 @@ revoke all on function public.advance_run(text, integer, text) from public, anon
 -- p_level (boleh null): skor juga masuk papan tingkat `<game>-<level>` (ronde & plafon tetap per game).
 -- Versi lama tanpa p_key sengaja dibiarkan supaya situs yang masih berjalan tidak putus selama deploy;
 -- import-old-scores.sql menghapusnya setelah deploy.
+-- p_mode: 'max' = skor tertinggi, 'add' = jumlahkan, 'sum' = papan total dijumlahkan sedangkan papan tingkat
+-- menyimpan ronde terbaik (Krillion). Skor total yang sudah ada menjadi titik awal penjumlahan.
 create or replace function public.submit_run(
   p_game text, p_name text, p_round text, p_nonce text,
   p_mode text, p_score integer, p_best integer, p_cap integer, p_key text, p_level text default null
@@ -168,8 +170,9 @@ declare
   k text := lower(p_name);
   b text;
   boards text[];
+  adding boolean;
 begin
-  if p_mode not in ('max', 'add') or p_score < 0 or p_cap < 1 then
+  if p_mode not in ('max', 'add', 'sum') or p_score < 0 or p_cap < 1 then
     raise exception 'submit_run: argumen tidak sah';
   end if;
   if exists (select 1 from public.banned_names where name_key = k) then
@@ -207,15 +210,16 @@ begin
 
   if p_score > 0 then
   foreach b in array boards loop
+    adding := p_mode = 'add' or (p_mode = 'sum' and b = p_game);
     insert into public.scores (game, name_key, name, score, best)
     values (b, k, p_name, p_score, p_best)
     on conflict (game, name_key) do update
-      set score = case when p_mode = 'add' then public.scores.score + excluded.score
+      set score = case when adding then public.scores.score + excluded.score
                        else greatest(public.scores.score, excluded.score) end,
           -- LEAST mengabaikan NULL: best hanya turun, dan terisi pertama kali kalau masih kosong.
           best = least(public.scores.best, excluded.best),
           name = excluded.name,
-          updated_at = case when p_mode = 'add'
+          updated_at = case when adding
                               or excluded.score > public.scores.score
                               or excluded.best < public.scores.best
                               or (public.scores.best is null and excluded.best is not null)

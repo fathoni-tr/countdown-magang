@@ -131,7 +131,7 @@ async function warnabeda() {
 
   const done = await submit(g, token, who);
   assert.equal(done.status, 200);
-  assert.deepEqual(done.body, { ok: true, score: 8 }, "warnabeda: skor = level terakhir");
+  assert.deepEqual(done.body, { ok: true, score: 8, keepsBest: true }, "warnabeda: skor = level terakhir");
 
   // Melompat ke level 9 tanpa menyelesaikan 1..8 tidak ada jalannya: tiket baru selalu mulai level 1.
   const fresh = await ticket(g);
