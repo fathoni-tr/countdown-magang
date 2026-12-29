@@ -76,14 +76,17 @@ export const JSON_LD = {
     {
       "@type": "WebSite",
       "@id": `${SITE_URL}/#website`,
-      url: SITE_URL,
-      name: HEADING,
+      // Sumber utama "nama situs" di hasil Google. Samakan dengan og:site_name
+      // supaya Google yakin memakainya, bukan "Vercel".
+      url: `${SITE_URL}/`,
+      name: SITE_NAME,
       alternateName: [
-        SITE_NAME,
+        HEADING,
         `${SITE_NAME} ${ORG}`,
         `Countdown Intern ${ORG}`,
         `Hitung Mundur Magang ${ORG}`,
         "Intern Countdown",
+        new URL(SITE_URL).host, // cadangan terakhir, sesuai saran Google
       ],
       description: DESCRIPTION,
       inLanguage: "id-ID",
