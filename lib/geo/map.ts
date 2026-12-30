@@ -71,6 +71,28 @@ export function loadWorldLite(): Promise<World> {
   return world110;
 }
 
+/**
+ * Bentuk untuk peta datar (MapLibre): ring yang melompat dari 180 ke -180 (Rusia, Fiji) diteruskan melewati
+ * 180 supaya tidak jadi garis melintang. Ring yang mengelilingi kutub (Antartika) ditutup lewat kutub selatan.
+ */
+export function unwrapShape(s: Shape): Shape {
+  const ring = (r: Position[]): Position[] => {
+    let off = 0;
+    const out = r.map(([lng, lat], i) => {
+      const d = i ? lng - r[i - 1][0] : 0;
+      if (d > 180) off -= 360;
+      else if (d < -180) off += 360;
+      return [lng + off, lat];
+    });
+    return off ? [...out, [out[out.length - 1][0], -90], [out[0][0], -90], out[0]] : out;
+  };
+  const g = s.geometry;
+  return {
+    ...s,
+    geometry: g.type === "Polygon" ? { ...g, coordinates: g.coordinates.map(ring) } : { ...g, coordinates: g.coordinates.map((p) => p.map(ring)) },
+  };
+}
+
 // ---------- jarak & arah ----------
 
 type LatLng = { lat: number; lng: number };

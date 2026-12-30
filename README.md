@@ -329,12 +329,13 @@ This is a non-commercial fan project. It is not affiliated with or endorsed by W
 - CloseWord data: [fastText](https://fasttext.cc) Common Crawl Indonesian vectors (CC BY-SA 3.0) and the same Indonesian word lists above.
 - Geography data: [world-countries](https://www.npmjs.com/package/world-countries) (ODbL) and [world-atlas](https://www.npmjs.com/package/world-atlas) / Natural Earth (public domain). Indonesian provinces: [Indonesia GeoJSON & TopoJSON Maps (38 Provinces)](https://github.com/denyherianto/indonesia-geojson-topojson-maps-with-38-provinces) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); properties removed, province codes corrected). Regencies and cities: Badan Informasi Geospasial (BIG), 2026 Semester 1 edition, via [indonesia-admin-boundaries](https://github.com/dmxsan/indonesia-admin-boundaries) (simplified; not a legal reference for boundaries).
 - GeoGuesser and GeoGuesser Timeline photos: [Wikimedia Commons](https://commons.wikimedia.org/). Each photo keeps its own author and license, shown on its Commons page.
+- GeoGuesser map tiles: [OpenFreeMap](https://openfreemap.org/), © [OpenMapTiles](https://www.openmaptiles.org/), data from [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL).
 - Flag images: [Flagcdn](https://flagcdn.com/) by Flagpedia.
 
 ### Libraries, design, and fonts
 
 - Framework: [Next.js](https://nextjs.org), [React](https://react.dev), and [Tailwind CSS](https://tailwindcss.com) (MIT)
-- Maps: [d3-geo](https://github.com/d3/d3-geo) and [topojson-client](https://github.com/topojson/topojson-client) (ISC)
+- Maps: [d3-geo](https://github.com/d3/d3-geo) and [topojson-client](https://github.com/topojson/topojson-client) (ISC), [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) (BSD-3-Clause)
 - Flip clock: [@leenguyen/react-flip-clock-countdown](https://www.npmjs.com/package/@leenguyen/react-flip-clock-countdown) (MIT)
 - Globe: [cobe](https://github.com/shuding/cobe) (MIT)
 - Confetti: [canvas-confetti](https://github.com/catdad/canvas-confetti) (ISC)

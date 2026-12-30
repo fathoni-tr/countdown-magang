@@ -20,4 +20,7 @@ for (const h of hosts) assert.ok(src.includes(h), `img-src harus mengizinkan ${h
 // Dasar-dasar yang tidak boleh hilang.
 for (const must of ["'self'", "blob:", "data:"]) assert.ok(src.includes(must), `img-src kehilangan ${must}`);
 
+// Peta GeoGuesser (components/games/GeoMap.tsx) mengambil ubin dari sini.
+assert.match(cfg, /"connect-src [^"]*https:\/\/tiles\.openfreemap\.org/, "connect-src harus mengizinkan ubin peta GeoGuesser");
+
 console.log(`semua tes CSP lulus (${hosts.size} domain gambar diizinkan)`);

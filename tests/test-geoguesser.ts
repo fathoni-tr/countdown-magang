@@ -20,6 +20,7 @@ import {
   shuffle,
   totalPoints,
 } from "../lib/geoguesser";
+import { loadWorldLite, ringsOf, unwrapShape } from "../lib/geo/map";
 import { BUNDLED } from "../lib/runs/bank";
 
 const PLACES = [...BUNDLED.geoguesser, ...PRACTICE];
@@ -132,6 +133,15 @@ async function rounds() {
   assert.equal(((await sp.step(seed, "", [], [0, 0], q))!.feedback as RoundF).name, q[0].name);
   assert.deepEqual(await GEOGUESSER.verify({ moves: q.map((p) => [p.lat, p.lng]) }, { seed, issuedAt: 0, now: 1, ageMs: 1, q }), { score: MAX_TOTAL });
 }
+
+// Peta cadangan offline: tidak ada sisi poligon yang melintang dari ujung ke ujung peta.
+void loadWorldLite().then((w) => {
+  for (const s of [...w.shapes.values(), ...w.others].map(unwrapShape))
+    for (const r of ringsOf(s)) {
+      assert.deepEqual(r[0], r[r.length - 1], "ring tertutup");
+      for (let k = 1; k < r.length; k++) assert.ok(Math.abs(r[k][0] - r[k - 1][0]) <= 180 || r[k][1] === -90, "lompatan bujur");
+    }
+});
 
 console.log(`tempat GeoGuesser: ${PLACES.length} (${PLACES.filter((p) => p.country === "ID").length} Indonesia)`);
 void rounds().then(() => console.log("semua tes GeoGuesser lulus"));
