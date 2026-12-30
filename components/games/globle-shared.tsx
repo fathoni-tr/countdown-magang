@@ -13,10 +13,10 @@ type Places<T> = ReadonlyMap<string, T>;
 
 /**
  * Ronde tersegel: jarak batas dihitung server; jawaban hanya dari umpan balik terakhir (menang/menyerah).
- * `focus` = arahkan peta ke tempat yang baru ditebak / jawabannya.
+ * `focus` = arahkan peta ke tempat yang baru ditebak / jawabannya. `opt` = pilihan ronde (kode provinsi).
  */
-export function useGloble<T extends Place>(id: string, verifier: Verifier, places: Places<T>, noun: string, focus: (c: T) => void) {
-  const run = useGuessRun(id, verifier, isGlobleF);
+export function useGloble<T extends Place>(id: string, verifier: Verifier, places: Places<T>, noun: string, focus: (c: T) => void, opt?: string) {
+  const run = useGuessRun(id, verifier, isGlobleF, undefined, opt);
   const { turns, setMsg } = run;
   const order = useMemo(() => turns.map((t) => t.g).filter((g) => g !== GIVE_UP), [turns]); // urutan kronologis
   // Terurut terdekat.
@@ -88,6 +88,8 @@ export function MapButtons({ zoomBy }: { zoomBy: (f: number) => void }) {
   );
 }
 
+const primary = "mt-1 rounded-xl bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]";
+
 /** Hasil / input (children), pesan, daftar tebakan terdekat dulu, dan tombol menyerah. */
 export function GloblePanel<T extends Place>({
   game,
@@ -96,6 +98,7 @@ export function GloblePanel<T extends Place>({
   color,
   onFocus,
   className = "",
+  next,
   children,
 }: {
   game: Game<T>;
@@ -104,6 +107,8 @@ export function GloblePanel<T extends Place>({
   color: (km: number) => string;
   onFocus: (c: T) => void;
   className?: string;
+  /** Langkah setelah ronde selesai, menggantikan "Main lagi" sebagai tombol utama. `only` = tanpa "Main lagi". */
+  next?: { text: string; go: () => void; only?: boolean };
   children: ReactNode;
 }) {
   const { run, order, guesses } = game;
@@ -118,13 +123,20 @@ export function GloblePanel<T extends Place>({
           <div className="text-sm text-[var(--dim)]">{won ? `Ketemu dalam ${order.length} tebakan!` : "Jawabannya:"}</div>
           <div className="font-display text-xl text-[var(--fg)]">{target.name}</div>
           {target.sub && <div className="text-xs text-[var(--dim)]">{target.sub}</div>}
-          <button
-            type="button"
-            onClick={() => void run.newGame()}
-            className="mt-1 rounded-xl bg-[var(--accent)] px-5 py-2 text-sm font-semibold text-[var(--bg)]"
-          >
-            Main lagi
-          </button>
+          {next && (
+            <button type="button" onClick={next.go} className={primary}>
+              {next.text}
+            </button>
+          )}
+          {!next?.only && (
+            <button
+              type="button"
+              onClick={() => void run.newGame()}
+              className={next ? "mt-1 text-sm text-[var(--dim)] underline underline-offset-4 hover:text-[var(--fg)]" : primary}
+            >
+              Main lagi
+            </button>
+          )}
         </div>
       ) : (
         children

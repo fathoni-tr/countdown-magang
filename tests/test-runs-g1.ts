@@ -39,6 +39,10 @@ const fast = (on: boolean) => {
   for (const g of G1) VERIFIERS[g]!.sealed!.minStepMs = on ? 0 : MIN_MS[g];
 };
 
+/** Globle kabupaten dimainkan di satu provinsi (pilihan ronde). */
+const KAB_PROV = "32";
+const KABS = REGENCIES.map((r) => r.code).filter((c) => c.startsWith(KAB_PROV));
+
 let ip = 0;
 /** Kunci browser pemain, dan nama yang diikat ke ronde saat langkah pertama. */
 const KEY = "0".repeat(32);
@@ -46,7 +50,7 @@ const who = "Jujur";
 const H = () => ({ host: "countdown.test", origin: "http://countdown.test", "x-real-ip": `62.0.${ip >> 8}.${++ip & 255}` });
 type Ticket = { token: string; sealed?: boolean; seed?: unknown; view?: unknown };
 type StepJson = { token: string; feedback: { f: unknown; won?: boolean; done?: boolean; answer?: unknown } & Record<string, unknown>; done?: boolean; reason?: string };
-const ticket = async (game: string) => (await (await runGET(new Request(`http://countdown.test/api/run?game=${game}`, { headers: H() }))).json()) as Ticket;
+const ticket = async (game: string) => (await (await runGET(new Request(`http://countdown.test/api/run?game=${game}${game === "globlekab" ? `&o=${KAB_PROV}` : ""}`, { headers: H() }))).json()) as Ticket;
 const stepRes = (game: string, token: string, move: unknown) =>
   stepPOST(new Request(`http://countdown.test/api/run/step?game=${game}`, { method: "POST", body: JSON.stringify({ token, move, name: who, key: KEY }), headers: H() }));
 async function step(game: string, token: string, move: unknown): Promise<StepJson> {
@@ -70,7 +74,7 @@ const guessGames: GuessGame[] = [
   { id: "worldle", max: WORLDLE_MAX, answer: worldleAnswer, all: COUNTRIES.map((c) => c.code) },
   { id: "globle", max: COUNTRIES.length, answer: globleAnswer, all: COUNTRIES.map((c) => c.code) },
   { id: "globleindo", max: PROVINCES.length, answer: globleIndoAnswer, all: PROVINCES.map((p) => p.code) },
-  { id: "globlekab", max: REGENCIES.length, answer: globleKabAnswer, all: REGENCIES.map((r) => r.code) },
+  { id: "globlekab", max: KABS.length, answer: (s) => globleKabAnswer(s, KAB_PROV), all: KABS },
   { id: "flagle", max: 6, answer: (s) => flagleFromSeed(s).code, all: COUNTRIES.map((c) => c.code) },
   { id: "townle", max: 6, answer: townleAnswer, all: CITIES.map((c) => c.name) },
 ];
@@ -227,7 +231,7 @@ async function minStep() {
   // Jeda minimum menurut jam server: langkah pertama langsung setelah tiket ditolak.
   for (const g of G1) {
     const t = await ticket(g);
-    const move = g === "georiddle" ? [0, "ID"] : g === "geoguesser" ? [0, 0] : g === "townle" ? "Jakarta" : g === "globleindo" ? "31" : g === "globlekab" ? "31.71" : "ID";
+    const move = g === "georiddle" ? [0, "ID"] : g === "geoguesser" ? [0, 0] : g === "townle" ? "Jakarta" : g === "globleindo" ? "31" : g === "globlekab" ? "32.71" : "ID";
     const r = await stepRes(g, t.token, move);
     assert.equal(r.status, 429, `${g}: terlalu cepat`);
     assert.equal(((await r.json()) as { reason: string }).reason, "too-fast");
