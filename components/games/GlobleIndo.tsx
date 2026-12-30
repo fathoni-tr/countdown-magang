@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { geoBounds, geoMercator, geoPath } from "d3-geo";
 import type { FeatureCollection } from "geojson";
 import { PlaceInput } from "./CountryInput";
-import { GREEN, GlobleHeader, GloblePanel, MapButtons, useGloble } from "./globle-shared";
+import { GREEN, GlobleHeader, GloblePanel, GlobleTimer, MapButtons, useGloble } from "./globle-shared";
 import { haversineKm, heatColor } from "@/lib/geo/map";
 import { findProvince, loadProvinces, provinceByCode, searchProvinces } from "@/lib/geo/provinces";
 import { loadRegencies, regencyByCode, regencySearch } from "@/lib/geo/regencies";
@@ -188,6 +188,7 @@ export default function GlobleIndo({ level, prov = "", onOver, onNext }: Props) 
   return (
     <div className="flex w-[min(94vw,480px)] flex-col items-center gap-3 md:w-[min(96vw,860px)]">
       <GlobleHeader sub={provName ? `Cari ${noun} misteri di ${provName}` : `Makin merah, makin dekat ke ${noun} misteri`} run={run} />
+      <GlobleTimer game={game} loading={!map && !failed} />
 
       <div className="relative w-full rounded-2xl border border-[var(--line)] bg-[var(--card)] p-2 shadow-sm">
         <svg

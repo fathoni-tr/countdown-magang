@@ -167,14 +167,15 @@ export default function GeoMap(props: Props) {
     return () => marks.forEach((m) => m.remove());
   }, [pin, spot]);
 
-  // Setelah dinilai: tampilkan tebakan dan lokasi asli sekaligus. Ronde baru: kembali ke seluruh dunia.
+  // Setelah dinilai: tampilkan tebakan dan lokasi asli sekaligus (tanpa pin: lokasi asli saja, dari jauh). Ronde baru: kembali ke seluruh dunia.
   useEffect(() => {
     const map = mapRef.current;
-    const p = latest.current.pin;
-    if (!map || !spot || !p) return;
+    if (!map || !spot) return;
+    const guess = latest.current.pin;
+    const p = guess ?? spot;
     map.fitBounds(
       [[Math.min(p.lng, spot.lng), Math.min(p.lat, spot.lat)], [Math.max(p.lng, spot.lng), Math.max(p.lat, spot.lat)]],
-      { padding: 48, maxZoom: 14 },
+      { padding: 48, maxZoom: guess ? 14 : 3 },
     );
     return () => {
       if (mapRef.current === map) map.jumpTo({ center: [0, 20], zoom: MIN_ZOOM });

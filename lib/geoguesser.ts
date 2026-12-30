@@ -91,6 +91,7 @@ export function scorePins(places: readonly Place[], pins: unknown): number | nul
   let total = 0;
   for (let k = 0; k < ROUNDS; k++) {
     const p = pins[k] as unknown;
+    if (p === NO_PIN) continue;
     if (!Array.isArray(p) || p.length !== 2) return null;
     const [lat, lng] = p as unknown[];
     if (typeof lat !== "number" || typeof lng !== "number" || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
@@ -114,7 +115,10 @@ export const isPin = (m: unknown): m is [number, number] =>
   Math.abs(m[0]) <= PIN_LAT &&
   Math.abs(m[1]) <= 180;
 
-/** Hasil satu ronde: jarak & poin pin + lokasi asli tempatnya (dibuka setelah menebak). */
+/** Langkah tanpa pin (waktu habis): 0 poin, lokasi asli tetap dibuka. */
+export const NO_PIN = "?";
+
+/** Hasil satu ronde: jarak & poin pin + lokasi asli tempatnya (dibuka setelah menebak). Tanpa pin: km & poin 0. */
 export type RoundF = { km: number; points: number; lat: number; lng: number; name: string; country: string; page: string };
 
 export const isRoundF = (f: unknown): f is RoundF => {
@@ -138,9 +142,9 @@ export const GEOGUESSER: Verifier = {
     maxMoves: ROUNDS,
     minStepMs: MIN_MS_PER_ROUND,
     step(seed, _opt, moves, move, q) {
-      if (moves.length >= ROUNDS || !isPin(move)) return null;
+      if (moves.length >= ROUNDS || (move !== NO_PIN && !isPin(move))) return null;
       const p = roundPlaces(seed, q)[moves.length];
-      const a = scoreGuess(p, { lat: move[0], lng: move[1] });
+      const a = move === NO_PIN ? { km: 0, points: 0 } : scoreGuess(p, { lat: move[0], lng: move[1] });
       const f: RoundF = { km: a.km, points: a.points, lat: p.lat, lng: p.lng, name: p.name, country: p.country, page: commonsPage(p.photo) };
       return { feedback: f, done: moves.length + 1 >= ROUNDS };
     },
