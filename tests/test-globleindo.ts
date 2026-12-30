@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { PROVINCES, findProvince, loadProvinces, searchProvinces } from "../lib/geo/provinces";
-import { REGENCIES, findRegency, loadRegencies, regencyByCode, searchRegencies } from "../lib/geo/regencies";
+import { REGENCIES, findRegency, loadRegencies, regencyByCode, regencySearch, searchRegencies } from "../lib/geo/regencies";
 import { regionKm } from "../lib/geo/regions";
 import { GIVE_UP } from "../lib/globle";
 import { GLOBLE_INDO, GLOBLE_KAB, INDO_MAX_KM, globleIndoAnswer, globleKabAnswer } from "../lib/globleindo";
@@ -92,5 +92,24 @@ async function regencies() {
   assert.deepEqual(a, { f: regionKm(map, wrong[0], ans), won: false, done: false });
   assert.equal(await sp.step(7, "", [], "32"), null, "kode provinsi ditolak");
   assert.deepEqual(await GLOBLE_KAB.verify({ opt: "", moves: [...wrong, ans] }, { seed: 7, issuedAt: 0, now: 1, ageMs: 1 }), { score: 1, best: 514 });
+
+  // Ronde kabupaten dibatasi satu provinsi: pilihan ronde wajib kode provinsi, jawaban & tebakan hanya di dalamnya.
+  assert.equal(sp.opt!("34"), "34");
+  for (const bad of ["", "3", "34.01", "99"]) assert.equal(sp.opt!(bad), null, `pilihan "${bad}" ditolak`);
+  for (const p of PROVINCES) {
+    const all = codes.filter((c) => c.startsWith(p.code));
+    const got = new Set(Array.from({ length: 600 }, (_, i) => globleKabAnswer(i, p.code)));
+    assert.deepEqual([...got].sort(), all, `${p.name}: semua kabupaten/kota bisa jadi soal`);
+  }
+  const diy = codes.filter((c) => c.startsWith("34"));
+  const key = globleKabAnswer(7, "34");
+  const rest = diy.filter((c) => c !== key);
+  assert.equal(await sp.step(7, "34", [], "33.72"), null, "kabupaten provinsi lain ditolak");
+  assert.deepEqual((await sp.step(7, "34", [], GIVE_UP))!.feedback, { f: null, won: false, done: true, answer: key });
+  assert.deepEqual(await GLOBLE_KAB.verify({ opt: "34", moves: [...rest, key] }, { seed: 7, issuedAt: 0, now: 1, ageMs: 1 }), { score: 1, best: diy.length });
+  const jogja = regencySearch("34");
+  assert.equal(jogja.find("solo"), null);
+  assert.equal(jogja.find("jogja")!.name, "Kota Yogyakarta");
+  assert.ok(jogja.search("ku").every((r) => r.code.startsWith("34")));
 }
 void main();

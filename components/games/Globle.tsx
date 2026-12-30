@@ -6,6 +6,7 @@ import CountryInput from "./CountryInput";
 import GlobleIndo, { type IndoLevel } from "./GlobleIndo";
 import { GREEN, GlobleHeader, GloblePanel, MapButtons, useGloble } from "./globle-shared";
 import { byCode, type Country } from "@/lib/geo/countries";
+import { provinceByCode } from "@/lib/geo/provinces";
 import { heatColor, loadWorld, loadWorldLite, type World } from "@/lib/geo/map";
 import { GLOBLE, type Guess } from "@/lib/globle";
 import { store } from "@/lib/storage";
@@ -28,8 +29,14 @@ const INDO_LEVELS: [Mode, string][] = [
   ["globlekab", "Kabupaten/Kota"],
 ];
 const MODE_KEY = "globle-mode";
+/** Provinsi yang sudah ditemukan dan kabupaten/kotanya belum dimainkan; kosong = tingkat kabupaten terkunci. */
+const PROV_KEY = "globle-prov";
+const readProv = () => {
+  const p = store.get(PROV_KEY) ?? "";
+  return provinceByCode.has(p) ? p : "";
+};
 
-function Pills({ label, items, active, onPick, small }: { label: string; items: [Mode, string][]; active: Mode; onPick: (m: Mode) => void; small?: boolean }) {
+function Pills({ label, items, active, onPick, small, locked }: { label: string; items: [Mode, string][]; active: Mode; onPick: (m: Mode) => void; small?: boolean; locked?: Mode }) {
   return (
     <div role="radiogroup" aria-label={label} className={`flex rounded-full border border-[var(--line)] bg-[var(--card)] p-1 ${small ? "text-xs" : "text-sm"}`}>
       {items.map(([id, text]) => (
@@ -38,28 +45,41 @@ function Pills({ label, items, active, onPick, small }: { label: string; items: 
           type="button"
           role="radio"
           aria-checked={active === id}
+          disabled={locked === id}
+          title={locked === id ? "Temukan provinsinya dulu" : undefined}
           onClick={() => onPick(id)}
           className={`rounded-full font-semibold outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${small ? "px-4 py-1" : "px-5 py-1.5"} ${
-            active === id ? "bg-[var(--fg)] text-[var(--bg)]" : "text-[var(--dim)] hover:text-[var(--fg)]"
+            active === id ? "bg-[var(--fg)] text-[var(--bg)]" : "text-[var(--dim)] enabled:hover:text-[var(--fg)] disabled:cursor-not-allowed disabled:opacity-50"
           }`}
         >
           {text}
+          {locked === id && " 🔒"}
         </button>
       ))}
     </div>
   );
 }
 
-/** Globle: negara di globe, atau provinsi / kabupaten di peta Indonesia. Tiap mode punya ronde dan papan sendiri. */
+/** Globle: negara di globe, atau provinsi lalu kabupaten/kotanya di peta Indonesia. Tiap mode punya ronde dan papan sendiri. */
 export default function Globle({ onBoard }: { onBoard?: (game: string | null) => void }) {
+  const [prov, setProv] = useState(readProv);
   const [mode, setMode] = useState<Mode>(() => {
     const m = store.get(MODE_KEY);
-    return m === "globleindo" || m === "globlekab" ? m : "globle";
+    if (m === "globlekab" && readProv()) return m;
+    return m === "globleindo" || m === "globlekab" ? "globleindo" : "globle";
   });
   const pick = (m: Mode) => {
+    setProv(readProv());
     setMode(m);
     store.set(MODE_KEY, m);
   };
+  const onProvince = useCallback((code: string | null) => {
+    if (!code) return;
+    store.set(PROV_KEY, code);
+    setProv(code);
+  }, []);
+  // Satu provinsi = satu ronde kabupaten. `prov` baru dikosongkan saat pindah mode, supaya hasilnya tetap tampil.
+  const onRegency = useCallback(() => store.set(PROV_KEY, ""), []);
   useEffect(() => {
     onBoard?.(mode);
     return () => onBoard?.(null);
@@ -72,8 +92,13 @@ export default function Globle({ onBoard }: { onBoard?: (game: string | null) =>
         <GlobleWorld />
       ) : (
         <>
-          <Pills small label="Tingkat wilayah" items={INDO_LEVELS} active={mode} onPick={pick} />
-          <GlobleIndo key={mode} level={mode} />
+          <Pills small label="Tingkat wilayah" items={INDO_LEVELS} active={mode} onPick={(m) => m !== mode && pick(m)} locked={prov ? undefined : "globlekab"} />
+          {!prov && <p className="-mt-2 text-xs text-[var(--dim)]">Temukan provinsinya dulu untuk membuka kabupaten/kotanya.</p>}
+          {mode === "globlekab" ? (
+            <GlobleIndo key={prov} level={mode} prov={prov} onOver={onRegency} onNext={() => pick("globleindo")} />
+          ) : (
+            <GlobleIndo key="provinsi" level={mode} onOver={onProvince} onNext={() => pick("globlekab")} />
+          )}
         </>
       )}
     </div>

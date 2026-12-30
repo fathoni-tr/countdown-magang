@@ -40,4 +40,13 @@ const INDEX: NameEntry<Region>[] = REGENCIES.map((c) => ({ c, keys: namesOf(c).m
 export const findRegency = (q: string, exclude?: Set<string>) => findIn(INDEX, q, exclude);
 export const searchRegencies = (q: string, limit?: number, exclude?: Set<string>) => searchIn(INDEX, q, limit, exclude);
 
+/** Pencarian yang hanya mengenal kabupaten/kota satu provinsi. */
+export function regencySearch(prov: string) {
+  const index = INDEX.filter((e) => e.c.code.startsWith(prov));
+  return {
+    find: (q: string, exclude?: Set<string>) => findIn(index, q, exclude),
+    search: (q: string, limit?: number, exclude?: Set<string>) => searchIn(index, q, limit, exclude),
+  };
+}
+
 export const loadRegencies = regionLoader(() => import("./regencies-topo.json"));

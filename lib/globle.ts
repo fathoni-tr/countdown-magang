@@ -35,13 +35,13 @@ export function kmLabel(km: number, hit: boolean): string {
 }
 
 /** Tambah langkah GIVE_UP: membuka jawaban; judgeSealed menolaknya, jadi ronde menyerah tidak bisa dikirim. */
-export const withGiveUp = (base: Verifier, answer: (seed: Seed) => string): Verifier => ({
+export const withGiveUp = (base: Verifier, answer: (seed: Seed, opt: string) => string): Verifier => ({
   ...base,
   sealed: {
     ...base.sealed!,
     step: (seed, opt, moves, move) =>
       move === GIVE_UP
-        ? { feedback: { f: null, won: false, done: true, answer: answer(seed) }, done: true }
+        ? { feedback: { f: null, won: false, done: true, answer: answer(seed, opt) }, done: true }
         : base.sealed!.step(seed, opt, moves, move),
   },
 });

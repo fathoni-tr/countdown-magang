@@ -30,11 +30,11 @@ export function savedTicket(raw: string | null, game: string): RunTicket | null 
   }
 }
 
-/** Satu langkah: tiket tersegel -> server (stepRun); tiket lokal -> `spec` di klien dengan seed lokal. */
-export async function playStep(t: RunTicket, spec: SealedSpec, moves: readonly unknown[], move: unknown): Promise<StepReply> {
+/** Satu langkah: tiket tersegel -> server (stepRun); tiket lokal -> `spec` di klien dengan seed lokal. `opt` = pilihan ronde. */
+export async function playStep(t: RunTicket, spec: SealedSpec, moves: readonly unknown[], move: unknown, opt = ""): Promise<StepReply> {
   if (t.sealed && t.token) return stepRun(t, move);
   try {
-    const r = await spec.step(t.seed, "", moves, move);
+    const r = await spec.step(t.seed, opt, moves, move);
     return r ? { ok: true, feedback: r.feedback, done: !!r.done } : { ok: false, reason: "bad-move" };
   } catch {
     return { ok: false, reason: "local-error" };
@@ -42,8 +42,8 @@ export async function playStep(t: RunTicket, spec: SealedSpec, moves: readonly u
 }
 
 /** View ronde: dari server (tersegel) atau dihitung sendiri dari seed lokal. */
-export async function ticketView(t: RunTicket, spec: SealedSpec): Promise<unknown> {
-  return t.sealed ? t.view : await spec.view?.(t.seed, "");
+export async function ticketView(t: RunTicket, spec: SealedSpec, opt = ""): Promise<unknown> {
+  return t.sealed ? t.view : await spec.view?.(t.seed, opt);
 }
 
 const RETRY = new Set(["network", "unavailable", "slow-down", "too-fast", "500", "502", "503", "504"]);

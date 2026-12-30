@@ -13,9 +13,10 @@ const anyView = () => true;
 
 /**
  * `isF`/`isView` harus fungsi tingkat modul (identitas tetap), dipakai memvalidasi balasan server dan
- * state tersimpan. Permainan yang sudah selesai tidak dipulihkan.
+ * state tersimpan. Permainan yang sudah selesai tidak dipulihkan. `opt` = pilihan ronde (mis. kode provinsi);
+ * ronde tersimpan dengan pilihan lain dibuang.
  */
-export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknown) => f is F, isView: (v: unknown) => boolean = anyView) {
+export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknown) => f is F, isView: (v: unknown) => boolean = anyView, opt = "") {
   const key = `${game}-game`;
   const winsKey = `${game}-wins`;
   const bestKey = `${game}-best`;
@@ -58,10 +59,10 @@ export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknow
     setMsg("");
     setDead(false);
     setBusy(false);
-    const t = await getTicket(game);
+    const t = await getTicket(game, undefined, opt);
     let v: unknown;
     try {
-      v = await ticketView(t, verifier.sealed!);
+      v = await ticketView(t, verifier.sealed!, opt);
     } catch {
       v = undefined;
     }
@@ -69,8 +70,8 @@ export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknow
     if (!isView(v)) return setFailed(true);
     const tk: RunTicket = { ...t, ...(v !== undefined ? { view: v } : {}) };
     use(tk, v, []);
-    store.set(key, JSON.stringify({ ticket: tk, moves: [], fbs: [] }));
-  }, [game, verifier, isView, key, use]);
+    store.set(key, JSON.stringify({ ticket: tk, opt, moves: [], fbs: [] }));
+  }, [game, verifier, isView, key, use, opt]);
 
   // Pulihkan ronde yang belum selesai (tiket + riwayat umpan balik); tidak konsisten -> ronde baru.
   const start = useCallback(() => {
@@ -80,13 +81,14 @@ export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknow
     const t = savedTicket(raw, game);
     let list: Turn<F>[] | null = null;
     try {
-      list = t && readTurns(JSON.parse(raw ?? ""), isF);
+      const saved = JSON.parse(raw ?? "") as { opt?: unknown } | null;
+      list = t && (saved?.opt ?? "") === opt ? readTurns(saved, isF) : null;
     } catch {
       list = null;
     }
     if (t && list && isView(t.view)) use(t, t.view, list);
     else void newGame();
-  }, [game, key, winsKey, bestKey, isF, isView, newGame, use]);
+  }, [game, key, winsKey, bestKey, isF, isView, newGame, use, opt]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -101,7 +103,7 @@ export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknow
       busyRef.current = true;
       setBusy(true);
       setMsg("");
-      const r = await playStep(t, verifier.sealed!, turns.map((x) => x.g), g);
+      const r = await playStep(t, verifier.sealed!, turns.map((x) => x.g), g, opt);
       if (t !== ticket.current) return null;
       busyRef.current = false;
       setBusy(false);
@@ -114,7 +116,7 @@ export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknow
       const fb = r.feedback;
       const next = [...turns, { g, fb }];
       setTurns(next);
-      store.set(key, fb.done ? "" : JSON.stringify({ ticket: t, moves: next.map((x) => x.g), fbs: next.map((x) => x.fb) }));
+      store.set(key, fb.done ? "" : JSON.stringify({ ticket: t, opt, moves: next.map((x) => x.g), fbs: next.map((x) => x.fb) }));
       if (fb.won) {
         const w = wins + 1;
         const b = best ? Math.min(best, next.length) : next.length;
@@ -128,7 +130,7 @@ export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknow
       }
       return fb;
     },
-    [over, dead, verifier, turns, isF, key, wins, best, winsKey, bestKey],
+    [over, dead, verifier, turns, isF, key, wins, best, winsKey, bestKey, opt],
   );
 
   return { ready, failed, view, local, turns, over, won, answer, busy, dead, msg, setMsg, wins, best, guess, newGame };
