@@ -1,6 +1,8 @@
 import ChatBubbles from "@/components/ChatBubbles";
 import Countdown from "@/components/Countdown";
+import NewYearCountdown from "@/components/NewYearCountdown";
 import QuoteTicker from "@/components/QuoteTicker";
+import YearEndFireworks from "@/components/YearEndFireworks";
 import { Globe } from "@/components/Globe";
 import InfoBar from "@/components/InfoBar";
 import GameDock from "@/components/games/GameDock";
@@ -21,20 +23,22 @@ export default function Page() {
       <div className="game-hide pointer-events-none fixed left-1/2 top-1/2 aspect-square w-[min(85vh,85vw)] -translate-x-1/2 -translate-y-1/2 opacity-45">
         <Globe className="max-w-none" />
       </div>
+      <YearEndFireworks />
+      <NewYearCountdown />
 
-      <h1 className="relative text-balance font-display text-2xl uppercase tracking-[0.18em] text-[var(--fg)] sm:text-4xl">
+      <h1 className="ny-hide relative text-balance font-display text-2xl uppercase tracking-[0.18em] text-[var(--fg)] sm:text-4xl">
         {HEADING}
       </h1>
-      <p className="game-hide relative mb-6 text-sm text-[var(--dim)]">
+      <p className="ny-hide game-hide relative mb-6 text-sm text-[var(--dim)]">
         {TARGET_LONG} · {TARGET_TIME} waktu setempat
       </p>
-      <div className="relative">
+      <div className="ny-hide relative">
         <Countdown />
       </div>
-      <div className="game-hide relative mt-8">
+      <div className="ny-hide game-hide relative mt-8">
         <QuoteTicker />
       </div>
-      <div className="game-hide relative">
+      <div className="ny-hide game-hide relative">
         <InfoBar />
       </div>
 

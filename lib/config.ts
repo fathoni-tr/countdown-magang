@@ -4,6 +4,17 @@ export const CONFIG = {
   // sitemap, dan robots.txt -- semuanya butuh URL lengkap, bukan path relatif.
   SITE_URL: "https://countdown-magang.vercel.app",
   END_TARGET: { y: 2027, m: 0, d: 29, hour: 16, minute: 0 },
+  // Kembang api tutup tahun: mulai jam ini (waktu perangkat), puncaknya tengah malam, lalu mereda
+  // selama FIREWORKS_AFTER_MINUTES.
+  FIREWORKS_START: { y: 2026, m: 11, d: 31, hour: 16, minute: 1 },
+  FIREWORKS_AFTER_MINUTES: 15,
+  // Hitung mundur besar (menit & detik) menggantikan isi halaman sekian menit sebelum tengah malam itu.
+  NEW_YEAR_COUNTDOWN_MINUTES: 5,
+  // Lama ucapan selamat tahun baru setelah angka 0.
+  NEW_YEAR_GREETING_SECONDS: 10,
+  // Peluncuran per detik di awal/akhir (from) dan tepat tengah malam (to); di antaranya berubah rata.
+  // Batas atas komponennya 1.5, supaya tidak jadi kilatan beruntun.
+  FIREWORKS_FREQUENCY: { from: 0.6, to: 1.5 },
   // ponytail: null = progress bar tidak dirender. Isi { y, m, d } untuk mengaktifkan (PRD §13).
   INTERNSHIP_START: null as { y: number; m: number; d: number } | null,
   WORK_START: { hour: 7, minute: 30 },

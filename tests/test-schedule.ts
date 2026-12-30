@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { SLOTS, nextQuoteIndex, quoteAt, quoteCount, quoteMood, slotOf } from "../lib/quotes";
 import { CONFIG, END_TARGET } from "../lib/config";
-import { getSessionStatus, isWorkday, nextSessionStart, workRemainingMs } from "../lib/schedule";
+import { fireworksFrequency, getSessionStatus, isWorkday, newYearSeconds, nextSessionStart, workRemainingMs } from "../lib/schedule";
 import { atTime, parts, ymd } from "../lib/time";
 import { loadHolidays, type Holiday } from "../lib/holidays";
 
@@ -85,6 +85,34 @@ async function main() {
   );
   assert.equal(workRemainingMs(new Date(+END_TARGET + 1000)), 0);
   assert.ok(beku < workRemainingMs(at(2026, 9, 4, 10, 0)), "sisa harus menurun");
+
+  // Kembang api: 31 Des 2026 16.01 sampai 1 Jan 00.15, paling rapat tepat tengah malam.
+  assert.equal(fireworksFrequency(at(2026, 12, 31, 16, 0, 59)), 0);
+  assert.equal(fireworksFrequency(at(2026, 12, 31, 16, 1, 0)), 0.6);
+  assert.equal(fireworksFrequency(at(2026, 12, 31, 23, 59, 59)), 1.5);
+  assert.equal(fireworksFrequency(at(2027, 1, 1, 0, 0, 0)), 1.5, "puncak tengah malam");
+  assert.equal(fireworksFrequency(at(2027, 1, 1, 0, 7, 30)), 1.05, "mereda setelah tengah malam");
+  assert.ok(fireworksFrequency(at(2027, 1, 1, 0, 14, 59)) > 0);
+  assert.equal(fireworksFrequency(at(2027, 1, 1, 0, 15, 0)), 0);
+  assert.equal(fireworksFrequency(at(2026, 12, 30, 17, 0)), 0);
+  assert.equal(fireworksFrequency(at(2027, 1, 31, 17, 0)), 0);
+  for (let h = 17; h < 23; h++)
+    assert.ok(
+      fireworksFrequency(at(2026, 12, 31, h)) < fireworksFrequency(at(2026, 12, 31, h + 1)),
+      `kembang api jam ${h + 1} harus lebih rapat dari jam ${h}`,
+    );
+
+  // Hitung mundur tahun baru: 5 menit terakhir, 0 tepat tengah malam selama 1 detik.
+  assert.equal(newYearSeconds(at(2026, 12, 31, 23, 54, 59)), null);
+  assert.equal(newYearSeconds(at(2026, 12, 31, 23, 55, 0)), 300);
+  assert.equal(newYearSeconds(at(2026, 12, 31, 23, 59, 50)), 10);
+  assert.equal(newYearSeconds(new Date(+at(2027, 1, 1) - 1)), 1);
+  assert.equal(newYearSeconds(at(2027, 1, 1)), 0);
+  assert.equal(newYearSeconds(new Date(+at(2027, 1, 1) + 999)), 0);
+  assert.equal(newYearSeconds(at(2027, 1, 1, 0, 0, 1)), -1, "ucapan mulai setelah angka 0");
+  assert.equal(newYearSeconds(new Date(+at(2027, 1, 1, 0, 0, 11) - 1)), -10);
+  assert.equal(newYearSeconds(at(2027, 1, 1, 0, 0, 11)), null, "ucapan 10 detik");
+  assert.equal(newYearSeconds(at(2026, 12, 30, 23, 59)), null);
 
   // parts: clamp negatif dan pembagian benar
   assert.deepEqual(parts(-5), { d: 0, h: 0, m: 0, s: 0, ms: 0 });

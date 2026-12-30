@@ -214,6 +214,53 @@ body {
   --fcc-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
 }
 
+/* ---- Hitung mundur tahun baru (NewYearCountdown) ---- */
+
+/* Isi halaman disembunyikan tanpa menggeser tata letak. Saat main game tidak berlaku. */
+:root:has(.ny-count):not([data-game]) .ny-hide {
+  visibility: hidden;
+}
+
+/* Empat digit: lebar jam kira-kira 4.7 x --w. */
+.ny-count .flip-card {
+  --w: min(24rem, (100vw - 2rem) / 5, 45vh);
+}
+
+.ny-digit {
+  /* "10" kira-kira 1.5em lebarnya. */
+  font-size: min(80vh, 58vw);
+  line-height: 1;
+  color: var(--fg);
+  text-shadow: 0 0 0.15em var(--bg);
+  animation: ny-pop 1s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.ny-greeting {
+  font-size: min(8.2vw, 14vh);
+  line-height: 1.1;
+  color: var(--fg);
+  animation: ny-pop 1s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.ny-greeting span {
+  display: block;
+  font-size: 2.6em;
+  line-height: 1;
+}
+
+@keyframes ny-pop {
+  from {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
 /* Semua ukuran papan diturunkan dari satu --board. Panjang sungguhan, bukan
    persen: dengan begitu translate ubin bisa dianimasikan compositor dan
    font-size sel ikut lebar papan (persen di font-size mengacu ke font induk). */
