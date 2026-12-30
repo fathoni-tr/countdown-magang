@@ -21,7 +21,8 @@ const csp = [
   // Flagle memakai flagcdn.com. Keduanya hanya gambar, bukan skrip/iframe.
   "img-src 'self' blob: data: https://upload.wikimedia.org https://flagcdn.com",
   "font-src 'self'",
-  "connect-src 'self'",
+  // Peta GeoGuesser (MapLibre): gaya, ubin, huruf, dan ikon dari OpenFreeMap.
+  "connect-src 'self' https://tiles.openfreemap.org",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
   "object-src 'none'",
