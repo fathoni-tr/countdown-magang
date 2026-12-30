@@ -41,6 +41,35 @@ export function workRemainingMs(now: Date): number {
   return days * 86_400_000 + Math.max(0, todayMs);
 }
 
+/** Tengah malam pergantian tahun (akhir hari FIREWORKS_START). */
+export const NEW_YEAR = new Date(CONFIG.FIREWORKS_START.y, CONFIG.FIREWORKS_START.m, CONFIG.FIREWORKS_START.d + 1);
+
+/**
+ * Detik menuju NEW_YEAR, dibulatkan ke atas: 0 tepat saat tahun berganti, bertahan 1 detik. Sesudahnya negatif
+ * selama ucapan selamat. null = di luar waktunya.
+ */
+export function newYearSeconds(now: Date): number | null {
+  const s = Math.ceil((+NEW_YEAR - +now) / 1000) + 0; // + 0: buang -0
+  return s >= -CONFIG.NEW_YEAR_GREETING_SECONDS && s <= CONFIG.NEW_YEAR_COUNTDOWN_MINUTES * 60 ? s : null;
+}
+
+/**
+ * Kembang api tutup tahun: peluncuran per detik, makin rapat sampai tengah malam lalu mereda.
+ * 0 = tidak tampil (sebelum FIREWORKS_START atau sudah lewat FIREWORKS_AFTER_MINUTES).
+ */
+export function fireworksFrequency(now: Date): number {
+  const f = CONFIG.FIREWORKS_START;
+  const start = +new Date(f.y, f.m, f.d, f.hour, f.minute);
+  const peak = +NEW_YEAR;
+  const end = peak + CONFIG.FIREWORKS_AFTER_MINUTES * 60_000;
+  const t = +now;
+  if (t < start || t >= end) return 0;
+  const { from, to } = CONFIG.FIREWORKS_FREQUENCY;
+  const p = t < peak ? (t - start) / (peak - start) : (end - t) / (end - peak);
+  // Dibulatkan 2 desimal supaya komponennya tidak dirender ulang tiap detik.
+  return Math.round((from + (to - from) * p) * 100) / 100;
+}
+
 export function getSessionStatus(now: Date): Status {
   if (now >= END_TARGET) return "FINISHED";
   const inRange =

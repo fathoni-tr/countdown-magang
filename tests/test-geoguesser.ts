@@ -5,6 +5,7 @@ import { haversineKm } from "../lib/geo/map";
 import {
   GEOGUESSER,
   MIN_MS_PER_ROUND,
+  NO_PIN,
   isPin,
   isRoundF,
   placesFromSeed,
@@ -125,8 +126,15 @@ async function rounds() {
     assert.equal(isPin(bad), false);
     assert.equal(await sp.step(seed, "", [], bad), null);
   }
+  // Waktu habis tanpa pin: 0 poin, lokasi asli tetap dibuka, ronde lain tetap dihitung.
+  const skip = (await sp.step(seed, "", [], NO_PIN))!.feedback as RoundF;
+  assert.ok(isRoundF(skip));
+  assert.deepEqual([skip.points, skip.name], [0, places[0].name]);
+  assert.equal(await sp.step(seed, "", pins, NO_PIN), null, "lebih dari 5 ronde ditolak");
   const v = (data: unknown) => GEOGUESSER.verify(data, { seed, issuedAt: 0, now: 1, ageMs: 1 });
   assert.deepEqual(await v({ opt: "", moves: pins }), { score: total });
+  assert.deepEqual(await v({ opt: "", moves: [NO_PIN, ...pins.slice(1)] }), { score: total - scoreGuess(places[0], { lat: pins[0][0], lng: pins[0][1] }).points });
+  assert.deepEqual(await v({ opt: "", moves: Array(ROUNDS).fill(NO_PIN) }), { score: 0 });
   assert.equal(await v({ opt: "", moves: pins.slice(0, 4) }), null, "belum selesai");
   // Server: soal dari token (q), bukan soal latihan.
   const q = BUNDLED.geoguesser.slice(0, ROUNDS);

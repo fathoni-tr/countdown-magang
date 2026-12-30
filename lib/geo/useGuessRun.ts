@@ -32,6 +32,8 @@ export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknow
   const [busy, setBusy] = useState(false);
   const [dead, setDead] = useState(false);
   const [msg, setMsg] = useState("");
+  // Kapan tebakan yang sekarang mulai ditunggu (ms epoch); ikut disimpan supaya refresh tidak mengulang timer.
+  const [askedAt, setAskedAt] = useState(0);
   const [wins, setWins] = useState(0);
   const [best, setBest] = useState(0);
 
@@ -40,11 +42,12 @@ export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknow
   const won = !!last?.won;
   const answer = over && typeof last?.answer === "string" ? last.answer : null;
 
-  const use = useCallback((t: RunTicket, v: unknown, list: Turn<F>[]) => {
+  const use = useCallback((t: RunTicket, v: unknown, list: Turn<F>[], at: number) => {
     ticket.current = t;
     setLocal(t.sealed ? null : t.seed);
     setView(v);
     setTurns(list);
+    setAskedAt(at);
     setReady(true);
   }, []);
 
@@ -69,8 +72,9 @@ export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknow
     if (id !== req.current) return;
     if (!isView(v)) return setFailed(true);
     const tk: RunTicket = { ...t, ...(v !== undefined ? { view: v } : {}) };
-    use(tk, v, []);
-    store.set(key, JSON.stringify({ ticket: tk, opt, moves: [], fbs: [] }));
+    const at = Date.now();
+    use(tk, v, [], at);
+    store.set(key, JSON.stringify({ ticket: tk, opt, moves: [], fbs: [], at }));
   }, [game, verifier, isView, key, use, opt]);
 
   // Pulihkan ronde yang belum selesai (tiket + riwayat umpan balik); tidak konsisten -> ronde baru.
@@ -80,13 +84,15 @@ export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknow
     const raw = store.get(key);
     const t = savedTicket(raw, game);
     let list: Turn<F>[] | null = null;
+    let at = Date.now();
     try {
-      const saved = JSON.parse(raw ?? "") as { opt?: unknown } | null;
+      const saved = JSON.parse(raw ?? "") as { opt?: unknown; at?: unknown } | null;
       list = t && (saved?.opt ?? "") === opt ? readTurns(saved, isF) : null;
+      if (typeof saved?.at === "number") at = Math.min(at, saved.at);
     } catch {
       list = null;
     }
-    if (t && list && isView(t.view)) use(t, t.view, list);
+    if (t && list && isView(t.view)) use(t, t.view, list, at);
     else void newGame();
   }, [game, key, winsKey, bestKey, isF, isView, newGame, use, opt]);
 
@@ -115,8 +121,10 @@ export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknow
       }
       const fb = r.feedback;
       const next = [...turns, { g, fb }];
+      const at = Date.now();
       setTurns(next);
-      store.set(key, fb.done ? "" : JSON.stringify({ ticket: t, opt, moves: next.map((x) => x.g), fbs: next.map((x) => x.fb) }));
+      setAskedAt(at);
+      store.set(key, fb.done ? "" : JSON.stringify({ ticket: t, opt, moves: next.map((x) => x.g), fbs: next.map((x) => x.fb), at }));
       if (fb.won) {
         const w = wins + 1;
         const b = best ? Math.min(best, next.length) : next.length;
@@ -133,5 +141,5 @@ export function useGuessRun<F>(game: string, verifier: Verifier, isF: (f: unknow
     [over, dead, verifier, turns, isF, key, wins, best, winsKey, bestKey, opt],
   );
 
-  return { ready, failed, view, local, turns, over, won, answer, busy, dead, msg, setMsg, wins, best, guess, newGame };
+  return { ready, failed, view, local, turns, over, won, answer, busy, dead, msg, setMsg, askedAt, wins, best, guess, newGame };
 }

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { geoDistance, geoOrthographic, geoPath } from "d3-geo";
 import CountryInput from "./CountryInput";
 import GlobleIndo, { type IndoLevel } from "./GlobleIndo";
-import { GREEN, GlobleHeader, GloblePanel, MapButtons, useGloble } from "./globle-shared";
+import { GREEN, GlobleHeader, GloblePanel, GlobleTimer, MapButtons, useGloble } from "./globle-shared";
 import { byCode, type Country } from "@/lib/geo/countries";
 import { provinceByCode } from "@/lib/geo/provinces";
 import { heatColor, loadWorld, loadWorldLite, type World } from "@/lib/geo/map";
@@ -357,6 +357,7 @@ function GlobleWorld() {
   return (
     <div className="flex w-[min(94vw,480px)] flex-col items-center gap-3 md:w-[min(96vw,860px)]">
       <GlobleHeader sub="Makin merah, makin dekat ke negara misteri" run={run} />
+      <GlobleTimer game={game} loading={!world && !failed} />
 
       <div className="flex w-full flex-col gap-3 md:flex-row md:items-start">
         <div className="relative w-full rounded-2xl border border-[var(--line)] bg-[var(--card)] p-2 shadow-sm md:flex-1">

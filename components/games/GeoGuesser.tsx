@@ -5,10 +5,11 @@
 // 5000 saat tepat, menyusut makin jauh.
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import QuestionTimer from "./QuestionTimer";
 import { fire } from "@/lib/confetti";
 import { byCode } from "@/lib/geo/countries";
 import { playStep, stepError } from "@/lib/geo/run";
-import { GEOGUESSER, MAX_ROUND_POINTS, MAX_TOTAL, PRACTICE, ROUNDS, fmtCoord, isRoundF, placesFromSeed, type Guess, type RoundF } from "@/lib/geoguesser";
+import { GEOGUESSER, MAX_ROUND_POINTS, MAX_TOTAL, NO_PIN, PRACTICE, ROUNDS, fmtCoord, isRoundF, placesFromSeed, type Guess, type RoundF } from "@/lib/geoguesser";
 import { getTicket, submitRun, type RunTicket } from "@/lib/player";
 import { cachePractice, practicePhoto } from "@/lib/practice";
 
@@ -20,8 +21,10 @@ const GeoMap = dynamic(() => import("./GeoMap"), {
 
 const GAME = "geoguesser";
 
-/** Satu ronde selesai: pin pemain + hasil dari server (poin, lokasi asli). */
-type Answer = { pin: Guess; f: RoundF };
+/** Satu ronde selesai: pin pemain (null = waktu habis tanpa pin) + hasil dari server (poin, lokasi asli). */
+type Answer = { pin: Guess | null; f: RoundF };
+
+const toMove = (p: Guess | null) => (p ? [p.lat, p.lng] : NO_PIN);
 
 /** Jarak untuk ditampilkan; di bawah 10 km pakai satu desimal, karena pin bisa ditaruh sampai tingkat jalan. */
 const fmtKm = (km: number) => km.toLocaleString("id-ID", { maximumFractionDigits: km < 10 ? 1 : 0 });
@@ -39,6 +42,8 @@ export default function GeoGuesser() {
   const [pin, setPin] = useState<Guess | null>(null);
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [imgError, setImgError] = useState(false);
+  // Foto yang sudah tampil (atau gagal): waktu menebak baru berjalan setelah itu.
+  const [shown, setShown] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dead, setDead] = useState(false);
   const [msg, setMsg] = useState("");
@@ -70,14 +75,14 @@ export default function GeoGuesser() {
     void cachePractice(PRACTICE.map((p) => p.id));
   }, [deal]);
 
-  /** Nilai pin ronde ini (server untuk tiket tersegel). Gagal -> pesan, ronde tidak maju. */
-  const submit = async () => {
+  /** Nilai pin ronde ini (server untuk tiket tersegel). Gagal -> pesan, ronde tidak maju. `timeout` = boleh tanpa pin. */
+  const submit = async (timeout = false) => {
     const t = ticket.current;
-    if (!t || !playing || !pin || answer || dead || busyRef.current) return;
+    if (!t || !playing || (!pin && !timeout) || answer || dead || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setMsg("");
-    const r = await playStep(t, GEOGUESSER.sealed!, answers.map((a) => [a.pin.lat, a.pin.lng]), [pin.lat, pin.lng]);
+    const r = await playStep(t, GEOGUESSER.sealed!, answers.map((a) => toMove(a.pin)), toMove(pin));
     if (t !== ticket.current) return;
     busyRef.current = false;
     setBusy(false);
@@ -112,6 +117,7 @@ export default function GeoGuesser() {
 
   const restart = () => {
     setPhoto(null);
+    setShown(null);
     void deal();
     setI(0);
     setPin(null);
@@ -154,7 +160,7 @@ export default function GeoGuesser() {
               <li key={k} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-2.5 py-1.5">
                 <span className="min-w-0 truncate text-[var(--fg)]">{a.f.name}</span>
                 <span className="shrink-0 tabular-nums text-[var(--dim)]">
-                  {fmtKm(a.f.km)} km · <b className="text-[var(--fg)]">+{a.f.points}</b>
+                  {a.pin ? `${fmtKm(a.f.km)} km` : "Waktu habis"} · <b className="text-[var(--fg)]">+{a.f.points}</b>
                 </span>
               </li>
             ))}
@@ -169,6 +175,10 @@ export default function GeoGuesser() {
         </div>
       ) : (
         <>
+          {/* Tinggi tetap supaya foto & peta tidak bergeser saat timer hilang. */}
+          <div className="h-5 w-full">
+            {photo && shown === photo && !answer && !dead && <QuestionTimer key={photo} paused={busy} onExpire={() => void submit(true)} />}
+          </div>
           <div className="flex w-full flex-col gap-3 md:flex-row md:items-start">
             <div className="relative w-full overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--card)] md:flex-1">
               <div className="grid aspect-[4/3] w-full place-items-center text-sm text-[var(--dim)]">Memuat foto…</div>
@@ -182,8 +192,14 @@ export default function GeoGuesser() {
                   alt="Foto tempat misteri"
                   width={960}
                   height={640}
-                  onError={() => setImgError(true)}
-                  onLoad={() => setImgError(false)}
+                  onError={() => {
+                    setImgError(true);
+                    setShown(photo);
+                  }}
+                  onLoad={() => {
+                    setImgError(false);
+                    setShown(photo);
+                  }}
                   className="absolute inset-0 h-full w-full object-contain"
                 />
               )}
@@ -212,7 +228,13 @@ export default function GeoGuesser() {
               {answer ? (
                 <div className="flex flex-col gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--card)] p-3 text-sm">
                   <div className="text-[var(--fg)]">
-                    Tebakanmu <b>{fmtKm(answer.f.km)} km</b> dari lokasi aslinya.
+                    {answer.pin ? (
+                      <>
+                        Tebakanmu <b>{fmtKm(answer.f.km)} km</b> dari lokasi aslinya.
+                      </>
+                    ) : (
+                      "Waktu habis dan belum ada pin."
+                    )}
                   </div>
                   <div className="text-xs text-[var(--dim)]">
                     {answer.f.name} — {countryName} · {fmtCoord(answer.f.lat, answer.f.lng)}

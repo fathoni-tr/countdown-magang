@@ -2,6 +2,7 @@
 
 // Bagian yang sama di kedua mode Globle (Dunia & Indonesia): alur ronde, judul, tombol zoom, dan panel tebakan.
 import { useMemo, type ReactNode } from "react";
+import QuestionTimer from "./QuestionTimer";
 import { useGuessRun } from "@/lib/geo/useGuessRun";
 import { GIVE_UP, addGuess, isGlobleF, kmLabel, type Guess } from "@/lib/globle";
 import type { Verifier } from "@/lib/runs/types";
@@ -39,12 +40,12 @@ export function useGloble<T extends Place>(id: string, verifier: Verifier, place
     });
   };
 
-  const giveUp = () => {
+  const giveUp = (timeout = false) => {
     if (locked) return;
     void run.guess(GIVE_UP).then((fb) => {
       const t = typeof fb?.answer === "string" ? places.get(fb.answer) : undefined;
       if (!t) return;
-      setMsg(`Jawabannya: ${t.name}`);
+      setMsg(`${timeout ? "Waktu habis! " : ""}Jawabannya: ${t.name}`);
       focus(t);
     });
   };
@@ -69,6 +70,16 @@ export function GlobleHeader({ sub, run }: { sub: string; run: Game<Place>["run"
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Waktu per tebakan; habis = ronde selesai dan jawabannya dibuka. `loading` = peta belum tampil. Tinggi tetap supaya peta tidak bergeser. */
+export function GlobleTimer<T extends Place>({ game, loading }: { game: Game<T>; loading: boolean }) {
+  const { ready, over, dead, busy, askedAt } = game.run;
+  return (
+    <div className="h-5 w-full">
+      {ready && !over && !dead && <QuestionTimer key={askedAt} since={askedAt} paused={busy || loading} onExpire={() => game.giveUp(true)} />}
     </div>
   );
 }
@@ -186,7 +197,7 @@ export function GloblePanel<T extends Place>({
       )}
 
       {!over && ready && (
-        <button type="button" onClick={game.giveUp} disabled={busy || dead} className={`${btn} self-start px-3 py-1.5 text-xs text-[var(--dim)]`}>
+        <button type="button" onClick={() => game.giveUp()} disabled={busy || dead} className={`${btn} self-start px-3 py-1.5 text-xs text-[var(--dim)]`}>
           Menyerah
         </button>
       )}
