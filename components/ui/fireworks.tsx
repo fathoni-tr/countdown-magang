@@ -22,7 +22,7 @@ type Props = {
   height?: number;
   /** Tebal kepala percikan dalam piksel. */
   lineWidth?: number;
-  /** Ledakan sekaligus tiap peluncuran; menambah ramai tanpa menambah kilatan per detik. */
+  /** Rata-rata ledakan tiap peluncuran; jumlahnya diacak dari 1 sampai hampir dua kalinya. */
   shells?: number;
   /** Diameter ledakan terbesar dalam piksel; yang lain acak sampai seperempatnya. */
   size?: number;
@@ -171,9 +171,10 @@ export function Fireworks({
       };
     };
 
-    /** Satu peluncuran: beberapa roket yang meledak hampir bersamaan. */
+    /** Satu peluncuran: jumlah roketnya acak, meledak susul-menyusul. */
     const volley = (born: number) => {
-      for (let i = 0; i < pace.current.shells; i++) bursts.push(launch(born + Math.random() * 0.12));
+      const n = Math.round(1 + Math.random() * 2 * (pace.current.shells - 1));
+      for (let i = 0; i < n; i++) bursts.push(launch(born + Math.random() * 0.45));
     };
 
     const halos = new Map<string, HTMLCanvasElement>();
@@ -266,8 +267,8 @@ export function Fireworks({
       if (clock >= next) {
         bursts = bursts.filter((b) => clock - b.born < LIFE);
         volley(clock + CLIMB);
-        // Paling rapat 1.5 per detik supaya tidak pernah jadi kilatan beruntun.
-        next = clock + 1 / Math.min(1.5, Math.max(0.1, pace.current.frequency));
+        // Jedanya diacak supaya tidak berirama, paling rapat 0.5 detik supaya tidak jadi kilatan beruntun.
+        next = clock + Math.max(0.5, (0.6 + Math.random() * 0.8) / Math.min(1.5, Math.max(0.1, pace.current.frequency)));
       }
       draw();
       raf = requestAnimationFrame(frame);

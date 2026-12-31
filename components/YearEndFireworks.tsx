@@ -25,8 +25,8 @@ export default function YearEndFireworks() {
         gravity={0.65}
         height={0.66}
         lineWidth={3}
-        // 2 ledakan sekaligus di awal, 4 menjelang tengah malam.
-        shells={Math.round(1 + frequency * 2)}
+        // Rata-rata sekitar 2 ledakan tiap peluncuran di awal, 4 menjelang tengah malam.
+        shells={1 + frequency * 2}
         size={480}
         spread={0.58}
         sparks={160}
